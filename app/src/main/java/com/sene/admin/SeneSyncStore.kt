@@ -13,8 +13,10 @@ import org.json.JSONObject
  *   nómina), para que un reintento tras un fallo a mitad de evento no
  *   duplique nada.
  * - Los registros [EC] que aún no tienen pantalla propia en SeneAdmin:
- *   ventas, dañados, caja, asistencias (provisional: el módulo completo de
- *   asistencias llega después), abonos de préstamo y pagos de nómina.
+ *   ventas, dañados, caja, abonos de préstamo y pagos de nómina.
+ *   Las asistencias ya no son provisionales: viven en attendance_days
+ *   (AttendanceStore, el almacén real del módulo de asistencias); el log
+ *   de asistencias solo conserva el rastro crudo para la migración única.
  *   Préstamos (PR) y consumos (CO) van además a OwnerPayrollStore, que es
  *   el almacén real de nómina.
  * - El resultado del último sync (batch, OK, ERROR) para depuración.

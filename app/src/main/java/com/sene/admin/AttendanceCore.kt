@@ -1,0 +1,915 @@
+package com.sene.admin
+
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Módulo de asistencias — lógica pura (sin Android ni org.json).
+ *
+ * Reglas de la especificación del dueño (2026-11-30):
+ * - Entradas/salidas con fecha y hora reales automáticas; la salida CIERRA
+ *   el mismo registro, nunca crea otro.
+ * - Un turno abierto muestra "EN CURSO": nunca una hora inventada, nunca
+ *   "por definir", nunca una salida automática.
+ * - Doble turno el mismo día = registros separados; las horas se acumulan
+ *   y el DÍA no se duplica.
+ * - Empezar un segundo turno con el anterior abierto es una inconsistencia
+ *   a resolver primero: [registerIn] no crea nada en ese caso;
+ *   [registerInForce] crea marcando ambos turnos como inconsistentes
+ *   (camino de sincronización: el evento no puede preguntar, se guarda y
+ *   el panel lo muestra para resolver).
+ * - Retardo contra el horario asignado con tolerancia configurable por el
+ *   patrón (nunca inventada por el sistema).
+ * - Faltas distintas de descanso/permiso/vacaciones; nunca falta en día de
+ *   descanso ni en un día que todavía no termina.
+ * - Correcciones con historial: el original nunca se borra; una nómina
+ *   PAGADA nunca se modifica en silencio (la corrección queda registrada
+ *   sin aplicar al registro vivo).
+ * - La nómina se alimenta de estos registros (días, turnos, horas,
+ *   retardos, faltas); re-recibir un evento nunca vuelve a sumar.
+ *
+ * Compatibilidad con lo que ya existe: los turnos se guardan en
+ * `attendance_days` (OwnerPayrollStore), que la nómina ya lee. El campo
+ * `status` de cada turno en ese JSON usa los valores antiguos
+ * (WORKING/WORKED/EARLY_EXIT/ADMIN_CLOSED) para que la nómina y la
+ * pantalla semanal sigan funcionando; [legacyShiftStatus] y
+ * [coreShiftStatus] hacen la traducción sin perder información
+ * (un turno huérfano se distingue porque su entrada es 0).
+ *
+ * Todo el tiempo entra como parámetro (nunca System.currentTimeMillis
+ * dentro del núcleo) para que las pruebas sean deterministas.
+ */
+object AttendanceCore {
+
+    // ---- Estados de turno (vocabulario del módulo) ----
+    const val SHIFT_EN_CURSO = "EN_CURSO"
+    const val SHIFT_COMPLETADA = "COMPLETADA"
+    const val SHIFT_SALIDA_ANTICIPADA = "SALIDA_ANTICIPADA"
+    const val SHIFT_CERRADA_POR_PATRON = "CERRADA_POR_PATRON"
+    const val SHIFT_SALIDA_SIN_ENTRADA = "SALIDA_SIN_ENTRADA"
+
+    // ---- Estados de turno en el JSON antiguo (compatibilidad nómina) ----
+    const val LEGACY_WORKING = "WORKING"
+    const val LEGACY_WORKED = "WORKED"
+    const val LEGACY_EARLY_EXIT = "EARLY_EXIT"
+    const val LEGACY_ADMIN_CLOSED = "ADMIN_CLOSED"
+
+    // ---- Estados de día (panel) ----
+    const val DAY_TRABAJADO = "TRABAJADO"
+    const val DAY_FALTA = "FALTA"
+    const val DAY_DESCANSO = "DESCANSO"
+    const val DAY_PERMISO = "PERMISO"
+    const val DAY_VACACIONES = "VACACIONES"
+    const val DAY_EN_CURSO = "EN_CURSO"
+    const val DAY_INCOMPLETO = "INCOMPLETO"
+    const val DAY_SALIDA_ANTICIPADA = "SALIDA_ANTICIPADA"
+    const val DAY_SIN_REGISTRO = "SIN_REGISTRO"
+    const val DAY_FUTURO = "FUTURO"
+
+    // ---- Excepciones de día ----
+    const val EXCEPTION_NONE = ""
+    const val EXCEPTION_PERMISO = "PERMISO"
+    const val EXCEPTION_VACACIONES = "VACACIONES"
+
+    // ---- Orígenes de registro ----
+    const val SOURCE_PIN_LOCAL = "PIN_LOCAL"
+    const val SOURCE_SYNC = "SYNC"
+    const val SOURCE_CORRECTION = "CORRECCION"
+    const val SOURCE_REPORT = "REPORT"
+
+    const val DISPLAY_EN_CURSO = "EN CURSO"
+
+    data class ShiftRecord(
+        val id: String,
+        val employeeId: String,
+        val date: String,
+        val inTs: Long,
+        val outTs: Long,
+        val shiftLabel: String,
+        val lateMinutes: Int,
+        val late: Boolean,
+        val status: String,
+        val source: String,
+        val inEventId: String,
+        val outEventId: String,
+        val inconsistent: Boolean,
+        val corrected: Boolean,
+        val motive: String
+    )
+
+    data class DayRecord(
+        val employeeId: String,
+        val date: String,
+        val shifts: List<ShiftRecord>,
+        val exception: String = EXCEPTION_NONE,
+        val exceptionMotive: String = "",
+        val exceptionBy: String = "",
+        val exceptionAtMillis: Long = 0L
+    )
+
+    data class Schedule(
+        val employeeId: String,
+        val entryHour: String,
+        val exitHour: String,
+        val toleranceMin: Int
+    )
+
+    data class Correction(
+        val id: String,
+        val employeeId: String,
+        val date: String,
+        val shiftId: String,
+        val originalInTs: Long,
+        val originalOutTs: Long,
+        val originalStatus: String,
+        val correctedInTs: Long,
+        val correctedOutTs: Long,
+        val correctedStatus: String,
+        val motive: String,
+        val by: String,
+        val atMillis: Long,
+        val payrollPaid: Boolean,
+        val applied: Boolean
+    )
+
+    data class PeriodSummary(
+        val workedDays: Int,
+        val shifts: Int,
+        val hoursMillis: Long,
+        val lateCount: Int,
+        val absenceCount: Int,
+        val incompleteDays: Int,
+        val permissionDays: Int,
+        val vacationDays: Int
+    )
+
+    data class PanelTotals(
+        val totalWorkers: Int,
+        val entered: Int,
+        val notEntered: Int,
+        val late: Int,
+        val inProgress: Int,
+        val exited: Int,
+        val absences: Int,
+        val unclosedShifts: Int,
+        val inconsistencies: Int
+    )
+
+    sealed class InResult {
+        data class Created(val day: DayRecord, val shift: ShiftRecord) : InResult()
+        data class AlreadyOpen(val day: DayRecord, val openShift: ShiftRecord) : InResult()
+    }
+
+    sealed class OutResult {
+        data class Closed(val day: DayRecord, val shift: ShiftRecord) : OutResult()
+        data class Orphan(val day: DayRecord, val shift: ShiftRecord) : OutResult()
+    }
+
+    sealed class CorrectionResult {
+        data class Applied(val day: DayRecord, val correction: Correction) : CorrectionResult()
+        data class BlockedByPaidPayroll(val day: DayRecord, val correction: Correction) : CorrectionResult()
+        data class NotFound(val day: DayRecord) : CorrectionResult()
+    }
+
+    // ---- Tiempo (zona horaria local, como el resto de la app) ----
+
+    private fun dateFormat(pattern: String) =
+        SimpleDateFormat(pattern, Locale.US).apply { isLenient = false }
+
+    private fun timeFormat(pattern: String) =
+        SimpleDateFormat(pattern, Locale("es", "MX")).apply { isLenient = false }
+
+    /** Milisegundos epoch de un día `yyyy-MM-dd` + hora `HH:mm` (o 0 si no se puede). */
+    fun tsOf(day: String, hour: String): Long {
+        return try {
+            timeFormat("yyyy-MM-dd HH:mm").parse("$day $hour")?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /** Día `yyyy-MM-dd` de unos milisegundos epoch. */
+    fun dayOf(tsMillis: Long): String = dateFormat("yyyy-MM-dd").format(Date(tsMillis))
+
+    /** Hora `HH:mm` de unos milisegundos epoch ("" si es 0). */
+    fun hourMinute(tsMillis: Long): String =
+        if (tsMillis <= 0L) "" else timeFormat("HH:mm").format(Date(tsMillis))
+
+    /** Minutos desde medianoche de unos milisegundos epoch. */
+    fun minutesOfDay(tsMillis: Long): Int {
+        val cal = Calendar.getInstance().apply { timeInMillis = tsMillis }
+        return cal.get(Calendar.HOUR_OF_DAY) * 60 + cal.get(Calendar.MINUTE)
+    }
+
+    /** `HH:mm` a minutos desde medianoche (-1 si no es hora válida). */
+    fun hourToMinutes(hour: String): Int {
+        val parts = hour.trim().split(":")
+        if (parts.size != 2) return -1
+        val h = parts[0].toIntOrNull() ?: return -1
+        val m = parts[1].toIntOrNull() ?: return -1
+        if (h !in 0..23 || m !in 0..59) return -1
+        return h * 60 + m
+    }
+
+    fun validHour(hour: String): Boolean = hourToMinutes(hour) >= 0
+
+    /** Nombre del día de la semana en minúsculas sin acentos (lunes..domingo). */
+    fun dayOfWeekName(date: String): String {
+        return try {
+            val parsed = dateFormat("yyyy-MM-dd").parse(date) ?: return ""
+            val cal = Calendar.getInstance().apply { time = parsed }
+            when (cal.get(Calendar.DAY_OF_WEEK)) {
+                Calendar.MONDAY -> "lunes"
+                Calendar.TUESDAY -> "martes"
+                Calendar.WEDNESDAY -> "miercoles"
+                Calendar.THURSDAY -> "jueves"
+                Calendar.FRIDAY -> "viernes"
+                Calendar.SATURDAY -> "sabado"
+                else -> "domingo"
+            }
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /** Normaliza a segundos (los reportes traen segundos y el evento compacto milisegundos). */
+    fun stableTs(tsMillis: Long): Long = if (tsMillis <= 0L) 0L else (tsMillis / 1000L) * 1000L
+
+    fun shiftId(employeeId: String, date: String, inTs: Long): String =
+        "$employeeId|$date|$inTs"
+
+    // ---- Retardo ----
+
+    /**
+     * Minutos de retardo de una entrada: minutos que la entrada pasa de la
+     * hora programada más la tolerancia. 0 = a tiempo (dentro de tolerancia).
+     * Sin horario no hay retardo que calcular: 0.
+     */
+    fun lateMinutes(entryTs: Long, schedule: Schedule?): Int {
+        if (schedule == null) return 0
+        val scheduled = hourToMinutes(schedule.entryHour)
+        if (scheduled < 0) return 0
+        val late = minutesOfDay(entryTs) - scheduled - schedule.toleranceMin.coerceAtLeast(0)
+        return late.coerceAtLeast(0)
+    }
+
+    // ---- Traducción de estados (núcleo <-> JSON antiguo) ----
+
+    /** Estado del núcleo -> valor `status` del turno en `attendance_days`. */
+    fun legacyShiftStatus(coreStatus: String, inTs: Long): String = when (coreStatus) {
+        SHIFT_EN_CURSO -> LEGACY_WORKING
+        SHIFT_COMPLETADA -> LEGACY_WORKED
+        SHIFT_SALIDA_ANTICIPADA -> LEGACY_EARLY_EXIT
+        SHIFT_CERRADA_POR_PATRON -> LEGACY_ADMIN_CLOSED
+        SHIFT_SALIDA_SIN_ENTRADA -> LEGACY_EARLY_EXIT
+        else -> LEGACY_WORKED
+    }
+
+    /** Valor `status` del turno en `attendance_days` -> estado del núcleo. */
+    fun coreShiftStatus(legacyStatus: String, inTs: Long): String {
+        if (inTs <= 0L) return SHIFT_SALIDA_SIN_ENTRADA
+        return when (legacyStatus) {
+            LEGACY_WORKING -> SHIFT_EN_CURSO
+            LEGACY_WORKED -> SHIFT_COMPLETADA
+            LEGACY_EARLY_EXIT -> SHIFT_SALIDA_ANTICIPADA
+            LEGACY_ADMIN_CLOSED -> SHIFT_CERRADA_POR_PATRON
+            else -> SHIFT_COMPLETADA
+        }
+    }
+
+    /** Estado agregado del día para el JSON antiguo (lo que lee la nómina). */
+    fun legacyDayStatus(shifts: List<ShiftRecord>): String {
+        if (shifts.any { it.status == SHIFT_EN_CURSO }) return LEGACY_WORKING
+        if (shifts.any { it.status == SHIFT_SALIDA_ANTICIPADA || it.status == SHIFT_SALIDA_SIN_ENTRADA }) return LEGACY_EARLY_EXIT
+        if (shifts.any { it.status == SHIFT_CERRADA_POR_PATRON }) return LEGACY_ADMIN_CLOSED
+        if (shifts.isNotEmpty()) return LEGACY_WORKED
+        return ""
+    }
+
+    // ---- Registro de entrada ----
+
+    private fun openShift(day: DayRecord?): ShiftRecord? =
+        day?.shifts?.firstOrNull { it.status == SHIFT_EN_CURSO }
+
+    private fun withShifts(day: DayRecord?, employeeId: String, date: String, shifts: List<ShiftRecord>): DayRecord {
+        val sorted = shifts.sortedBy { if (it.inTs > 0L) it.inTs else Long.MAX_VALUE }
+        return DayRecord(employeeId, date, sorted, day?.exception ?: EXCEPTION_NONE,
+            day?.exceptionMotive ?: "", day?.exceptionBy ?: "", day?.exceptionAtMillis ?: 0L)
+    }
+
+    /**
+     * Registra una entrada. Si ya hay un turno abierto ese día, NO crea
+     * nada y devuelve [InResult.AlreadyOpen]: es la inconsistencia de la
+     * especificación §5 y hay que resolverla primero.
+     */
+    fun registerIn(
+        day: DayRecord?,
+        employeeId: String,
+        date: String,
+        nowTs: Long,
+        shiftLabel: String,
+        source: String,
+        eventId: String,
+        schedule: Schedule?
+    ): InResult {
+        val open = openShift(day)
+        if (open != null) {
+            val current = day ?: DayRecord(employeeId, date, emptyList())
+            return InResult.AlreadyOpen(current, open)
+        }
+        val base = day ?: DayRecord(employeeId, date, emptyList())
+        val late = if (base.shifts.none { it.inTs > 0L }) lateMinutes(nowTs, schedule) else 0
+        val shift = ShiftRecord(
+            id = shiftId(employeeId, date, stableTs(nowTs)),
+            employeeId = employeeId, date = date,
+            inTs = stableTs(nowTs), outTs = 0L, shiftLabel = shiftLabel,
+            lateMinutes = late, late = late > 0,
+            status = SHIFT_EN_CURSO, source = source,
+            inEventId = eventId, outEventId = "",
+            inconsistent = false, corrected = false, motive = ""
+        )
+        return InResult.Created(withShifts(base, employeeId, date, base.shifts + shift), shift)
+    }
+
+    /**
+     * Entrada forzada (camino de sincronización): crea el turno aunque haya
+     * uno abierto y marca AMBOS como inconsistentes para que el panel los
+     * muestre y el patrón los resuelva. Nunca mezcla dos entradas en un
+     * solo registro.
+     */
+    fun registerInForce(
+        day: DayRecord?,
+        employeeId: String,
+        date: String,
+        nowTs: Long,
+        shiftLabel: String,
+        source: String,
+        eventId: String,
+        schedule: Schedule?
+    ): InResult.Created {
+        val base = day ?: DayRecord(employeeId, date, emptyList())
+        val open = openShift(base)
+        val withFlag = if (open != null) {
+            base.shifts.map { if (it.id == open.id) it.copy(inconsistent = true) else it }
+        } else base.shifts
+        // Solo la primera entrada del día puede ser retardo: el segundo
+        // turno empieza a su hora propia, no a la de la jornada.
+        val late = if (base.shifts.none { it.inTs > 0L }) lateMinutes(nowTs, schedule) else 0
+        val shift = ShiftRecord(
+            id = shiftId(employeeId, date, stableTs(nowTs)),
+            employeeId = employeeId, date = date,
+            inTs = stableTs(nowTs), outTs = 0L, shiftLabel = shiftLabel,
+            lateMinutes = late, late = late > 0,
+            status = SHIFT_EN_CURSO, source = source,
+            inEventId = eventId, outEventId = "",
+            inconsistent = open != null, corrected = false, motive = ""
+        )
+        return InResult.Created(withShifts(base, employeeId, date, withFlag + shift), shift)
+    }
+
+    // ---- Registro de salida ----
+
+    /** Turno abierto a cerrar: primero el de la misma etiqueta, si no el más antiguo abierto. */
+    private fun openShiftForOut(day: DayRecord?, shiftLabel: String): ShiftRecord? {
+        val open = day?.shifts?.filter { it.status == SHIFT_EN_CURSO } ?: return null
+        return open.firstOrNull { it.shiftLabel == shiftLabel }
+            ?: open.minByOrNull { it.inTs }
+    }
+
+    /**
+     * Registra una salida: cierra el mismo registro que abrió su entrada.
+     * El cierre normal siempre es COMPLETADA: que el día haya terminado
+     * antes de la hora programada es una propiedad del DÍA (lo decide
+     * [finalizeDay] con el total trabajado), no de un turno aislado — el
+     * primer turno de un doble turno termina a mediodía sin ser una
+     * salida anticipada. Sin entrada previa, guarda la salida como
+     * registro a resolver ([SHIFT_SALIDA_SIN_ENTRADA]): nunca se inventa
+     * una entrada.
+     */
+    fun registerOut(
+        day: DayRecord?,
+        employeeId: String,
+        date: String,
+        nowTs: Long,
+        shiftLabel: String,
+        source: String,
+        eventId: String,
+        motive: String?,
+        schedule: Schedule?
+    ): OutResult {
+        val base = day ?: DayRecord(employeeId, date, emptyList())
+        val open = openShiftForOut(base, shiftLabel)
+        if (open != null) {
+            val closed = open.copy(
+                outTs = stableTs(nowTs), outEventId = eventId,
+                status = SHIFT_COMPLETADA,
+                motive = motive.orEmpty()
+            )
+            val shifts = base.shifts.map { if (it.id == open.id) closed else it }
+            return OutResult.Closed(withShifts(base, employeeId, date, shifts), closed)
+        }
+        val orphan = ShiftRecord(
+            id = shiftId(employeeId, date, stableTs(nowTs)) + "|OUT",
+            employeeId = employeeId, date = date,
+            inTs = 0L, outTs = stableTs(nowTs), shiftLabel = shiftLabel,
+            lateMinutes = 0, late = false,
+            status = SHIFT_SALIDA_SIN_ENTRADA, source = source,
+            inEventId = "", outEventId = eventId,
+            inconsistent = true, corrected = false, motive = motive.orEmpty()
+        )
+        return OutResult.Orphan(withShifts(base, employeeId, date, base.shifts + orphan), orphan)
+    }
+
+    /**
+     * Cierra un turno abierto con la hora que da el patrón (resolución de
+     * una inconsistencia o de un turno sin cerrar). Queda como cerrada por
+     * el patrón, nunca como salida normal.
+     */
+    fun closeOpenShift(
+        day: DayRecord?,
+        shiftIdValue: String,
+        outTs: Long,
+        motive: String,
+        eventId: String = ""
+    ): DayRecord? {
+        val base = day ?: return null
+        val open = base.shifts.firstOrNull { it.id == shiftIdValue && it.status == SHIFT_EN_CURSO }
+            ?: return null
+        val closed = open.copy(
+            outTs = stableTs(outTs), outEventId = eventId,
+            status = SHIFT_CERRADA_POR_PATRON, motive = motive, inconsistent = false
+        )
+        return withShifts(base, base.employeeId, base.date,
+            base.shifts.map { if (it.id == shiftIdValue) closed else it })
+    }
+
+    /**
+     * Finaliza un día: si ya no hay turnos abiertos y el total trabajado
+     * quedó por debajo de la jornada programada porque el último turno
+     * terminó antes de la hora de salida, ese último turno queda como
+     * SALIDA_ANTICIPADA (es lo que la nómina descuenta como salida
+     * anticipada). Si el total ya alcanza la jornada, o el día sigue
+     * abierto, nada cambia. La tienda debe llamar a esto antes de guardar
+     * cada vez que se cierra o corrige un turno.
+     */
+    fun finalizeDay(day: DayRecord?, schedule: Schedule?): DayRecord? {
+        if (day == null) return null
+        if (schedule == null) return day
+        if (day.shifts.any { it.status == SHIFT_EN_CURSO }) return day
+        val entry = hourToMinutes(schedule.entryHour)
+        val exit = hourToMinutes(schedule.exitHour)
+        if (entry < 0 || exit <= entry) return day
+        val expected = (exit - entry).toLong() * 60_000L
+        val total = workedMillis(day)
+        val lastClosed = day.shifts.filter { it.inTs > 0L && it.outTs > 0L }
+            .maxByOrNull { it.outTs } ?: return day
+        val early = total < expected && minutesOfDay(lastClosed.outTs) < exit
+        val target = if (early) SHIFT_SALIDA_ANTICIPADA else SHIFT_COMPLETADA
+        if (lastClosed.status == target) return day
+        if (lastClosed.status != SHIFT_COMPLETADA && lastClosed.status != SHIFT_SALIDA_ANTICIPADA) return day
+        val shifts = day.shifts.map { if (it.id == lastClosed.id) it.copy(status = target) else it }
+        return withShifts(day, day.employeeId, day.date, shifts)
+    }
+
+    // ---- Horas y estados de día ----
+
+    /** Milisegundos realmente trabajados en el día (turnos cerrados; un turno abierto aporta 0, no se inventa). */
+    fun workedMillis(day: DayRecord?): Long {
+        if (day == null) return 0L
+        return day.shifts.filter { it.inTs > 0L && it.outTs > 0L }
+            .sumOf { (it.outTs - it.inTs).coerceAtLeast(0L) }
+    }
+
+    /** ¿El día cuenta como trabajado? Al menos un turno cerrado. */
+    fun isWorkedDay(day: DayRecord?): Boolean =
+        day?.shifts?.any { it.inTs > 0L && it.outTs > 0L } == true
+
+    /**
+     * Estado del día para el panel. `scheduled` = el día es laboral según
+     * los días de trabajo del perfil. Nunca es FALTA un día de descanso,
+     * un día con permiso/vacaciones ni un día que todavía no termina.
+     */
+    fun dayStatus(
+        day: DayRecord?,
+        date: String,
+        today: String,
+        scheduled: Boolean,
+        expectedMillis: Long = 0L
+    ): String {
+        if (day?.exception == EXCEPTION_PERMISO) return DAY_PERMISO
+        if (day?.exception == EXCEPTION_VACACIONES) return DAY_VACACIONES
+        if (!scheduled) return DAY_DESCANSO
+        val shifts = day?.shifts.orEmpty()
+        if (shifts.isEmpty()) {
+            return when {
+                date < today -> DAY_FALTA
+                date == today -> DAY_SIN_REGISTRO
+                else -> DAY_FUTURO
+            }
+        }
+        if (shifts.any { it.status == SHIFT_EN_CURSO }) {
+            return if (date < today) DAY_INCOMPLETO else DAY_EN_CURSO
+        }
+        if (shifts.any { it.status == SHIFT_SALIDA_ANTICIPADA }) return DAY_SALIDA_ANTICIPADA
+        if (shifts.any { it.status == SHIFT_SALIDA_SIN_ENTRADA }) return DAY_INCOMPLETO
+        if (expectedMillis > 0L && workedMillis(day) < expectedMillis) return DAY_INCOMPLETO
+        return DAY_TRABAJADO
+    }
+
+    /** Fechas con FALTA en un rango: días laborales pasados sin registro y sin excepción. */
+    fun absences(
+        days: Map<String, DayRecord>,
+        startDate: String,
+        endDate: String,
+        workDays: Set<String>,
+        today: String
+    ): List<String> {
+        val out = mutableListOf<String>()
+        var current = startDate
+        while (current <= endDate && current.isNotBlank()) {
+            val day = days[current]
+            val scheduled = dayOfWeekName(current) in workDays
+            if (scheduled && current < today && dayStatus(day, current, today, scheduled) == DAY_FALTA) {
+                out.add(current)
+            }
+            current = nextDay(current)
+        }
+        return out
+    }
+
+    /** Siguiente día `yyyy-MM-dd` ("" si la fecha no es válida). */
+    fun nextDay(date: String): String {
+        return try {
+            val parsed = dateFormat("yyyy-MM-dd").parse(date) ?: return ""
+            val cal = Calendar.getInstance().apply { time = parsed; add(Calendar.DAY_OF_YEAR, 1) }
+            dateFormat("yyyy-MM-dd").format(cal.time)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    // ---- Resumen de periodo (lo que alimenta la nómina, §10) ----
+
+    /**
+     * Días, turnos, horas, retardos y faltas de un periodo. Un doble turno
+     * suma horas y turnos, pero el día se cuenta una sola vez.
+     */
+    fun periodSummary(
+        days: Map<String, DayRecord>,
+        startDate: String,
+        endDate: String,
+        workDays: Set<String>,
+        today: String,
+        expectedMillisPerDay: Long = 0L
+    ): PeriodSummary {
+        var workedDays = 0
+        var shifts = 0
+        var hoursMillis = 0L
+        var lateCount = 0
+        var incompleteDays = 0
+        var permissionDays = 0
+        var vacationDays = 0
+        var current = startDate
+        while (current <= endDate && current.isNotBlank()) {
+            val day = days[current]
+            if (day != null) {
+                if (isWorkedDay(day)) workedDays++
+                shifts += day.shifts.count { it.inTs > 0L && it.outTs > 0L }
+                hoursMillis += workedMillis(day)
+                lateCount += day.shifts.count { it.late }
+                when (dayStatus(day, current, today, dayOfWeekName(current) in workDays, expectedMillisPerDay)) {
+                    DAY_INCOMPLETO -> incompleteDays++
+                    DAY_PERMISO -> permissionDays++
+                    DAY_VACACIONES -> vacationDays++
+                }
+            }
+            current = nextDay(current)
+        }
+        val absenceCount = absences(days, startDate, endDate, workDays, today).size
+        return PeriodSummary(
+            workedDays = workedDays, shifts = shifts, hoursMillis = hoursMillis,
+            lateCount = lateCount, absenceCount = absenceCount,
+            incompleteDays = incompleteDays, permissionDays = permissionDays,
+            vacationDays = vacationDays
+        )
+    }
+
+    /** Totales del panel del patrón para una fecha. */
+    fun panelTotals(
+        daysByWorker: Map<String, DayRecord?>,
+        date: String,
+        today: String,
+        workDaysByWorker: Map<String, Set<String>>
+    ): PanelTotals {
+        var entered = 0
+        var late = 0
+        var inProgress = 0
+        var exited = 0
+        var absences = 0
+        var unclosed = 0
+        var inconsistencies = 0
+        for ((workerId, day) in daysByWorker) {
+            val shifts = day?.shifts.orEmpty()
+            if (shifts.any { it.inTs > 0L }) entered++
+            if (shifts.any { it.late }) late++
+            if (shifts.any { it.status == SHIFT_EN_CURSO }) {
+                inProgress++
+                unclosed += shifts.count { it.status == SHIFT_EN_CURSO }
+            }
+            if (shifts.any { it.outTs > 0L }) exited++
+            if (shifts.any { it.inconsistent }) inconsistencies++
+            val scheduled = dayOfWeekName(date) in (workDaysByWorker[workerId].orEmpty())
+            if (dayStatus(day, date, today, scheduled) == DAY_FALTA) absences++
+        }
+        return PanelTotals(
+            totalWorkers = daysByWorker.size,
+            entered = entered,
+            notEntered = daysByWorker.size - entered,
+            late = late,
+            inProgress = inProgress,
+            exited = exited,
+            absences = absences,
+            unclosedShifts = unclosed,
+            inconsistencies = inconsistencies
+        )
+    }
+
+    // ---- Correcciones ----
+
+    /**
+     * Corrige un turno. El registro original queda en [Correction] y el
+     * turno vivo toma los valores corregidos. Si la nómina del periodo ya
+     * está PAGADA, NO se toca el registro vivo: la corrección queda
+     * registrada con [Correction.applied] = false para que el patrón la vea
+     * y decida; la nómina pagada no se altera en silencio.
+     */
+    fun applyCorrection(
+        day: DayRecord?,
+        shiftIdValue: String,
+        newInTs: Long,
+        newOutTs: Long,
+        motive: String,
+        by: String,
+        atMillis: Long,
+        payrollPaid: Boolean,
+        schedule: Schedule? = null
+    ): CorrectionResult {
+        val base = day ?: return CorrectionResult.NotFound(DayRecord("", "", emptyList()))
+        val shift = base.shifts.firstOrNull { it.id == shiftIdValue }
+            ?: return CorrectionResult.NotFound(base)
+        val newStatus = when {
+            newOutTs <= 0L -> SHIFT_EN_CURSO
+            shift.status == SHIFT_CERRADA_POR_PATRON -> SHIFT_CERRADA_POR_PATRON
+            else -> SHIFT_COMPLETADA
+        }
+        val correction = Correction(
+            id = "CORR-${atMillis}-$shiftIdValue",
+            employeeId = base.employeeId, date = base.date, shiftId = shiftIdValue,
+            originalInTs = shift.inTs, originalOutTs = shift.outTs,
+            originalStatus = shift.status,
+            correctedInTs = stableTs(newInTs), correctedOutTs = stableTs(newOutTs),
+            correctedStatus = newStatus,
+            motive = motive, by = by, atMillis = atMillis,
+            payrollPaid = payrollPaid, applied = !payrollPaid
+        )
+        if (payrollPaid) return CorrectionResult.BlockedByPaidPayroll(base, correction)
+        val otherEarlier = base.shifts.any {
+            it.id != shiftIdValue && it.inTs > 0L && it.inTs < stableTs(newInTs)
+        }
+        val correctedLate = if (!otherEarlier && newInTs > 0L) lateMinutes(newInTs, schedule) else 0
+        val corrected = shift.copy(
+            inTs = stableTs(newInTs), outTs = stableTs(newOutTs),
+            status = newStatus, corrected = true,
+            lateMinutes = correctedLate,
+            late = correctedLate > 0,
+            motive = motive
+        )
+        val shifts = base.shifts.map { if (it.id == shiftIdValue) corrected else it }
+        return CorrectionResult.Applied(withShifts(base, base.employeeId, base.date, shifts), correction)
+    }
+
+    // ---- Entrada/salida por sincronización (idempotente por ID de evento) ----
+
+    /** ¿Ya se aplicó este ID de evento en el día (entrada o salida)? */
+    fun hasEventId(day: DayRecord?, eventId: String): Boolean {
+        if (eventId.isBlank()) return false
+        return day?.shifts?.any { it.inEventId == eventId || it.outEventId == eventId } == true
+    }
+
+    /**
+     * Aplica un evento AE ya validado: si el ID ya se aplicó, devuelve el
+     * día sin cambios (no duplica). Si hay un turno abierto, crea el nuevo
+     * turno marcando ambos como inconsistentes (el evento no puede
+     * preguntar; el panel lo muestra para resolver).
+     */
+    fun applySyncIn(
+        day: DayRecord?,
+        employeeId: String,
+        date: String,
+        ts: Long,
+        shiftLabel: String,
+        eventId: String,
+        schedule: Schedule?
+    ): DayRecord {
+        val base = day ?: DayRecord(employeeId, date, emptyList())
+        if (hasEventId(base, eventId)) return base
+        return when (val result = registerIn(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule)) {
+            is InResult.Created -> result.day
+            is InResult.AlreadyOpen -> registerInForce(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule).day
+        }
+    }
+
+    /** Aplica un evento AS ya validado: si el ID ya se aplicó, devuelve el día sin cambios. */
+    fun applySyncOut(
+        day: DayRecord?,
+        employeeId: String,
+        date: String,
+        ts: Long,
+        shiftLabel: String,
+        eventId: String,
+        motive: String?,
+        schedule: Schedule?
+    ): DayRecord {
+        val base = day ?: DayRecord(employeeId, date, emptyList())
+        if (hasEventId(base, eventId)) return base
+        return registerOut(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, motive, schedule).let {
+            when (it) {
+                is OutResult.Closed -> it.day
+                is OutResult.Orphan -> it.day
+            }
+        }
+    }
+
+    // ---- Acceso: cada trabajador solo ve lo suyo (§8) ----
+
+    fun canView(viewerIsPatron: Boolean, viewerEmployeeId: String?, targetEmployeeId: String): Boolean {
+        if (viewerIsPatron) return true
+        return !viewerEmployeeId.isNullOrBlank() && viewerEmployeeId == targetEmployeeId
+    }
+
+    // ---- Texto para pantalla ----
+
+    /** Hora de salida para mostrar: "EN CURSO" si todavía no hay salida (nunca inventada). */
+    fun displayOutHour(shift: ShiftRecord): String =
+        if (shift.outTs <= 0L) DISPLAY_EN_CURSO else hourMinute(shift.outTs)
+
+    fun displayInHour(shift: ShiftRecord): String =
+        if (shift.inTs <= 0L) "—" else hourMinute(shift.inTs)
+
+    fun statusLabel(status: String): String = when (status) {
+        SHIFT_EN_CURSO -> "JORNADA EN CURSO"
+        SHIFT_COMPLETADA -> "JORNADA COMPLETADA"
+        SHIFT_SALIDA_ANTICIPADA -> "SALIDA ANTICIPADA"
+        SHIFT_CERRADA_POR_PATRON -> "CERRADA POR EL PATRÓN"
+        SHIFT_SALIDA_SIN_ENTRADA -> "SALIDA SIN ENTRADA"
+        else -> status
+    }
+
+    // ---- Serialización (Mapas planos: la tienda los convierte a JSONObject) ----
+    // Las claves coinciden con `attendance_days` de OwnerPayrollStore para
+    // que la nómina siga leyendo los turnos sin cambios.
+
+    fun shiftToMap(shift: ShiftRecord): Map<String, Any?> {
+        val map = linkedMapOf<String, Any?>()
+        map["startedAt"] = shift.inTs
+        map["closedAt"] = shift.outTs
+        map["started"] = displayInHour(shift)
+        map["closed"] = if (shift.outTs > 0L) hourMinute(shift.outTs) else ""
+        map["status"] = legacyShiftStatus(shift.status, shift.inTs)
+        map["source"] = shift.source
+        map["reason"] = shift.motive
+        map["lateMinutes"] = shift.lateMinutes
+        map["late"] = shift.late
+        map["shiftLabel"] = shift.shiftLabel
+        map["inEventId"] = shift.inEventId
+        map["outEventId"] = shift.outEventId
+        map["inconsistent"] = shift.inconsistent
+        map["corrected"] = shift.corrected
+        return map
+    }
+
+    fun shiftFromMap(map: Map<String, Any?>): ShiftRecord? {
+        val inTs = (map["startedAt"] as? Number)?.toLong() ?: return null
+        val outTs = (map["closedAt"] as? Number)?.toLong() ?: 0L
+        val employeeId = map["employeeId"] as? String ?: ""
+        val date = map["date"] as? String ?: ""
+        val legacy = map["status"] as? String ?: LEGACY_WORKED
+        val status = coreShiftStatus(legacy, inTs)
+        // El id de una salida huérfana se construye igual que en registerOut
+        // (emp|fecha|outTs|OUT) para que no cambie al recargar el día.
+        val id = if (inTs > 0L) shiftId(employeeId, date, inTs) else "$employeeId|$date|$outTs|OUT"
+        return ShiftRecord(
+            id = id, employeeId = employeeId, date = date,
+            inTs = inTs, outTs = outTs,
+            shiftLabel = map["shiftLabel"] as? String ?: "",
+            lateMinutes = (map["lateMinutes"] as? Number)?.toInt() ?: 0,
+            late = map["late"] as? Boolean ?: false,
+            status = status,
+            source = map["source"] as? String ?: SOURCE_REPORT,
+            inEventId = map["inEventId"] as? String ?: "",
+            outEventId = map["outEventId"] as? String ?: "",
+            inconsistent = map["inconsistent"] as? Boolean ?: false,
+            corrected = map["corrected"] as? Boolean ?: false,
+            motive = map["reason"] as? String ?: ""
+        )
+    }
+
+    fun dayToMap(day: DayRecord): Map<String, Any?> {
+        val map = linkedMapOf<String, Any?>()
+        map["shifts"] = day.shifts.map { shiftToMap(it) }
+        map["status"] = legacyDayStatus(day.shifts)
+        val closed = day.shifts.filter { it.inTs > 0L }
+        map["started"] = closed.firstOrNull()?.let { displayInHour(it) } ?: ""
+        map["closed"] = day.shifts.filter { it.outTs > 0L }.lastOrNull()?.let { hourMinute(it.outTs) } ?: ""
+        map["startedAt"] = closed.firstOrNull()?.inTs ?: 0L
+        map["closedAt"] = day.shifts.filter { it.outTs > 0L }.lastOrNull()?.outTs ?: 0L
+        map["exception"] = day.exception
+        map["exceptionMotive"] = day.exceptionMotive
+        map["exceptionBy"] = day.exceptionBy
+        map["exceptionAt"] = day.exceptionAtMillis
+        return map
+    }
+
+    @Suppress("UNCHECKED_CAST")
+    fun dayFromMap(employeeId: String, date: String, map: Map<String, Any?>): DayRecord {
+        val rawShifts = map["shifts"] as? List<*> ?: emptyList<Any?>()
+        val shifts = rawShifts.mapNotNull { item ->
+            val shiftMap = (item as? Map<String, Any?>)?.toMutableMap() ?: return@mapNotNull null
+            shiftMap["employeeId"] = employeeId
+            shiftMap["date"] = date
+            shiftFromMap(shiftMap)
+        }.sortedBy { if (it.inTs > 0L) it.inTs else Long.MAX_VALUE }
+        return DayRecord(
+            employeeId = employeeId, date = date, shifts = shifts,
+            exception = map["exception"] as? String ?: EXCEPTION_NONE,
+            exceptionMotive = map["exceptionMotive"] as? String ?: "",
+            exceptionBy = map["exceptionBy"] as? String ?: "",
+            exceptionAtMillis = (map["exceptionAt"] as? Number)?.toLong() ?: 0L
+        )
+    }
+
+    fun scheduleToMap(schedule: Schedule): Map<String, Any?> = mapOf(
+        "employeeId" to schedule.employeeId,
+        "entryHour" to schedule.entryHour,
+        "exitHour" to schedule.exitHour,
+        "toleranceMin" to schedule.toleranceMin
+    )
+
+    fun scheduleFromMap(map: Map<String, Any?>): Schedule? {
+        val employeeId = map["employeeId"] as? String ?: return null
+        val entryHour = map["entryHour"] as? String ?: return null
+        val exitHour = map["exitHour"] as? String ?: return null
+        val tolerance = (map["toleranceMin"] as? Number)?.toInt() ?: 0
+        if (!validHour(entryHour) || !validHour(exitHour)) return null
+        return Schedule(employeeId, entryHour, exitHour, tolerance.coerceAtLeast(0))
+    }
+
+    /** Horario por defecto cuando el patrón aún no configuró uno: 08:00 a 17:00, tolerancia 0. */
+    fun defaultSchedule(employeeId: String, dailyHours: Int = 9): Schedule {
+        val entry = "08:00"
+        val exitMinutes = hourToMinutes(entry) + dailyHours.coerceIn(1, 24) * 60
+        val exit = "%02d:%02d".format(exitMinutes / 60 % 24, exitMinutes % 60)
+        return Schedule(employeeId, entry, exit, 0)
+    }
+
+    fun correctionToMap(correction: Correction): Map<String, Any?> = mapOf(
+        "id" to correction.id,
+        "employeeId" to correction.employeeId,
+        "date" to correction.date,
+        "shiftId" to correction.shiftId,
+        "originalInTs" to correction.originalInTs,
+        "originalOutTs" to correction.originalOutTs,
+        "originalStatus" to correction.originalStatus,
+        "correctedInTs" to correction.correctedInTs,
+        "correctedOutTs" to correction.correctedOutTs,
+        "correctedStatus" to correction.correctedStatus,
+        "motive" to correction.motive,
+        "by" to correction.by,
+        "atMillis" to correction.atMillis,
+        "payrollPaid" to correction.payrollPaid,
+        "applied" to correction.applied
+    )
+
+    fun correctionFromMap(map: Map<String, Any?>): Correction? {
+        val id = map["id"] as? String ?: return null
+        return Correction(
+            id = id,
+            employeeId = map["employeeId"] as? String ?: "",
+            date = map["date"] as? String ?: "",
+            shiftId = map["shiftId"] as? String ?: "",
+            originalInTs = (map["originalInTs"] as? Number)?.toLong() ?: 0L,
+            originalOutTs = (map["originalOutTs"] as? Number)?.toLong() ?: 0L,
+            originalStatus = map["originalStatus"] as? String ?: "",
+            correctedInTs = (map["correctedInTs"] as? Number)?.toLong() ?: 0L,
+            correctedOutTs = (map["correctedOutTs"] as? Number)?.toLong() ?: 0L,
+            correctedStatus = map["correctedStatus"] as? String ?: "",
+            motive = map["motive"] as? String ?: "",
+            by = map["by"] as? String ?: "",
+            atMillis = (map["atMillis"] as? Number)?.toLong() ?: 0L,
+            payrollPaid = map["payrollPaid"] as? Boolean ?: false,
+            applied = map["applied"] as? Boolean ?: false
+        )
+    }
+}

@@ -628,11 +628,9 @@ class MainActivity : AppCompatActivity() {
             }
             dashboard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
-        // Trabajadores, Nómina y Asistencias viven en PayrollActivity (nómina y
-        // asistencia se consultan por trabajador, "ASISTENCIA DE LA SEMANA").
-        // El botón Asistencias es solo el punto de entrada: el módulo de
-        // asistencias completo (entradas/salidas, retardos, doble turno, faltas,
-        // panel general) llega en el siguiente trabajo y usará este botón.
+        // Trabajadores y Nómina viven en PayrollActivity. Asistencias tiene su
+        // pantalla propia (AttendanceActivity): panel del patrón, registro por
+        // PIN, detalle, configuración, correcciones y reportes.
         // Dañados tiene su pantalla propia.
         quickActionRow(
             Triple("▦", "Inventario") { showSeneInventory() },
@@ -641,7 +639,7 @@ class MainActivity : AppCompatActivity() {
         )
         quickActionRow(
             Triple("≡", "Reportes") { showReports() },
-            Triple("✓", "Asistencias") { startActivity(Intent(this, PayrollActivity::class.java)) },
+            Triple("✓", "Asistencias") { startActivity(Intent(this, AttendanceActivity::class.java)) },
             Triple("⚠", "Dañados") { showDamagedProducts() }
         )
         // Receptor [SYNC]: sincronización manual. Solo pide pendientes,

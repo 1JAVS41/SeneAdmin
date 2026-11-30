@@ -1,0 +1,798 @@
+package com.sene.admin
+
+import android.content.Context
+import android.util.Base64
+import com.sene.admin.AttendanceCore.Correction
+import com.sene.admin.AttendanceCore.CorrectionResult
+import com.sene.admin.AttendanceCore.DayRecord
+import com.sene.admin.AttendanceCore.InResult
+import com.sene.admin.AttendanceCore.OutResult
+import com.sene.admin.AttendanceCore.PanelTotals
+import com.sene.admin.AttendanceCore.PeriodSummary
+import com.sene.admin.AttendanceCore.Schedule
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.MessageDigest
+import java.security.SecureRandom
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Tienda de asistencias — persistencia del módulo de asistencias.
+ *
+ * Fuente única de los días: "attendance_days" en "sene_admin_payroll_v1"
+ * (el mismo almacén que lee la nómina de OwnerPayrollStore). Toda la
+ * lógica de turnos, estados, retardos, faltas y correcciones vive en
+ * [AttendanceCore]; aquí solo se guarda y se lee.
+ *
+ * Prefs propios ("sene_admin_attendance_v1"): horarios por trabajador,
+ * PIN por trabajador, historial de correcciones y la bandera de la
+ * migración única del log provisional de SeneSyncStore.
+ *
+ * El PIN de trabajador nunca se guarda en claro ni se registra en logs:
+ * sal aleatoria + SHA-256, como AccessPinStore.
+ */
+object AttendanceStore {
+
+    private const val PAYROLL_PREFS = "sene_admin_payroll_v1"
+    private const val ATTENDANCE_DAYS_KEY = "attendance_days"
+    private const val PREFS = "sene_admin_attendance_v1"
+    private const val KEY_SCHEDULES = "schedules"
+    private const val KEY_WORKER_PINS = "worker_pins"
+    private const val KEY_CORRECTIONS = "corrections"
+    private const val KEY_MIGRATED = "migrated_v1"
+
+    private fun payrollPrefs(c: Context) =
+        c.applicationContext.getSharedPreferences(PAYROLL_PREFS, Context.MODE_PRIVATE)
+
+    private fun prefs(c: Context) =
+        c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // ---- Conversores Map <-> JSONObject (recursivos) ----
+
+    private fun mapToJson(map: Map<String, Any?>): JSONObject {
+        val obj = JSONObject()
+        for ((key, value) in map) {
+            when (value) {
+                null -> obj.put(key, JSONObject.NULL)
+                is Map<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    obj.put(key, mapToJson(value as Map<String, Any?>))
+                }
+                is Collection<*> -> obj.put(key, listToJson(value.toList()))
+                is Number, is Boolean, is String -> obj.put(key, value)
+                else -> obj.put(key, value.toString())
+            }
+        }
+        return obj
+    }
+
+    private fun listToJson(list: List<*>): JSONArray {
+        val arr = JSONArray()
+        for (value in list) {
+            when (value) {
+                null -> arr.put(JSONObject.NULL)
+                is Map<*, *> -> {
+                    @Suppress("UNCHECKED_CAST")
+                    arr.put(mapToJson(value as Map<String, Any?>))
+                }
+                is Collection<*> -> arr.put(listToJson(value.toList()))
+                is Number, is Boolean, is String -> arr.put(value)
+                else -> arr.put(value.toString())
+            }
+        }
+        return arr
+    }
+
+    private fun jsonToMap(obj: JSONObject): Map<String, Any?> {
+        val map = linkedMapOf<String, Any?>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val key = keys.next()
+            map[key] = jsonValue(obj.opt(key))
+        }
+        return map
+    }
+
+    private fun jsonValue(value: Any?): Any? = when (value) {
+        null, JSONObject.NULL -> null
+        is JSONObject -> jsonToMap(value)
+        is JSONArray -> (0 until value.length()).map { jsonValue(value.opt(it)) }
+        else -> value
+    }
+
+    // ---- Días (fuente única: attendance_days) ----
+
+    private fun readAttendanceDays(c: Context): JSONObject {
+        return try {
+            JSONObject(payrollPrefs(c).getString(ATTENDANCE_DAYS_KEY, "{}") ?: "{}")
+        } catch (_: Exception) {
+            JSONObject()
+        }
+    }
+
+    private fun writeAttendanceDays(c: Context, all: JSONObject): Boolean {
+        return try {
+            payrollPrefs(c).edit().putString(ATTENDANCE_DAYS_KEY, all.toString()).commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Lee un día. Null si el trabajador o la fecha no tienen registro. */
+    fun loadDay(c: Context, employeeId: String, date: String): DayRecord? {
+        if (employeeId.isBlank() || date.length != 10) return null
+        return try {
+            val worker = readAttendanceDays(c).optJSONObject(employeeId) ?: return null
+            val dayJson = worker.optJSONObject(date) ?: return null
+            AttendanceCore.dayFromMap(employeeId, date, jsonToMap(dayJson))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Todos los días guardados de un trabajador, por fecha. */
+    fun loadDays(c: Context, employeeId: String): Map<String, DayRecord> {
+        if (employeeId.isBlank()) return emptyMap()
+        return try {
+            val worker = readAttendanceDays(c).optJSONObject(employeeId) ?: return emptyMap()
+            val out = linkedMapOf<String, DayRecord>()
+            val keys = worker.keys()
+            while (keys.hasNext()) {
+                val date = keys.next()
+                val dayJson = worker.optJSONObject(date) ?: continue
+                out[date] = AttendanceCore.dayFromMap(employeeId, date, jsonToMap(dayJson))
+            }
+            out
+        } catch (_: Exception) {
+            emptyMap()
+        }
+    }
+
+    /** Trabajadores con al menos un día guardado (incluye los sin perfil). */
+    private fun attendanceWorkerIds(c: Context): Set<String> {
+        return try {
+            val all = readAttendanceDays(c)
+            val ids = mutableSetOf<String>()
+            val keys = all.keys()
+            while (keys.hasNext()) ids.add(keys.next())
+            ids
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    /**
+     * Guarda un día. Solo actualiza las claves que gestiona el módulo
+     * (las de [AttendanceCore.dayToMap]); cualquier otra clave del día
+     * ("stamp", "wireStamp", "wireEventId", ...) se conserva tal cual.
+     * A nivel de turno también se conservan las claves que el núcleo no
+     * conoce (por ejemplo "number", que escribe OwnerPayrollStore).
+     */
+    fun saveDay(c: Context, day: DayRecord): Boolean {
+        if (day.employeeId.isBlank() || day.date.length != 10) return false
+        return try {
+            val all = readAttendanceDays(c)
+            val worker = all.optJSONObject(day.employeeId) ?: JSONObject()
+            val existing = worker.optJSONObject(day.date) ?: JSONObject()
+            val fresh = mapToJson(AttendanceCore.dayToMap(day))
+            // Conservar claves extra de cada turno (se empareja por
+            // startedAt y, para salidas sin entrada, también por closedAt).
+            val freshShifts = fresh.optJSONArray("shifts") ?: JSONArray()
+            val oldShifts = existing.optJSONArray("shifts") ?: JSONArray()
+            for (i in 0 until freshShifts.length()) {
+                val shiftJson = freshShifts.optJSONObject(i) ?: continue
+                val startedAt = shiftJson.optLong("startedAt", 0L)
+                val closedAt = shiftJson.optLong("closedAt", 0L)
+                for (j in 0 until oldShifts.length()) {
+                    val old = oldShifts.optJSONObject(j) ?: continue
+                    val same = old.optLong("startedAt", 0L) == startedAt &&
+                        (startedAt != 0L || old.optLong("closedAt", 0L) == closedAt)
+                    if (!same) continue
+                    val oldKeys = old.keys()
+                    while (oldKeys.hasNext()) {
+                        val key = oldKeys.next()
+                        if (!shiftJson.has(key)) shiftJson.put(key, old.opt(key))
+                    }
+                    break
+                }
+            }
+            val keys = fresh.keys()
+            while (keys.hasNext()) {
+                val key = keys.next()
+                existing.put(key, fresh.opt(key))
+            }
+            worker.put(day.date, existing)
+            all.put(day.employeeId, worker)
+            writeAttendanceDays(c, all)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---- Horarios ----
+
+    /** Horario del trabajador; si no hay uno guardado, el de por defecto con las horas del perfil. */
+    fun schedule(c: Context, employeeId: String, dailyHours: Int = 9): Schedule {
+        val stored = try {
+            val all = JSONObject(prefs(c).getString(KEY_SCHEDULES, "{}") ?: "{}")
+            val raw = all.optJSONObject(employeeId) ?: JSONObject()
+            AttendanceCore.scheduleFromMap(jsonToMap(raw))
+        } catch (_: Exception) {
+            null
+        }
+        if (stored != null) return stored
+        val profileHours = try {
+            OwnerPayrollStore.profile(c, employeeId)?.hours?.takeIf { it in 1..24 }
+        } catch (_: Exception) {
+            null
+        }
+        return AttendanceCore.defaultSchedule(employeeId, profileHours ?: dailyHours)
+    }
+
+    fun saveSchedule(c: Context, schedule: Schedule): Boolean {
+        if (schedule.employeeId.isBlank()) return false
+        return try {
+            val all = JSONObject(prefs(c).getString(KEY_SCHEDULES, "{}") ?: "{}")
+            all.put(schedule.employeeId, mapToJson(AttendanceCore.scheduleToMap(schedule)))
+            prefs(c).edit().putString(KEY_SCHEDULES, all.toString()).commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---- PIN por trabajador (sal + SHA-256, nunca en claro) ----
+
+    fun setWorkerPin(c: Context, employeeId: String, pin: String): Boolean {
+        if (employeeId.isBlank()) return false
+        if (pin.length !in 4..8 || pin.any { !it.isDigit() }) return false
+        return try {
+            val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+            val digest = MessageDigest.getInstance("SHA-256")
+                .digest(salt + pin.toByteArray(Charsets.UTF_8))
+            val entry = JSONObject()
+                .put("salt", Base64.encodeToString(salt, Base64.NO_WRAP))
+                .put("hash", Base64.encodeToString(digest, Base64.NO_WRAP))
+            val all = JSONObject(prefs(c).getString(KEY_WORKER_PINS, "{}") ?: "{}")
+            all.put(employeeId, entry)
+            prefs(c).edit().putString(KEY_WORKER_PINS, all.toString()).commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun hasWorkerPin(c: Context, employeeId: String): Boolean {
+        if (employeeId.isBlank()) return false
+        return try {
+            val all = JSONObject(prefs(c).getString(KEY_WORKER_PINS, "{}") ?: "{}")
+            all.optJSONObject(employeeId)?.optString("hash").isNullOrBlank() == false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Devuelve el employeeId cuyo PIN coincide, o null. Nunca guarda ni imprime el PIN. */
+    fun verifyWorkerPin(c: Context, pin: String): String? {
+        if (pin.length !in 4..8 || pin.any { !it.isDigit() }) return null
+        return try {
+            val all = JSONObject(prefs(c).getString(KEY_WORKER_PINS, "{}") ?: "{}")
+            val keys = all.keys()
+            while (keys.hasNext()) {
+                val employeeId = keys.next()
+                val entry = all.optJSONObject(employeeId) ?: continue
+                val salt = try {
+                    Base64.decode(entry.optString("salt"), Base64.NO_WRAP)
+                } catch (_: Exception) {
+                    continue
+                }
+                val expected = try {
+                    Base64.decode(entry.optString("hash"), Base64.NO_WRAP)
+                } catch (_: Exception) {
+                    continue
+                }
+                if (salt.isEmpty() || expected.isEmpty()) continue
+                val actual = MessageDigest.getInstance("SHA-256")
+                    .digest(salt + pin.toByteArray(Charsets.UTF_8))
+                if (MessageDigest.isEqual(expected, actual)) return employeeId
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    // ---- Entrada / salida local (PIN) ----
+
+    /** Entrada local. Si hay un turno abierto, devuelve AlreadyOpen y NO crea nada. */
+    @Synchronized
+    fun clockIn(
+        c: Context,
+        employeeId: String,
+        nowTs: Long,
+        shiftLabel: String = ""
+    ): InResult {
+        migrateProvisionalAttendance(c)
+        val date = AttendanceCore.dayOf(nowTs)
+        val day = loadDay(c, employeeId, date)
+        val result = AttendanceCore.registerIn(
+            day, employeeId, date, nowTs, shiftLabel,
+            AttendanceCore.SOURCE_PIN_LOCAL, "", schedule(c, employeeId)
+        )
+        if (result is InResult.Created) saveDay(c, result.day)
+        return result
+    }
+
+    /** Salida local: cierra el mismo registro que abrió su entrada y finaliza el día. */
+    @Synchronized
+    fun clockOut(
+        c: Context,
+        employeeId: String,
+        nowTs: Long,
+        shiftLabel: String = "",
+        motive: String? = null
+    ): OutResult {
+        migrateProvisionalAttendance(c)
+        val date = AttendanceCore.dayOf(nowTs)
+        val day = loadDay(c, employeeId, date)
+        val sched = schedule(c, employeeId)
+        val result = AttendanceCore.registerOut(
+            day, employeeId, date, nowTs, shiftLabel,
+            AttendanceCore.SOURCE_PIN_LOCAL, "", motive, sched
+        )
+        val closedDay = when (result) {
+            is OutResult.Closed -> AttendanceCore.finalizeDay(result.day, sched) ?: result.day
+            is OutResult.Orphan -> AttendanceCore.finalizeDay(result.day, sched) ?: result.day
+        }
+        saveDay(c, closedDay)
+        return when (result) {
+            is OutResult.Closed -> {
+                val shift = closedDay.shifts.firstOrNull { it.id == result.shift.id }
+                    ?: result.shift
+                OutResult.Closed(closedDay, shift)
+            }
+            is OutResult.Orphan -> {
+                val shift = closedDay.shifts.firstOrNull { it.id == result.shift.id }
+                    ?: result.shift
+                OutResult.Orphan(closedDay, shift)
+            }
+        }
+    }
+
+    /**
+     * Cierra un turno abierto con la hora que da el patrón (resolución de
+     * una inconsistencia o de un turno sin cerrar). Queda como
+     * CERRADA_POR_PATRON. False si no había turno abierto ese día.
+     */
+    @Synchronized
+    fun resolveOpenShift(
+        c: Context,
+        employeeId: String,
+        date: String,
+        outTs: Long,
+        motive: String = ""
+    ): Boolean {
+        migrateProvisionalAttendance(c)
+        val day = loadDay(c, employeeId, date) ?: return false
+        val open = day.shifts.firstOrNull { it.status == AttendanceCore.SHIFT_EN_CURSO }
+            ?: return false
+        val closed = AttendanceCore.closeOpenShift(day, open.id, outTs, motive) ?: return false
+        val finalized = AttendanceCore.finalizeDay(closed, schedule(c, employeeId)) ?: closed
+        return saveDay(c, finalized)
+    }
+
+    // ---- Sincronización (lo que llama SeneSyncAndroidBackend) ----
+
+    /**
+     * Aplica un evento AE. Nunca rechaza por perfil desconocido: el día se
+     * guarda igual y el perfil puede llegar después por importación de
+     * reportes. True si quedó guardado (también si el evento ya estaba
+     * aplicado: la idempotencia es por eventId en el núcleo).
+     */
+    @Synchronized
+    fun applySyncIn(
+        c: Context,
+        eventId: String,
+        employeeId: String,
+        date: String,
+        hour: String,
+        shiftLabel: String = ""
+    ): Boolean {
+        migrateProvisionalAttendance(c)
+        val ts = AttendanceCore.tsOf(date, hour)
+        if (employeeId.isBlank() || date.length != 10 || ts <= 0L) return false
+        return try {
+            val sched = schedule(c, employeeId)
+            val day = loadDay(c, employeeId, date)
+            val next = AttendanceCore.applySyncIn(day, employeeId, date, ts, shiftLabel, eventId, sched)
+            val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
+            saveDay(c, finalized)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Aplica un evento AS. Igual que [applySyncIn]: nunca rechaza por perfil desconocido. */
+    @Synchronized
+    fun applySyncOut(
+        c: Context,
+        eventId: String,
+        employeeId: String,
+        date: String,
+        hour: String,
+        shiftLabel: String = "",
+        motive: String? = null
+    ): Boolean {
+        migrateProvisionalAttendance(c)
+        val ts = AttendanceCore.tsOf(date, hour)
+        if (employeeId.isBlank() || date.length != 10 || ts <= 0L) return false
+        return try {
+            val sched = schedule(c, employeeId)
+            val day = loadDay(c, employeeId, date)
+            val next = AttendanceCore.applySyncOut(day, employeeId, date, ts, shiftLabel, eventId, motive, sched)
+            val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
+            saveDay(c, finalized)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---- Migración del log provisional (una sola vez) ----
+
+    /**
+     * Migra el log provisional LOG_ATTENDANCE de SeneSyncStore a
+     * attendance_days, en orden por ts. Idempotente por eventId (el núcleo
+     * no vuelve a aplicar un evento ya guardado). Las filas del log NO se
+     * borran: son el rastro crudo. La bandera "migrated_v1" solo se pone
+     * cuando todas las filas se procesaron sin fallo de guardado, para que
+     * un fallo a mitad reintente en la próxima llamada.
+     */
+    @Synchronized
+    fun migrateProvisionalAttendance(c: Context): Boolean {
+        if (prefs(c).getBoolean(KEY_MIGRATED, false)) return true
+        return try {
+            val rows = SeneSyncStore.readLog(c, SeneSyncStore.LOG_ATTENDANCE)
+            val ordered = (0 until rows.length())
+                .mapNotNull { rows.optJSONObject(it) }
+                .sortedBy { it.optLong("ts", 0L) }
+            var allOk = true
+            for (row in ordered) {
+                val employeeId = row.optString("employeeId")
+                val date = row.optString("date")
+                if (employeeId.isBlank() || date.length != 10) continue
+                val eventId = row.optString("eventId")
+                val shift = row.optString("shift")
+                val inHour = row.optString("inHour")
+                val outHour = row.optString("outHour")
+                val sched = schedule(c, employeeId)
+                var day = loadDay(c, employeeId, date)
+                if (inHour.isNotBlank()) {
+                    val inTs = AttendanceCore.tsOf(date, inHour)
+                    if (inTs > 0L) {
+                        day = AttendanceCore.applySyncIn(
+                            day, employeeId, date, inTs, shift, eventId, sched
+                        )
+                    }
+                }
+                if (outHour.isNotBlank()) {
+                    val outTs = AttendanceCore.tsOf(date, outHour)
+                    if (outTs > 0L) {
+                        // La salida de una fila cerrada siempre trae
+                        // outEventId; si faltara y la fila también trae
+                        // entrada, no se puede reutilizar el eventId de la
+                        // entrada (hasEventId lo daría por aplicado y se
+                        // perdería el cierre), así que se deriva uno.
+                        val outEventId = row.optString("outEventId").ifBlank {
+                            if (inHour.isNotBlank()) "$eventId|OUT" else eventId
+                        }
+                        day = AttendanceCore.applySyncOut(
+                            day, employeeId, date, outTs, shift, outEventId,
+                            row.optString("motive").ifBlank { null }, sched
+                        )
+                    }
+                }
+                val current = day ?: continue
+                val finalized = AttendanceCore.finalizeDay(current, sched) ?: current
+                if (!saveDay(c, finalized)) allOk = false
+            }
+            if (allOk) prefs(c).edit().putBoolean(KEY_MIGRATED, true).commit() else false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    // ---- Excepciones de día ----
+
+    /** Marca un día como PERMISO o VACACIONES. False si el tipo no es válido. */
+    fun setException(
+        c: Context,
+        employeeId: String,
+        date: String,
+        type: String,
+        motive: String,
+        by: String
+    ): Boolean {
+        if (type != AttendanceCore.EXCEPTION_PERMISO &&
+            type != AttendanceCore.EXCEPTION_VACACIONES
+        ) return false
+        if (employeeId.isBlank() || date.length != 10) return false
+        val base = loadDay(c, employeeId, date)
+            ?: DayRecord(employeeId, date, emptyList())
+        val updated = base.copy(
+            exception = type,
+            exceptionMotive = motive,
+            exceptionBy = by,
+            exceptionAtMillis = System.currentTimeMillis()
+        )
+        return saveDay(c, updated)
+    }
+
+    /** Quita la excepción de un día. False si no había día guardado. */
+    fun clearException(c: Context, employeeId: String, date: String): Boolean {
+        val day = loadDay(c, employeeId, date) ?: return false
+        if (day.exception.isBlank()) return true
+        val updated = day.copy(
+            exception = AttendanceCore.EXCEPTION_NONE,
+            exceptionMotive = "",
+            exceptionBy = "",
+            exceptionAtMillis = 0L
+        )
+        return saveDay(c, updated)
+    }
+
+    // ---- Correcciones ----
+
+    private fun payDayNumber(value: String): Int = when (value.trim().lowercase(Locale("es", "MX"))) {
+        "domingo" -> Calendar.SUNDAY
+        "lunes" -> Calendar.MONDAY
+        "martes" -> Calendar.TUESDAY
+        "miércoles", "miercoles" -> Calendar.WEDNESDAY
+        "jueves" -> Calendar.THURSDAY
+        "viernes" -> Calendar.FRIDAY
+        "sábado", "sabado" -> Calendar.SATURDAY
+        else -> Calendar.MONDAY
+    }
+
+    /** Fin de semana (día de pago) del periodo al que pertenece una fecha. Igual que OwnerPayrollStore.periodForDate. */
+    private fun periodForDate(value: String, payDay: Int): String {
+        val date = try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(value)
+        } catch (_: Exception) {
+            null
+        } ?: return ""
+        val cal = Calendar.getInstance().apply { time = date }
+        val delta = (payDay - cal.get(Calendar.DAY_OF_WEEK) + 7) % 7
+        cal.add(Calendar.DAY_OF_YEAR, delta)
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+    }
+
+    /** ¿La nómina del periodo de esta fecha ya está PAGADA? */
+    private fun payrollPaid(c: Context, employeeId: String, date: String): Boolean {
+        return try {
+            val profile = OwnerPayrollStore.profile(c, employeeId) ?: return false
+            val period = periodForDate(date, payDayNumber(profile.payDay))
+            if (period.isBlank()) return false
+            OwnerPayrollStore.payrolls(c, employeeId)
+                .any { it.period == period && it.status == "PAGADA" }
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Corrige un turno. Con nómina PAGADA no se toca el día vivo: la
+     * corrección queda guardada con applied=false. Sin nómina pagada se
+     * aplica, se finaliza el día y se guardan día + corrección.
+     */
+    @Synchronized
+    fun applyCorrection(
+        c: Context,
+        employeeId: String,
+        date: String,
+        shiftId: String,
+        newInTs: Long,
+        newOutTs: Long,
+        motive: String,
+        by: String
+    ): CorrectionResult {
+        val day = loadDay(c, employeeId, date)
+        val paid = payrollPaid(c, employeeId, date)
+        val result = AttendanceCore.applyCorrection(
+            day, shiftId, newInTs, newOutTs, motive, by,
+            System.currentTimeMillis(), paid, schedule(c, employeeId)
+        )
+        when (result) {
+            is CorrectionResult.Applied -> {
+                val sched = schedule(c, employeeId)
+                val finalized = AttendanceCore.finalizeDay(result.day, sched) ?: result.day
+                if (!saveDay(c, finalized)) return result
+                saveCorrection(c, result.correction)
+                return CorrectionResult.Applied(finalized, result.correction)
+            }
+            is CorrectionResult.BlockedByPaidPayroll -> {
+                saveCorrection(c, result.correction)
+                return result
+            }
+            is CorrectionResult.NotFound -> return result
+        }
+    }
+
+    private fun saveCorrection(c: Context, correction: Correction): Boolean {
+        return try {
+            val arr = try {
+                JSONArray(prefs(c).getString(KEY_CORRECTIONS, "[]") ?: "[]")
+            } catch (_: Exception) {
+                JSONArray()
+            }
+            arr.put(mapToJson(AttendanceCore.correctionToMap(correction)))
+            prefs(c).edit().putString(KEY_CORRECTIONS, arr.toString()).commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Historial de correcciones; si se pasa employeeId, solo las de ese trabajador. */
+    fun corrections(c: Context, employeeId: String? = null): List<Correction> {
+        return try {
+            val arr = JSONArray(prefs(c).getString(KEY_CORRECTIONS, "[]") ?: "[]")
+            (0 until arr.length()).mapNotNull { i ->
+                val raw = arr.optJSONObject(i) ?: return@mapNotNull null
+                AttendanceCore.correctionFromMap(jsonToMap(raw))
+            }.filter { employeeId.isNullOrBlank() || it.employeeId == employeeId }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    // ---- Resúmenes ----
+
+    private fun parseWorkDays(raw: String): Set<String> {
+        return raw.split(Regex("[,;|]")).map {
+            it.trim().lowercase(Locale("es", "MX"))
+                .replace("á", "a").replace("é", "e").replace("í", "i")
+                .replace("ó", "o").replace("ú", "u")
+        }.filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun expectedMillisPerDay(sched: Schedule): Long {
+        val entry = AttendanceCore.hourToMinutes(sched.entryHour)
+        val exit = AttendanceCore.hourToMinutes(sched.exitHour)
+        if (entry < 0 || exit <= entry) return 0L
+        return (exit - entry).toLong() * 60_000L
+    }
+
+    fun periodSummary(
+        c: Context,
+        employeeId: String,
+        startDate: String,
+        endDate: String
+    ): PeriodSummary {
+        val days = loadDays(c, employeeId)
+        val profile = try { OwnerPayrollStore.profile(c, employeeId) } catch (_: Exception) { null }
+        val workDays = parseWorkDays(profile?.workDays.orEmpty())
+        val sched = schedule(c, employeeId)
+        return AttendanceCore.periodSummary(
+            days, startDate, endDate, workDays, today(), expectedMillisPerDay(sched)
+        )
+    }
+
+    /** Totales del panel del patrón para una fecha (todos los perfiles). */
+    fun panelTotals(c: Context, date: String): PanelTotals {
+        val profiles = try { OwnerPayrollStore.profiles(c) } catch (_: Exception) { emptyList() }
+        val daysByWorker = linkedMapOf<String, DayRecord?>()
+        val workDaysByWorker = linkedMapOf<String, Set<String>>()
+        for (profile in profiles) {
+            daysByWorker[profile.id] = loadDay(c, profile.id, date)
+            workDaysByWorker[profile.id] = parseWorkDays(profile.workDays)
+        }
+        return AttendanceCore.panelTotals(daysByWorker, date, today(), workDaysByWorker)
+    }
+
+    /** Hoy en "yyyy-MM-dd". */
+    fun today(): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date())
+
+    // ---- Reporte en texto plano ----
+
+    private fun formatMillis(millis: Long): String {
+        val totalMinutes = millis / 60_000L
+        return "${totalMinutes / 60}h ${"%02d".format(totalMinutes % 60)}m"
+    }
+
+    private fun dayLine(
+        day: DayRecord?,
+        date: String,
+        today: String,
+        scheduled: Boolean,
+        expectedMillis: Long
+    ): String? {
+        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis)
+        if (day == null && !scheduled) return null
+        if (day == null && date >= today) return null
+        if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null
+        val label = StringBuilder()
+        label.append(date)
+        label.append(" (").append(AttendanceCore.dayOfWeekName(date)).append("): ")
+        label.append(status)
+        if (day?.exception?.isNotBlank() == true) {
+            if (day.exceptionMotive.isNotBlank()) label.append(" · ").append(day.exceptionMotive)
+        } else if (day != null && day.shifts.isNotEmpty()) {
+            val parts = day.shifts.map { shift ->
+                val inHour = AttendanceCore.displayInHour(shift)
+                val outHour = AttendanceCore.displayOutHour(shift)
+                val late = if (shift.late) " · RETARDO ${shift.lateMinutes} min" else ""
+                val tag = if (shift.shiftLabel.isNotBlank()) " [${shift.shiftLabel}]" else ""
+                "$inHour–$outHour$tag$late"
+            }
+            label.append(" · ").append(parts.joinToString(" | "))
+            label.append(" · ").append(formatMillis(AttendanceCore.workedMillis(day)))
+        }
+        return label.toString()
+    }
+
+    /**
+     * Texto plano del periodo. Sin datos inventados: solo días cargados,
+     * faltas calculadas por el núcleo y el resumen del periodo. "Sin datos"
+     * cuando no hay nada que mostrar.
+     */
+    fun buildReportText(
+        c: Context,
+        employeeId: String? = null,
+        startDate: String,
+        endDate: String
+    ): String {
+        val today = today()
+        val profiles = try { OwnerPayrollStore.profiles(c) } catch (_: Exception) { emptyList() }
+        val profileById = profiles.associateBy { it.id }
+        val workerIds = if (!employeeId.isNullOrBlank()) {
+            listOf(employeeId)
+        } else {
+            (profiles.map { it.id } + attendanceWorkerIds(c)).distinct().sorted()
+        }
+        val out = StringBuilder()
+        var anyData = false
+        for (workerId in workerIds) {
+            val profile = profileById[workerId]
+            val name = profile?.name?.ifBlank { workerId } ?: workerId
+            val days = loadDays(c, workerId)
+            val workDays = parseWorkDays(profile?.workDays.orEmpty())
+            val sched = schedule(c, workerId)
+            val expected = expectedMillisPerDay(sched)
+            val lines = mutableListOf<String>()
+            var current = startDate
+            while (current <= endDate && current.isNotBlank()) {
+                val day = days[current]
+                val scheduled = AttendanceCore.dayOfWeekName(current) in workDays
+                val line = dayLine(day, current, today, scheduled, expected)
+                if (line != null) {
+                    lines.add(line)
+                    anyData = true
+                }
+                current = AttendanceCore.nextDay(current)
+            }
+            val summary = AttendanceCore.periodSummary(
+                days, startDate, endDate, workDays, today, expected
+            )
+            if (lines.isEmpty() && summary.workedDays == 0 && summary.absenceCount == 0 &&
+                summary.permissionDays == 0 && summary.vacationDays == 0
+            ) {
+                continue
+            }
+            anyData = true
+            out.append("TRABAJADOR: ").append(name).append("\n")
+            for (line in lines) out.append(line).append("\n")
+            out.append("Resumen: días trabajados ").append(summary.workedDays)
+                .append(" · turnos ").append(summary.shifts)
+                .append(" · horas ").append(formatMillis(summary.hoursMillis))
+                .append(" · retardos ").append(summary.lateCount)
+                .append(" · faltas ").append(summary.absenceCount)
+                .append(" · incompletos ").append(summary.incompleteDays)
+                .append(" · permisos ").append(summary.permissionDays)
+                .append(" · vacaciones ").append(summary.vacationDays)
+                .append("\n\n")
+        }
+        if (!anyData) return "Sin datos"
+        return out.toString().trimEnd()
+    }
+}

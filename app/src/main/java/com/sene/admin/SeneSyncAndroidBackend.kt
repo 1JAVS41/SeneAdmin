@@ -19,9 +19,11 @@ import org.json.JSONObject
  * - Ventas (V), dañados (PD), caja (CA/CC): registro en SeneSyncStore
  *   (logs locales nuevos; SeneAdmin aún no tiene almacén propio de ventas
  *   ni de caja para eventos [EC]).
- * - Asistencias (AE/AS): registro en SeneSyncStore (almacén PROVISIONAL).
- *   El módulo completo de asistencias (panel, retardos, faltas, nómina)
- *   es trabajo posterior y leerá de aquí o migrará estos registros.
+ * - Asistencias (AE/AS): AttendanceStore (attendance_days en
+ *   sene_admin_payroll_v1), el almacén real del módulo de asistencias:
+ *   panel, retardos, faltas y nómina leen de ahí. El log provisional de
+ *   SeneSyncStore solo queda como rastro crudo y se migra una sola vez
+ *   a attendance_days la primera vez que se usa AttendanceStore.
  * - Préstamos (PR) y consumos (CO): OwnerPayrollStore.addEntry, el
  *   almacén real de nómina (tipos PRESTAMO y CONSUMO). El consumo además
  *   baja la existencia del producto.
@@ -223,62 +225,33 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_CASH, record)
     }
 
-    // ---- Asistencias (almacén PROVISIONAL en SeneSyncStore) ----
+    // ---- Asistencias (AttendanceStore: attendance_days) ----
 
     override fun recordAttendanceIn(
         event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?
     ): Boolean {
-        if (SeneSyncStore.hasInLog(app, SeneSyncStore.LOG_ATTENDANCE, event.id)) return true
-        // Si ya hay una jornada abierta para el mismo trabajador, día y
-        // turno, se guarda este AE como un registro aparte: el módulo de
-        // asistencias debe detectar la inconsistencia y pedir que se
-        // resuelva, no mezclar dos entradas en un solo registro.
-        val record = JSONObject()
-            .put("eventId", event.id)
-            .put("employeeId", employeeId)
-            .put("date", date)
-            .put("inHour", hour)
-            .put("outHour", "")
-            .put("shift", shift.orEmpty())
-            .put("status", "EN_CURSO")
-            .put("ts", event.tsMillis)
-        return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_ATTENDANCE, record)
+        // La entrada se guarda en attendance_days (AttendanceStore): el
+        // módulo de asistencias ya no es provisional. Si ya hay una
+        // jornada abierta, AttendanceCore crea el turno aparte y marca
+        // ambos como inconsistentes para que el panel pida resolverlos.
+        return try {
+            AttendanceStore.applySyncIn(app, event.id, employeeId, date, hour, shift.orEmpty())
+        } catch (_: Exception) {
+            false
+        }
     }
 
     override fun recordAttendanceOut(
         event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, motive: String?
     ): Boolean {
-        if (SeneSyncStore.hasInLog(app, SeneSyncStore.LOG_ATTENDANCE, event.id)) return true
-        val shiftValue = shift.orEmpty()
-        // La salida cierra el mismo registro que abrió su AE: el registro
-        // abierto más antiguo de ese trabajador, día y turno.
-        val closed = SeneSyncStore.updateLog(app, SeneSyncStore.LOG_ATTENDANCE,
-            match = { row ->
-                row.optString("employeeId") == employeeId &&
-                    row.optString("date") == date &&
-                    row.optString("shift") == shiftValue &&
-                    row.optString("status") == "EN_CURSO"
-            },
-            update = { row ->
-                row.put("outHour", hour)
-                row.put("status", "COMPLETADA")
-                row.put("outEventId", event.id)
-                if (!motive.isNullOrBlank()) row.put("motive", motive)
-            })
-        if (closed) return true
-        // Sin AE previo: se guarda la salida como registro a resolver.
+        // La salida cierra el mismo registro que abrió su AE en
+        // attendance_days; sin AE previo queda como salida sin entrada.
         // Nunca se inventa una entrada.
-        val record = JSONObject()
-            .put("eventId", event.id)
-            .put("employeeId", employeeId)
-            .put("date", date)
-            .put("inHour", "")
-            .put("outHour", hour)
-            .put("shift", shiftValue)
-            .put("status", "SALIDA_SIN_ENTRADA")
-            .put("motive", motive.orEmpty())
-            .put("ts", event.tsMillis)
-        return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_ATTENDANCE, record)
+        return try {
+            AttendanceStore.applySyncOut(app, event.id, employeeId, date, hour, shift.orEmpty(), motive)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     // ---- Nómina (OwnerPayrollStore + logs) ----
