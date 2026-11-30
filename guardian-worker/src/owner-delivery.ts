@@ -9,7 +9,9 @@ export interface OwnerDeliveryEnv {
   GUARDIAN_DATA: KVNamespace;
   GUARDIAN_DELIVERY_ENC_KEY: string;
   GUARDIAN_DELIVERY_HMAC_KEY: string;
-  GUARDIAN_NOTIFY_BREVO_KEY?: string;
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_ID?: string;
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET?: string;
+  GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN?: string;
   GUARDIAN_NOTIFY_FROM?: string;
   GUARDIAN_NOTIFY_TO?: string;
 }
@@ -289,7 +291,7 @@ export async function handleOwnerDelivery(request: Request, env: OwnerDeliveryEn
       }
     }
     // Owner notification (push, best-effort): after the event is stored,
-    // notify the owner Muse by email (Brevo). Only .requested and
+    // notify the owner Muse by email (Gmail API). Only .requested and
     // .completed events notify; license.synced stays silent inside
     // notifyOwnerMuse. A notify failure can never change this response:
     // the event is already stored and the answer stays { accepted: true }.

@@ -6,9 +6,11 @@ compatibility_date = "2026-11-26"
 binding = "GUARDIAN_DATA"
 id = "REPLACE_WITH_KV_NAMESPACE_ID"
 
-# Optional secrets for owner notifications (push email via Brevo, see
-# src/owner-notify.ts). Set with `wrangler secret put` only; never commit values:
-#   GUARDIAN_NOTIFY_BREVO_KEY - Brevo API v3 key (xkeysib-...) used to send the email.
-#   GUARDIAN_NOTIFY_FROM - verified Brevo sender address for the notification emails.
+# Optional secrets for owner notifications (push email via the Gmail API,
+# see src/owner-notify.ts). Set with `wrangler secret put` only; never commit values:
+#   GUARDIAN_NOTIFY_GMAIL_CLIENT_ID - OAuth client id of the "SENE GUARDIÁN Worker" app.
+#   GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET - OAuth client secret of the same app.
+#   GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN - OAuth refresh token (scope gmail.send only).
+#   GUARDIAN_NOTIFY_FROM - owner Gmail address the notification emails are sent from.
 #   GUARDIAN_NOTIFY_TO - owner Muse mailbox (<handle>@muse.ai) that receives the notifications.
-# If any of the three is missing, license events are still stored; no email is sent.
+# If any of the five is missing, license events are still stored; no email is sent.

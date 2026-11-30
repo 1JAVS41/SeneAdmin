@@ -47,12 +47,14 @@ jobs:
           DELIVERY_ENC_KEY: ${{ secrets.GUARDIAN_DELIVERY_ENC_KEY }}
           DELIVERY_HMAC_KEY: ${{ secrets.GUARDIAN_DELIVERY_HMAC_KEY }}
           OWNER_TOKEN_HASH: ${{ secrets.GUARDIAN_OWNER_CENTRAL_TOKEN_HASH }}
-          NOTIFY_BREVO_KEY: ${{ secrets.GUARDIAN_NOTIFY_BREVO_KEY }}
+          NOTIFY_GMAIL_CLIENT_ID: ${{ secrets.GUARDIAN_NOTIFY_GMAIL_CLIENT_ID }}
+          NOTIFY_GMAIL_CLIENT_SECRET: ${{ secrets.GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET }}
+          NOTIFY_GMAIL_REFRESH_TOKEN: ${{ secrets.GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN }}
           NOTIFY_FROM: ${{ secrets.GUARDIAN_NOTIFY_FROM }}
           NOTIFY_TO: ${{ secrets.GUARDIAN_NOTIFY_TO }}
         run: |
           set -euo pipefail
-          for name in CF_ACCOUNT_ID CF_API_TOKEN KV_NAMESPACE_ID ADMIN_TOKEN DELIVERY_ENC_KEY DELIVERY_HMAC_KEY OWNER_TOKEN_HASH NOTIFY_BREVO_KEY NOTIFY_FROM NOTIFY_TO; do
+          for name in CF_ACCOUNT_ID CF_API_TOKEN KV_NAMESPACE_ID ADMIN_TOKEN DELIVERY_ENC_KEY DELIVERY_HMAC_KEY OWNER_TOKEN_HASH NOTIFY_GMAIL_CLIENT_ID NOTIFY_GMAIL_CLIENT_SECRET NOTIFY_GMAIL_REFRESH_TOKEN NOTIFY_FROM NOTIFY_TO; do
             if [ -z "${!name:-}" ]; then
               echo "::error::Falta el secreto requerido: $name (configura el secreto correspondiente en GitHub)."
               exit 1
@@ -104,7 +106,9 @@ jobs:
           DELIVERY_ENC_KEY: ${{ secrets.GUARDIAN_DELIVERY_ENC_KEY }}
           DELIVERY_HMAC_KEY: ${{ secrets.GUARDIAN_DELIVERY_HMAC_KEY }}
           OWNER_TOKEN_HASH: ${{ secrets.GUARDIAN_OWNER_CENTRAL_TOKEN_HASH }}
-          NOTIFY_BREVO_KEY: ${{ secrets.GUARDIAN_NOTIFY_BREVO_KEY }}
+          NOTIFY_GMAIL_CLIENT_ID: ${{ secrets.GUARDIAN_NOTIFY_GMAIL_CLIENT_ID }}
+          NOTIFY_GMAIL_CLIENT_SECRET: ${{ secrets.GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET }}
+          NOTIFY_GMAIL_REFRESH_TOKEN: ${{ secrets.GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN }}
           NOTIFY_FROM: ${{ secrets.GUARDIAN_NOTIFY_FROM }}
           NOTIFY_TO: ${{ secrets.GUARDIAN_NOTIFY_TO }}
         run: |
@@ -113,7 +117,9 @@ jobs:
           printf '%s' "$DELIVERY_ENC_KEY" | npx wrangler secret put GUARDIAN_DELIVERY_ENC_KEY --config wrangler.production.toml
           printf '%s' "$DELIVERY_HMAC_KEY" | npx wrangler secret put GUARDIAN_DELIVERY_HMAC_KEY --config wrangler.production.toml
           printf '%s' "$OWNER_TOKEN_HASH" | npx wrangler secret put GUARDIAN_OWNER_CENTRAL_TOKEN_HASH --config wrangler.production.toml
-          printf '%s' "$NOTIFY_BREVO_KEY" | npx wrangler secret put GUARDIAN_NOTIFY_BREVO_KEY --config wrangler.production.toml
+          printf '%s' "$NOTIFY_GMAIL_CLIENT_ID" | npx wrangler secret put GUARDIAN_NOTIFY_GMAIL_CLIENT_ID --config wrangler.production.toml
+          printf '%s' "$NOTIFY_GMAIL_CLIENT_SECRET" | npx wrangler secret put GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET --config wrangler.production.toml
+          printf '%s' "$NOTIFY_GMAIL_REFRESH_TOKEN" | npx wrangler secret put GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN --config wrangler.production.toml
           printf '%s' "$NOTIFY_FROM" | npx wrangler secret put GUARDIAN_NOTIFY_FROM --config wrangler.production.toml
           printf '%s' "$NOTIFY_TO" | npx wrangler secret put GUARDIAN_NOTIFY_TO --config wrangler.production.toml
 
