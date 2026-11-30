@@ -35,6 +35,7 @@ class MainActivity : AppCompatActivity() {
     private var accessGranted = false
     private var biometricFallbackShown = false
     private var updateStatusView: TextView? = null
+    @Volatile private var syncNowRunning = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -139,6 +140,12 @@ class MainActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed) processServerReportEnvelopes()
             })
         }
+        // Receptor [SYNC]: revisión automática al abrir el tablero si pasaron
+        // más de 3 h desde la última sincronización con éxito. Sin Worker
+        // nuevo (ver SeneSyncReceiver): el tablero se abre a diario y el
+        // freno de 3 h mantiene el tráfico mínimo; syncIfDue no llama al
+        // servidor si no toca o si aún no hay vínculo con SENE VENTAS.
+        SeneSyncReceiver.syncIfDue(this)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -637,6 +644,11 @@ class MainActivity : AppCompatActivity() {
             Triple("✓", "Asistencias") { startActivity(Intent(this, PayrollActivity::class.java)) },
             Triple("⚠", "Dañados") { showDamagedProducts() }
         )
+        // Receptor [SYNC]: sincronización manual. Solo pide pendientes,
+        // aplica y confirma ACK; las pantallas normales siguen leyendo local.
+        quickActionRow(
+            Triple("↻", "SINCRONIZAR AHORA") { syncNowFromDashboard() }
+        )
         if (latestInventory != null && lowStockCount > 0) {
             val banner = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -759,6 +771,24 @@ class MainActivity : AppCompatActivity() {
         info("ACTUALIZACIÓN AUTOMÁTICA", autoUpdateSummary() + "\n\n" +
             "SeneAdmin solicita únicamente las novedades pendientes cada dos horas.\n" +
             nextText + "\nNo necesitas pulsar nada para actualizar.")
+    }
+
+    /** Sincronización manual [SYNC]: pide pendientes, aplica y confirma ACK. */
+    private fun syncNowFromDashboard() {
+        if (syncNowRunning) {
+            Toast.makeText(this, "La sincronización ya está en curso.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        syncNowRunning = true
+        Toast.makeText(this, "Sincronizando con SENE VENTAS…", Toast.LENGTH_SHORT).show()
+        SeneSyncReceiver.syncNow(this) { result ->
+            runOnUiThread {
+                syncNowRunning = false
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
+                if (result.success) showHome()
+            }
+        }
     }
 
     private fun showServerReportInbox() {

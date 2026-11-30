@@ -1,0 +1,277 @@
+package com.sene.admin
+
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Receptor [SYNC] — protocolo de códigos compactos v1.
+ *
+ * Contrato: DICCIONARIO-SYNC-v1.md (versión 1). SENE VENTAS agrupa sus
+ * operaciones en un paquete [SYNC] con eventos [EC]; SeneAdmin los
+ * interpreta, valida, guarda en local y responde ACK.
+ *
+ * Este archivo es Kotlin puro (sin Android ni org.json) para que el parser,
+ * la validación y el ACK se puedan probar en JVM sin teléfono.
+ *
+ * Reglas de formato (diccionario §3):
+ * - Dentro de un [EC], los campos se separan con `|` y cada campo es
+ *   `CLAVE=valor`. El valor nunca contiene `|` ni saltos de línea.
+ * - El valor se lee hasta el siguiente `|`; un `=` dentro del valor está
+ *   permitido (se corta solo por el primer `=`).
+ * - Dinero: pesos con 2 decimales, sin comas ni símbolo (`350.00`).
+ * - `TS`: milisegundos epoch. Todos los eventos lo llevan.
+ * - `ID`: identificador único del evento. Dos eventos nunca comparten ID.
+ * - Campos vacíos se omiten (no se escribe `CLAVE=` sin valor).
+ */
+object SeneSyncProtocol {
+
+    const val DICTIONARY_VERSION = 1
+    const val SYNC_OPEN = "[SYNC]"
+    const val SYNC_CLOSE = "[/SYNC]"
+    const val EVENT_PREFIX = "[EC]"
+
+    /** Los 14 tipos del diccionario v1 (§5). */
+    val KNOWN_TYPES = setOf(
+        "V", "IE", "IS", "SI", "MC", "PD", "CA", "CC",
+        "AE", "AS", "PR", "AB", "CO", "NP"
+    )
+
+    data class SyncEvent(
+        val id: String,
+        val type: String,
+        val tsMillis: Long,
+        val fields: Map<String, String>
+    ) {
+        /** Valor crudo de un campo, o null si no viene. */
+        fun field(key: String): String? = fields[key]
+
+        /** Dinero en centavos (`350.00` -> 35000), o null si no es válido. */
+        fun money(key: String): Long? = fields[key]?.let { moneyToCents(it) }
+
+        /** Entero (`Q`, `STOCK`), o null si no es válido. */
+        fun intField(key: String): Int? = fields[key]?.toIntOrNull()
+
+        /** Lista `P` de una venta: `12:2,18:1` -> [(12, 2), (18, 1)]. */
+        fun products(): List<Pair<String, Int>>? = fields["P"]?.let { parseProductList(it) }
+    }
+
+    data class SyncPackage(
+        val batch: String,
+        val installationId: String?,
+        val events: List<SyncEvent>,
+        /** Líneas [EC] que no se pudieron interpretar (sin ID usable). */
+        val unparseableLines: List<String> = emptyList()
+    )
+
+    data class ParseResult(
+        val pkg: SyncPackage?,
+        val error: String?,
+        val warnings: List<String> = emptyList()
+    )
+
+    private val MONEY_REGEX = Regex("^-?\\d+(\\.\\d{1,2})?$")
+    private val HOUR_REGEX = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
+    private val BATCH_REGEX = Regex("^\\d{6}$")
+    private val KEY_REGEX = Regex("^[A-Z]+$")
+
+    /**
+     * Dinero en texto a centavos, sin usar coma flotante (sin errores de
+     * redondeo). Acepta `350.00` y `350`; rechaza `$350`, `350,00` y texto.
+     */
+    fun moneyToCents(value: String): Long? {
+        val clean = value.trim()
+        if (!MONEY_REGEX.matches(clean)) return null
+        val negative = clean.startsWith("-")
+        val digits = clean.removePrefix("-")
+        val parts = digits.split(".")
+        val whole = parts[0].toLongOrNull() ?: return null
+        val frac = when (parts.size) {
+            1 -> 0L
+            2 -> (parts[1] + "00").substring(0, 2).toLongOrNull() ?: return null
+            else -> return null
+        }
+        val cents = whole * 100L + frac
+        return if (negative) -cents else cents
+    }
+
+    /** `12:2,18:1` -> [(12, 2), (18, 1)]. Null si algún par está mal formado. */
+    fun parseProductList(value: String): List<Pair<String, Int>>? {
+        if (value.isBlank()) return null
+        val out = mutableListOf<Pair<String, Int>>()
+        for (part in value.split(",")) {
+            val kv = part.split(":")
+            if (kv.size != 2) return null
+            val code = kv[0].trim()
+            val qty = kv[1].trim().toIntOrNull() ?: return null
+            if (code.isBlank() || qty <= 0) return null
+            out.add(code to qty)
+        }
+        return out.ifEmpty { null }
+    }
+
+    /** Hora local `HH:mm` (00:00–23:59). */
+    fun validHour(value: String): Boolean = HOUR_REGEX.matches(value.trim())
+
+    /** Día `yyyy-MM-dd` (zona horaria local) a partir de milisegundos epoch. */
+    fun dayOf(tsMillis: Long): String =
+        SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(tsMillis))
+
+    /** `yyyy-MM-dd HH:mm:ss` para el campo `updated` de los snapshots locales. */
+    fun dateTimeOf(tsMillis: Long): String =
+        SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(tsMillis))
+
+    /**
+     * Interpreta una línea `[EC]`. Devuelve null si no se puede interpretar
+     * (sin ID, sin tipo o sin TS válido): esa línea queda en
+     * [SyncPackage.unparseableLines] y nunca se confirma en el ACK, porque
+     * sin ID no hay nada que confirmar.
+     */
+    fun parseEventLine(line: String): SyncEvent? {
+        val body = line.trim()
+        if (!body.startsWith(EVENT_PREFIX)) return null
+        val raw = body.removePrefix(EVENT_PREFIX).trim()
+        if (raw.isBlank()) return null
+        val fields = linkedMapOf<String, String>()
+        for (part in raw.split("|")) {
+            val sep = part.indexOf('=')
+            if (sep <= 0) return null
+            val key = part.substring(0, sep).trim()
+            val value = part.substring(sep + 1)
+            if (!KEY_REGEX.matches(key) || value.isBlank()) return null
+            fields[key] = value
+        }
+        val id = fields["ID"] ?: return null
+        val type = fields["T"] ?: return null
+        val ts = fields["TS"]?.toLongOrNull() ?: return null
+        if (ts <= 0L) return null
+        return SyncEvent(id, type, ts, fields)
+    }
+
+    /**
+     * Interpreta un paquete [SYNC] completo. Valida la versión del
+     * diccionario y el BATCH; un `N` distinto de la cantidad real de eventos
+     * no rechaza el paquete (se procesan los eventos presentes) pero queda
+     * como advertencia.
+     */
+    fun parsePackage(text: String): ParseResult {
+        val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
+        if (lines.isEmpty()) return ParseResult(null, "Paquete vacío.")
+        if (lines.first() != SYNC_OPEN) return ParseResult(null, "El paquete no empieza con [SYNC].")
+        if (lines.last() != SYNC_CLOSE) return ParseResult(null, "El paquete no termina con [/SYNC].")
+        val warnings = mutableListOf<String>()
+        val header = mutableMapOf<String, String>()
+        val events = mutableListOf<SyncEvent>()
+        val unparseable = mutableListOf<String>()
+        var sawEvent = false
+        for (line in lines.drop(1).dropLast(1)) {
+            if (line.startsWith(EVENT_PREFIX)) {
+                sawEvent = true
+                val event = parseEventLine(line)
+                if (event == null) unparseable.add(line) else events.add(event)
+                continue
+            }
+            if (sawEvent) {
+                warnings.add("Línea fuera de lugar dentro del paquete: $line")
+                continue
+            }
+            val sep = line.indexOf('=')
+            if (sep <= 0) return ParseResult(null, "Encabezado inválido: $line")
+            header[line.substring(0, sep).trim()] = line.substring(sep + 1).trim()
+        }
+        val version = header["V"]?.toIntOrNull()
+        if (version != DICTIONARY_VERSION) {
+            return ParseResult(null, "Versión del diccionario no soportada: ${header["V"]}.")
+        }
+        val batch = header["BATCH"].orEmpty()
+        if (!BATCH_REGEX.matches(batch)) {
+            return ParseResult(null, "BATCH inválido o ausente: ${header["BATCH"]}.")
+        }
+        val from = header["FROM"]
+        if (from != null && from != "VENTAS") {
+            return ParseResult(null, "Remitente inesperado: $from.")
+        }
+        val to = header["TO"]
+        if (to != null && to != "SENEADMIN") {
+            return ParseResult(null, "Destinatario inesperado: $to.")
+        }
+        val expected = header["N"]?.toIntOrNull()
+        if (expected != null && expected != events.size) {
+            warnings.add("N=$expected pero el paquete trae ${events.size} eventos.")
+        }
+        if (unparseable.isNotEmpty()) {
+            warnings.add("${unparseable.size} línea(s) [EC] no se pudieron interpretar y no se confirmarán.")
+        }
+        return ParseResult(
+            SyncPackage(batch, header["INST"], events, unparseable),
+            error = null,
+            warnings = warnings
+        )
+    }
+
+    /**
+     * Valida un evento ya interpretado según el diccionario §5–§6.
+     * Devuelve el motivo del rechazo, o null si el evento es válido.
+     * Un evento inválido va a ERROR en el ACK y permanece pendiente en el
+     * servidor: nunca se guarda a medias ni se confirma.
+     */
+    fun validate(event: SyncEvent): String? {
+        if (event.id.isBlank()) return "Sin ID."
+        if (event.type !in KNOWN_TYPES) return "Tipo desconocido: ${event.type}."
+        if (event.tsMillis <= 0L) return "TS inválido."
+        val f = event.fields
+        fun need(key: String): String? =
+            if (f[key].isNullOrBlank()) "Falta $key." else null
+        fun needMoney(key: String, minCents: Long = 0L): String? {
+            val cents = event.money(key) ?: return "$key no es dinero válido."
+            if (cents < minCents) return "$key no puede ser menor que ${minCents / 100.0}."
+            return null
+        }
+        fun needQty(key: String): String? {
+            val qty = event.intField(key) ?: return "$key no es cantidad válida."
+            if (qty <= 0) return "$key debe ser mayor que 0."
+            return null
+        }
+        fun needIntMin(key: String, min: Int): String? {
+            val value = event.intField(key) ?: return "$key no es cantidad válida."
+            if (value < min) return "$key no puede ser menor que $min."
+            return null
+        }
+        fun needSingleProduct(): String? {
+            val code = f["P"].orEmpty()
+            if (code.isBlank()) return "Falta P."
+            if (':' in code || ',' in code) return "P debe ser un solo producto."
+            return null
+        }
+        return when (event.type) {
+            "V" -> need("D") ?: needMoney("TOT")
+                ?: if (event.products() == null) "P no es lista de productos válida." else null
+            "IE", "IS" -> needSingleProduct() ?: needQty("Q")
+            "SI" -> needSingleProduct() ?: needIntMin("STOCK", 0)
+                ?: (f["PRC"]?.let { needMoney("PRC") })
+            "MC" -> needSingleProduct()
+                ?: if (f["PRC"] == null && f["CAT"].isNullOrBlank()) "MC sin PRC ni CAT."
+                else f["PRC"]?.let { needMoney("PRC") }
+            "PD" -> needSingleProduct() ?: needQty("Q")
+            "CA" -> need("TUR") ?: needMoney("INI")
+            "CC" -> need("TUR") ?: needMoney("ESP")
+                ?: (f["CON"]?.let { needMoney("CON") })
+            "AE", "AS" -> need("EMP") ?: when {
+                f["H"].isNullOrBlank() -> "Falta H."
+                !validHour(f["H"]!!) -> "H no es hora válida."
+                else -> null
+            }
+            "PR", "AB" -> need("EMP") ?: needMoney("IMP", 1L)
+            "CO" -> need("EMP") ?: needSingleProduct() ?: needQty("Q") ?: needMoney("IMP")
+            "NP" -> need("EMP") ?: need("PER") ?: needMoney("NET")
+            else -> "Tipo desconocido: ${event.type}."
+        }
+    }
+
+    /**
+     * Texto ACK del protocolo (§7): solo los eventos realmente guardados van
+     * en OK; los fallidos van en ERROR y permanecen pendientes.
+     */
+    fun buildAckText(batch: String, okIds: List<String>, errorIds: List<String>): String =
+        "ACK\nBATCH=$batch\nOK=${okIds.joinToString(",")}\nERROR=${errorIds.joinToString(",")}"
+}
