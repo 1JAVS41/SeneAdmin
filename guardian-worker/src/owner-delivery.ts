@@ -1,1 +1,339 @@
-LyoqCiAqIEVuY3J5cHRlZCBvd25lci1ldmVudCB0cmFuc3BvcnQgZm9yIFNFUlZFUi1TRU5FIHJlcXVlc3QgY29kZXMuCiAqIEtWIHN0b3JlcyBjaXBoZXJ0ZXh0IG9ubHkuIFBsYWludGV4dCBpcyByZXR1cm5lZCBvbmx5IHRocm91Z2ggdGhlIGNlbnRyYWxseQogKiBhdXRoZW50aWNhdGVkIG93bmVyIHJvdXRlIGluIGluZGV4LnRzLCBuZXZlciB0aHJvdWdoIGFuIGluc3RhbGxhdGlvbi9NdXNlIHRva2VuLgogKi8KaW1wb3J0IHsgbm90aWZ5T3duZXJNdXNlIH0gZnJvbSAiLi9vd25lci1ub3RpZnkiOwoKZXhwb3J0IGludGVyZmFjZSBPd25lckRlbGl2ZXJ5RW52IHsKICBHVUFSRElBTl9EQVRBOiBLVk5hbWVzcGFjZTsKICBHVUFSRElBTl9ERUxJVkVSWV9FTkNfS0VZOiBzdHJpbmc7CiAgR1VBUkRJQU5fREVMSVZFUllfSE1BQ19LRVk6IHN0cmluZzsKICBHVUFSRElBTl9OT1RJRllfR01BSUxfQ0xJRU5UX0lEPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9HTUFJTF9DTElFTlRfU0VDUkVUPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9HTUFJTF9SRUZSRVNIX1RPS0VOPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9GUk9NPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9UTz86IHN0cmluZzsKfQpjb25zdCBlbmMgPSBuZXcgVGV4dEVuY29kZXIoKTsKY29uc3QgZGVjID0gbmV3IFRleHREZWNvZGVyKCk7CmZ1bmN0aW9uIGZyb21CNjQodmFsdWU6IHN0cmluZyk6IFVpbnQ4QXJyYXkgewogIGlmICghL15bQS1aYS16MC05Xy1dKyQvLnRlc3QodmFsdWUpKSB0aHJvdyBuZXcgRXJyb3IoImludmFsaWRfYmFzZTY0Iik7CiAgY29uc3QgcmF3ID0gYXRvYih2YWx1ZS5yZXBsYWNlKC8tL2csICIrIikucmVwbGFjZSgvXy9nLCAiLyIpKTsKICByZXR1cm4gVWludDhBcnJheS5mcm9tKHJhdywgYyA9PiBjLmNoYXJDb2RlQXQoMCkpOwp9CmZ1bmN0aW9uIGpzb24oZGF0YTogdW5rbm93biwgc3RhdHVzID0gMjAwKTogUmVzcG9uc2UgewogIHJldHVybiBuZXcgUmVzcG9uc2UoSlNPTi5zdHJpbmdpZnkoZGF0YSksIHsgc3RhdHVzLCBoZWFkZXJzOiB7ICJjb250ZW50LXR5cGUiOiAiYXBwbGljYXRpb24vanNvbjsgY2hhcnNldD11dGYtOCIsICJjYWNoZS1jb250cm9sIjogIm5vLXN0b3JlIiB9IH0pOwp9CmFzeW5jIGZ1bmN0aW9uIGhtYWNLZXkodmFsdWU6IHN0cmluZyk6IFByb21pc2U8Q3J5cHRvS2V5PiB7CiAgY29uc3QgcmF3ID0gZnJvbUI2NCh2YWx1ZSk7CiAgaWYgKHJhdy5ieXRlTGVuZ3RoIDwgMzIpIHRocm93IG5ldyBFcnJvcigiaW52YWxpZF9obWFjX2tleSIpOwogIHJldHVybiBjcnlwdG8uc3VidGxlLmltcG9ydEtleSgicmF3IiwgcmF3IGFzIHVua25vd24gYXMgQnVmZmVyU291cmNlLCB7IG5hbWU6ICJITUFDIiwgaGFzaDogIlNIQS0yNTYiIH0sIGZhbHNlLCBbInZlcmlmeSJdKTsKfQphc3luYyBmdW5jdGlvbiBhZXNLZXkodmFsdWU6IHN0cmluZyk6IFByb21pc2U8Q3J5cHRvS2V5PiB7CiAgY29uc3QgcmF3ID0gZnJvbUI2NCh2YWx1ZSk7CiAgaWYgKHJhdy5ieXRlTGVuZ3RoICE9PSAzMikgdGhyb3cgbmV3IEVycm9yKCJpbnZhbGlkX2Flc19rZXkiKTsKICByZXR1cm4gY3J5cHRvLnN1YnRsZS5pbXBvcnRLZXkoInJhdyIsIHJhdyBhcyB1bmtub3duIGFzIEJ1ZmZlclNvdXJjZSwgIkFFUy1HQ00iLCBmYWxzZSwgWyJkZWNyeXB0Il0pOwp9CmZ1bmN0aW9uIHZhbGlkVXVpZCh2YWx1ZTogdW5rbm93bik6IHZhbHVlIGlzIHN0cmluZyB7CiAgcmV0dXJuIHR5cGVvZiB2YWx1ZSA9PT0gInN0cmluZyIgJiYgL15bMC05YS1mXXs4fS1bMC05YS1mXXs0fS1bMS04XVswLTlhLWZdezN9LVs4OWFiXVswLTlhLWZdezN9LVswLTlhLWZdezEyfSQvaS50ZXN0KHZhbHVlKTsKfQpmdW5jdGlvbiB2YWxpZEluc3RhbGxhdGlvbklkKHZhbHVlOiB1bmtub3duKTogdmFsdWUgaXMgc3RyaW5nIHsKICByZXR1cm4gdHlwZW9mIHZhbHVlID09PSAic3RyaW5nIiAmJiAvXlthLWYwLTktXXsyMCwxMDB9JC9pLnRlc3QodmFsdWUpOwp9CmZ1bmN0aW9uIHZhbGlkRGF0ZSh2YWx1ZTogdW5rbm93bik6IHZhbHVlIGlzIHN0cmluZyB7CiAgcmV0dXJuIHR5cGVvZiB2YWx1ZSA9PT0gInN0cmluZyIgJiYgTnVtYmVyLmlzRmluaXRlKERhdGUucGFyc2UodmFsdWUpKTsKfQovKiogQSBsaWNlbnNlIHRoYXQgaXMgYWN0dWFsbHkgYWN0aXZlLCBhcyByZXBvcnRlZCBieSB0aGUgU0VORSBWRU5UQVMgcHJvZHVjZXIuCiAqIEl0IGlzIGJ1aWx0IG9ubHkgZnJvbSBhIGNvbXBsZXRlZCBhY3RpdmF0aW9uL3JlbmV3YWwgZXZlbnQ7IGl0IGlzIG5ldmVyCiAqIGludmVudGVkIGZyb20gYSBwZW5kaW5nIHJlcXVlc3QuIFRoZSBhY3RpdmF0aW9uIGNvZGUgaXMgZGVsaWJlcmF0ZWx5IE5PVAogKiBpbmNsdWRlZCBoZXJlOiB0aGUgb3duZXIgYWxyZWFkeSBoYXMgaXQgZnJvbSB0aGUgcmVxdWVzdCwgYW5kIHRoZSBhY3RpdmUKICogbGlzdCBvbmx5IG5lZWRzIGZvbGlvLCBidXNpbmVzcywgdHlwZSBhbmQgdmFsaWRpdHkgZGF0ZXMuICovCmV4cG9ydCB0eXBlIEFjdGl2ZUxpY2Vuc2UgPSB7CiAgZm9saW86IHN0cmluZzsKICBpbnN0YWxsYXRpb25JZDogc3RyaW5nOwogIGJ1c2luZXNzTmFtZTogc3RyaW5nOwogIHJlcXVlc3RUeXBlOiAiYWN0aXZhdGlvbiIgfCAicmVuZXdhbCI7CiAgdmFsaWRGcm9tOiBzdHJpbmc7CiAgdmFsaWRVbnRpbDogc3RyaW5nOwogIHN0YXR1czogImFjdGl2ZSI7Cn07CmV4cG9ydCBmdW5jdGlvbiBpc0NvbXBsZXRlZExpY2Vuc2VFdmVudCh2YWx1ZTogYW55KTogYm9vbGVhbiB7CiAgcmV0dXJuICEhdmFsdWUgJiYgWyJhY3RpdmF0aW9uLmNvbXBsZXRlZCIsICJyZW5ld2FsLmNvbXBsZXRlZCJdLmluY2x1ZGVzKHZhbHVlLmV2ZW50X3R5cGUpOwp9CmV4cG9ydCBmdW5jdGlvbiBpc1N5bmNlZExpY2Vuc2VFdmVudCh2YWx1ZTogYW55KTogYm9vbGVhbiB7CiAgcmV0dXJuICEhdmFsdWUgJiYgdmFsdWUuZXZlbnRfdHlwZSA9PT0gImxpY2Vuc2Uuc3luY2VkIjsKfQovKiogQSBkZXZpY2UgdHJhbnNmZXIgKHRyYW5zZmVyLmNvbXBsZXRlZCk6IHRoZSBsaWNlbnNlIG1vdmVzIGZyb20KICogb2xkX2luc3RhbGxhdGlvbl9pZCB0byBpbnN0YWxsYXRpb25faWQuIEl0IGNhcnJpZXMgbm8gcmVxdWVzdF90eXBlLAogKiBhbW91bnQsIGN1cnJlbmN5LCBjb2RlIG9yIHBheW1lbnRfc3RhdHVzLCBhbmQgdmFsaWRfdW50aWwgaXMgbnVsbCB3aGVuCiAqIHRoZSBidXNpbmVzcyBoYXMgbm90IGFjdGl2YXRlZCB5ZXQuICovCmV4cG9ydCBmdW5jdGlvbiBpc1RyYW5zZmVyRXZlbnQodmFsdWU6IGFueSk6IGJvb2xlYW4gewogIHJldHVybiAhIXZhbHVlICYmIHZhbHVlLmV2ZW50X3R5cGUgPT09ICJ0cmFuc2Zlci5jb21wbGV0ZWQiOwp9Ci8qKiBBIGNvbXBsZXRlZCBhY3RpdmF0aW9uL3JlbmV3YWwsIG9yIGEgb25lLXRpbWUgc3luYyBvZiBhbiBhbHJlYWR5LWFjdGl2ZQogKiBsaWNlbnNlIChsaWNlbnNlLnN5bmNlZCwgZGVzaWduIHNlY3Rpb24gMyk6IGJvdGggY291bnQgYXMgYWN0aXZlLiBUaGUKICogc3luY2VkIGV2ZW50IGNhcnJpZXMgbm8gYWN0aXZhdGlvbiBjb2RlIOKAlCB0aGUgcGxhaW4gY29kZSBvZiBhbgogKiBhbHJlYWR5LWFjdGl2ZSBsaWNlbnNlIGNhbm5vdCBiZSByZWNvdmVyZWQgZnJvbSBEMSAob25seSBjb2RlX2hhc2gKICogcmVtYWlucykg4oCUIHNvIGl0IGlzIHZhbGlkIHdpdGhvdXQgYSBgY29kZWAgZmllbGQuICovCmV4cG9ydCBmdW5jdGlvbiBpc0FjdGl2ZUxpY2Vuc2VFdmVudCh2YWx1ZTogYW55KTogYm9vbGVhbiB7CiAgcmV0dXJuIGlzQ29tcGxldGVkTGljZW5zZUV2ZW50KHZhbHVlKSB8fCBpc1N5bmNlZExpY2Vuc2VFdmVudCh2YWx1ZSk7Cn0KZXhwb3J0IGZ1bmN0aW9uIGlzQWN0aXZlTGljZW5zZSh2YWx1ZTogYW55LCBub3cgPSBEYXRlLm5vdygpKTogYm9vbGVhbiB7CiAgcmV0dXJuIGlzQWN0aXZlTGljZW5zZUV2ZW50KHZhbHVlKSAmJgogICAgdmFsaWREYXRlKHZhbHVlLnZhbGlkX2Zyb20pICYmIHZhbGlkRGF0ZSh2YWx1ZS52YWxpZF91bnRpbCkgJiYKICAgIERhdGUucGFyc2UodmFsdWUudmFsaWRfdW50aWwpID49IG5vdzsKfQoKLyoqIFBlci1pbnN0YWxsYXRpb24gbGljZW5zZSByZWNvcmQgdXNlZCBieSB0aGUgY2xpZW50LU11c2UgbGljZW5zZSBnYXRlCiAqIChkZXNpZ24gc2VjdGlvbiAyKTogb25lIEtWIHJlYWQgcGVyIGNhbGwgZGVjaWRlcyBhY3RpdmUgdnMgZXhwaXJlZC4gSXQKICogaXMgd3JpdHRlbiB3aGVuIGEgY29tcGxldGVkIG9yIHN5bmNlZCBsaWNlbnNlIGV2ZW50IGlzIHN0b3JlZCwgbmV2ZXIgZm9yCiAqIGEgcGVuZGluZyByZXF1ZXN0LCBhbmQgaXQgaGFzIG5vIGV4cGlyYXRpb25UdGw6IGxpY2Vuc2UgaGlzdG9yeSBpcyBuZXZlcgogKiBkZWxldGVkOyBleHBpcnkgaXMgZGVjaWRlZCBieSBjb21wYXJpbmcgdmFsaWRVbnRpbCB3aXRoIG5vdy4gKi8KZXhwb3J0IHR5cGUgTGljZW5zZVJlY29yZCA9IHsKICBpbnN0YWxsYXRpb25JZDogc3RyaW5nOwogIGZvbGlvOiBzdHJpbmc7CiAgcmVxdWVzdFR5cGU6ICJhY3RpdmF0aW9uIiB8ICJyZW5ld2FsIjsKICB2YWxpZEZyb206IHN0cmluZzsKICB2YWxpZFVudGlsOiBzdHJpbmc7CiAgdXBkYXRlZEF0OiBzdHJpbmc7Cn07CmV4cG9ydCBjb25zdCBMSUNFTlNFX1JFQ09SRF9QUkVGSVggPSAibGljZW5zZTp2MToiOwpleHBvcnQgZnVuY3Rpb24gbGljZW5zZVJlY29yZEtleShpbnN0YWxsYXRpb25JZDogc3RyaW5nKTogc3RyaW5nIHsKICByZXR1cm4gTElDRU5TRV9SRUNPUkRfUFJFRklYICsgaW5zdGFsbGF0aW9uSWQ7Cn0KZXhwb3J0IGZ1bmN0aW9uIGlzTGljZW5zZVJlY29yZEFjdGl2ZShyZWNvcmQ6IHVua25vd24sIG5vdyA9IERhdGUubm93KCkpOiBib29sZWFuIHsKICBpZiAoIXJlY29yZCB8fCB0eXBlb2YgcmVjb3JkICE9PSAib2JqZWN0IikgcmV0dXJuIGZhbHNlOwogIGNvbnN0IHIgPSByZWNvcmQgYXMgUGFydGlhbDxMaWNlbnNlUmVjb3JkPjsKICByZXR1cm4gdHlwZW9mIHIuaW5zdGFsbGF0aW9uSWQgPT09ICJzdHJpbmciICYmIHR5cGVvZiByLmZvbGlvID09PSAic3RyaW5nIiAmJgogICAgKHIucmVxdWVzdFR5cGUgPT09ICJhY3RpdmF0aW9uIiB8fCByLnJlcXVlc3RUeXBlID09PSAicmVuZXdhbCIpICYmCiAgICB2YWxpZERhdGUoci52YWxpZEZyb20pICYmIHZhbGlkRGF0ZShyLnZhbGlkVW50aWwpICYmCiAgICBEYXRlLnBhcnNlKHIudmFsaWRVbnRpbCBhcyBzdHJpbmcpID49IG5vdzsKfQpleHBvcnQgZnVuY3Rpb24gbGljZW5zZVJlY29yZEZyb21FdmVudChldmVudDogYW55KTogTGljZW5zZVJlY29yZCB7CiAgcmV0dXJuIHsKICAgIGluc3RhbGxhdGlvbklkOiBldmVudC5pbnN0YWxsYXRpb25faWQgYXMgc3RyaW5nLAogICAgZm9saW86IGV2ZW50LmZvbGlvIGFzIHN0cmluZywKICAgIHJlcXVlc3RUeXBlOiBldmVudC5yZXF1ZXN0X3R5cGUgYXMgImFjdGl2YXRpb24iIHwgInJlbmV3YWwiLAogICAgdmFsaWRGcm9tOiBldmVudC52YWxpZF9mcm9tIGFzIHN0cmluZywKICAgIHZhbGlkVW50aWw6IGV2ZW50LnZhbGlkX3VudGlsIGFzIHN0cmluZywKICAgIHVwZGF0ZWRBdDogbmV3IERhdGUoKS50b0lTT1N0cmluZygpLAogIH07Cn0KLyoqIEtlZXAgb25seSBhY3RpdmUgbGljZW5zZXMsIGluIGEgc2FmZSBwdWJsaWMgc2hhcGUgKG5vIGNvZGUsIG5vIHdoYXRzYXBwLAogKiBubyBob2xkZXIgbmFtZSwgbm8gYW1vdW50KS4gU29ydGVkIGJ5IGV4cGlyeSwgc29vbmVzdCBmaXJzdC4gKi8KZXhwb3J0IGZ1bmN0aW9uIGFjdGl2ZUxpY2Vuc2VzRnJvbUV2ZW50cyhldmVudHM6IHVua25vd25bXSwgbm93ID0gRGF0ZS5ub3coKSk6IHsgdG90YWw6IG51bWJlcjsgbGljZW5zZXM6IEFjdGl2ZUxpY2Vuc2VbXSB9IHsKICBjb25zdCBsaWNlbnNlcyA9IChldmVudHMgYXMgYW55W10pCiAgICAuZmlsdGVyKChldmVudCkgPT4gaXNBY3RpdmVMaWNlbnNlKGV2ZW50LCBub3cpKQogICAgLm1hcCgoZXZlbnQpID0+ICh7CiAgICAgIGZvbGlvOiBldmVudC5mb2xpbyBhcyBzdHJpbmcsCiAgICAgIGluc3RhbGxhdGlvbklkOiBldmVudC5pbnN0YWxsYXRpb25faWQgYXMgc3RyaW5nLAogICAgICBidXNpbmVzc05hbWU6IGV2ZW50LmJ1c2luZXNzX25hbWUgYXMgc3RyaW5nLAogICAgICByZXF1ZXN0VHlwZTogZXZlbnQucmVxdWVzdF90eXBlIGFzICJhY3RpdmF0aW9uIiB8ICJyZW5ld2FsIiwKICAgICAgdmFsaWRGcm9tOiBldmVudC52YWxpZF9mcm9tIGFzIHN0cmluZywKICAgICAgdmFsaWRVbnRpbDogZXZlbnQudmFsaWRfdW50aWwgYXMgc3RyaW5nLAogICAgICBzdGF0dXM6ICJhY3RpdmUiIGFzIGNvbnN0LAogICAgfSkpCiAgICAuc29ydCgoYSwgYikgPT4gRGF0ZS5wYXJzZShhLnZhbGlkVW50aWwpIC0gRGF0ZS5wYXJzZShiLnZhbGlkVW50aWwpIHx8IGEuZm9saW8ubG9jYWxlQ29tcGFyZShiLmZvbGlvKSk7CiAgcmV0dXJuIHsgdG90YWw6IGxpY2Vuc2VzLmxlbmd0aCwgbGljZW5zZXMgfTsKfQoKLyoqIEtlZXAgb25seSBkZXZpY2UgdHJhbnNmZXJzLCBpbiBhIHNhZmUgcHVibGljIHNoYXBlIChubyBjb2RlLCBubwogKiB3aGF0c2FwcCwgbm8gaG9sZGVyIG5hbWUsIG5vIGFtb3VudCkuIFNvcnRlZCBuZXdlc3QgZmlyc3QuICovCmV4cG9ydCB0eXBlIERldmljZVRyYW5zZmVyID0gewogIGZvbGlvOiBzdHJpbmc7CiAgYnVzaW5lc3NOYW1lOiBzdHJpbmc7CiAgb2xkSW5zdGFsbGF0aW9uSWQ6IHN0cmluZzsKICBpbnN0YWxsYXRpb25JZDogc3RyaW5nOwogIHZhbGlkVW50aWw6IHN0cmluZyB8IG51bGw7CiAgdHJhbnNmZXJyZWRBdDogc3RyaW5nOwp9OwpleHBvcnQgZnVuY3Rpb24gZGV2aWNlVHJhbnNmZXJzRnJvbUV2ZW50cyhldmVudHM6IHVua25vd25bXSk6IHsgdG90YWw6IG51bWJlcjsgdHJhbnNmZXJzOiBEZXZpY2VUcmFuc2ZlcltdIH0gewogIGNvbnN0IHRyYW5zZmVycyA9IChldmVudHMgYXMgYW55W10pCiAgICAuZmlsdGVyKChldmVudCkgPT4gaXNUcmFuc2ZlckV2ZW50KGV2ZW50KSkKICAgIC5tYXAoKGV2ZW50KSA9PiAoewogICAgICBmb2xpbzogZXZlbnQuZm9saW8gYXMgc3RyaW5nLAogICAgICBidXNpbmVzc05hbWU6IGV2ZW50LmJ1c2luZXNzX25hbWUgYXMgc3RyaW5nLAogICAgICBvbGRJbnN0YWxsYXRpb25JZDogZXZlbnQub2xkX2luc3RhbGxhdGlvbl9pZCBhcyBzdHJpbmcsCiAgICAgIGluc3RhbGxhdGlvbklkOiBldmVudC5pbnN0YWxsYXRpb25faWQgYXMgc3RyaW5nLAogICAgICB2YWxpZFVudGlsOiAoZXZlbnQudmFsaWRfdW50aWwgPz8gbnVsbCkgYXMgc3RyaW5nIHwgbnVsbCwKICAgICAgdHJhbnNmZXJyZWRBdDogZXZlbnQuY3JlYXRlZF9hdCBhcyBzdHJpbmcsCiAgICB9KSkKICAgIC5zb3J0KChhLCBiKSA9PiBEYXRlLnBhcnNlKGIudHJhbnNmZXJyZWRBdCkgLSBEYXRlLnBhcnNlKGEudHJhbnNmZXJyZWRBdCkgfHwgYS5mb2xpby5sb2NhbGVDb21wYXJlKGIuZm9saW8pKTsKICByZXR1cm4geyB0b3RhbDogdHJhbnNmZXJzLmxlbmd0aCwgdHJhbnNmZXJzIH07Cn0KCi8vIFJldGVuY2nDs24gZGVsIGhpc3RvcmlhbCBkZSBsaWNlbmNpYXMgKHJlZ2xhIGRlbCB1c3VhcmlvLCAyMDI2LTExLTI3KTogZWwKLy8gaGlzdG9yaWFsIGRlIGxpY2VuY2lhcyBzZSBjb25zZXJ2YSBTSUVNUFJFIHkgbnVuY2Egc2UgYm9ycmEgcG9yIGxhCi8vIGxpbXBpZXphLCBwb3Igc2kgdW4gY2xpZW50ZSByZWdyZXNhIGEgU0VORS1WRU5UQVMuIFBvciBlc28gdW4gZXZlbnRvCi8vIGNvbXBsZXRhZG8gc2UgZ3VhcmRhIFNJTiBmZWNoYSBkZSBjYWR1Y2lkYWQgZW4gS1YgKHNpbiBleHBpcmF0aW9uVHRsKToKLy8gc2lndWUgZ3VhcmRhZG8gYXVucXVlIGxhIGxpY2VuY2lhIHlhIGhheWEgdmVuY2lkby4gTGEgY2FkdWNpZGFkIGRlIGxhCi8vIGxpY2VuY2lhIG5vIGNhbWJpYTogdmFsaWRfdW50aWwgc2UgY29uc2VydmEgaW50YWN0byB5IHNvbG8KLy8gYWN0aXZlTGljZW5zZXNGcm9tRXZlbnRzIGRlY2lkZSBxdcOpIHNpZ3VlIGFjdGl2byBzZWfDum4gZXNhIGZlY2hhLgovLyBVbmEgc29saWNpdHVkIHBlbmRpZW50ZSBzw60gc2UgZ3VhcmRhIHNvbG8gdW4gZMOtYSwgY29tbyBhbnRlcy4KLy8gVW4gdHJhc3Bhc28gZGUgZGlzcG9zaXRpdm8gdGFtYmnDqW4gc2UgZ3VhcmRhIHNpbiBjYWR1Y2lkYWQ6IGVzCi8vIGhpc3RvcmlhbCBkZSBsaWNlbmNpYXMsIGlndWFsIHF1ZSB1biBldmVudG8gY29tcGxldGFkby4KZXhwb3J0IGZ1bmN0aW9uIG93bmVyRXZlbnRSZXRlbnRpb24oZXZlbnQ6IGFueSk6IHsgZXhwaXJhdGlvblR0bD86IG51bWJlciB9IHsKICByZXR1cm4gaXNBY3RpdmVMaWNlbnNlRXZlbnQoZXZlbnQpIHx8IGlzVHJhbnNmZXJFdmVudChldmVudCkgPyB7fSA6IHsgZXhwaXJhdGlvblR0bDogODY0MDAgfTsKfQpmdW5jdGlvbiB2YWxpZEV2ZW50KHZhbHVlOiBhbnksIGV2ZW50SWQ6IHN0cmluZyk6IGJvb2xlYW4gewogIGlmICghdmFsdWUgfHwgdmFsdWUuZXZlbnRfaWQgIT09IGV2ZW50SWQgfHwKICAgICAgIXZhbGlkSW5zdGFsbGF0aW9uSWQodmFsdWUuaW5zdGFsbGF0aW9uX2lkKSB8fAogICAgICB0eXBlb2YgdmFsdWUuZm9saW8gIT09ICJzdHJpbmciIHx8ICEvXlNFTkUtW0EtWjAtOS1dezgsNDB9JC8udGVzdCh2YWx1ZS5mb2xpbykpIHJldHVybiBmYWxzZTsKICBpZiAoaXNUcmFuc2ZlckV2ZW50KHZhbHVlKSkgewogICAgLy8gQSBkZXZpY2UgdHJhbnNmZXIgKHRyYW5zZmVyLmNvbXBsZXRlZCk6IHRoZSBsaWNlbnNlIG1vdmVzIHRvIGEgbmV3CiAgICAvLyBkZXZpY2UuIEl0IGNhcnJpZXMgbm8gcmVxdWVzdF90eXBlLCBhbW91bnQsIGN1cnJlbmN5LCBjb2RlIG9yCiAgICAvLyBwYXltZW50X3N0YXR1cywgYW5kIHZhbGlkX3VudGlsIGlzIG51bGwgd2hlbiB0aGUgYnVzaW5lc3MgaGFzIG5vdAogICAgLy8gYWN0aXZhdGVkIHlldC4gQSBzdHJheSBgY29kZWAgZmllbGQsIGlmIHByZXNlbnQsIGlzIGlnbm9yZWQ6IGl0IGlzCiAgICAvLyBuZXZlciB1c2VkIGFuZCBuZXZlciByZXR1cm5lZC4KICAgIHJldHVybiB2YWxpZFV1aWQodmFsdWUuaW5zdGFsbGF0aW9uX2lkKSAmJgogICAgICB2YWxpZFV1aWQodmFsdWUub2xkX2luc3RhbGxhdGlvbl9pZCkgJiYKICAgICAgdHlwZW9mIHZhbHVlLmJ1c2luZXNzX25hbWUgPT09ICJzdHJpbmciICYmIHZhbHVlLmJ1c2luZXNzX25hbWUubGVuZ3RoID49IDIgJiYgdmFsdWUuYnVzaW5lc3NfbmFtZS5sZW5ndGggPD0gODAgJiYKICAgICAgdHlwZW9mIHZhbHVlLmhvbGRlcl9uYW1lID09PSAic3RyaW5nIiAmJiB2YWx1ZS5ob2xkZXJfbmFtZS5sZW5ndGggPj0gMiAmJiB2YWx1ZS5ob2xkZXJfbmFtZS5sZW5ndGggPD0gMTAwICYmCiAgICAgIHR5cGVvZiB2YWx1ZS53aGF0c2FwcCA9PT0gInN0cmluZyIgJiYgL15cZHsxMCwxNX0kLy50ZXN0KHZhbHVlLndoYXRzYXBwKSAmJgogICAgICB2YWxpZERhdGUodmFsdWUuY3JlYXRlZF9hdCkgJiYKICAgICAgKHZhbHVlLnZhbGlkX3VudGlsID09PSBudWxsIHx8IHZhbGlkRGF0ZSh2YWx1ZS52YWxpZF91bnRpbCkpOwogIH0KICBpZiAoIVsiYWN0aXZhdGlvbiIsICJyZW5ld2FsIl0uaW5jbHVkZXModmFsdWUucmVxdWVzdF90eXBlKSB8fAogICAgICAhdmFsaWREYXRlKHZhbHVlLmNyZWF0ZWRfYXQpIHx8CiAgICAgICFOdW1iZXIuaXNTYWZlSW50ZWdlcih2YWx1ZS5hbW91bnRfY2VudHMpIHx8IHZhbHVlLmFtb3VudF9jZW50cyA8PSAwIHx8CiAgICAgIHZhbHVlLmN1cnJlbmN5ICE9PSAiTVhOIiB8fAogICAgICB0eXBlb2YgdmFsdWUuYnVzaW5lc3NfbmFtZSAhPT0gInN0cmluZyIgfHwgdmFsdWUuYnVzaW5lc3NfbmFtZS5sZW5ndGggPCAyIHx8IHZhbHVlLmJ1c2luZXNzX25hbWUubGVuZ3RoID4gODAgfHwKICAgICAgdHlwZW9mIHZhbHVlLmhvbGRlcl9uYW1lICE9PSAic3RyaW5nIiB8fCB2YWx1ZS5ob2xkZXJfbmFtZS5sZW5ndGggPCAyIHx8IHZhbHVlLmhvbGRlcl9uYW1lLmxlbmd0aCA+IDEwMCB8fAogICAgICB0eXBlb2YgdmFsdWUud2hhdHNhcHAgIT09ICJzdHJpbmciIHx8ICEvXlxkezEwLDE1fSQvLnRlc3QodmFsdWUud2hhdHNhcHApKSByZXR1cm4gZmFsc2U7CiAgLy8gVGhlIGFjdGl2YXRpb24gY29kZSBpcyByZXF1aXJlZCBmb3IgcmVxdWVzdGVkIGFuZCBjb21wbGV0ZWQgZXZlbnRzLCBidXQKICAvLyBuZXZlciBmb3IgYSBzeW5jZWQgZXZlbnQ6IHRoZSBwbGFpbiBjb2RlIG9mIGFuIGFscmVhZHktYWN0aXZlIGxpY2Vuc2UKICAvLyBjYW5ub3QgYmUgcmVjb3ZlcmVkIGZyb20gRDEgKG9ubHkgY29kZV9oYXNoIHJlbWFpbnMpLgogIGNvbnN0IGhhc0NvZGUgPSB0eXBlb2YgdmFsdWUuY29kZSA9PT0gInN0cmluZyIgJiYgL15bQS1ISi1OUC1aMi05XXsxMH0kLy50ZXN0KHZhbHVlLmNvZGUpOwogIGlmIChbImFjdGl2YXRpb24ucmVxdWVzdGVkIiwgInJlbmV3YWwucmVxdWVzdGVkIl0uaW5jbHVkZXModmFsdWUuZXZlbnRfdHlwZSkpIHsKICAgIHJldHVybiBoYXNDb2RlICYmIHZhbHVlLnBheW1lbnRfc3RhdHVzID09PSAicGVuZGluZyIgJiYgdmFsaWREYXRlKHZhbHVlLmV4cGlyZXNfYXQpOwogIH0KICBpZiAoaXNDb21wbGV0ZWRMaWNlbnNlRXZlbnQodmFsdWUpKSB7CiAgICAvLyBBIGNvbXBsZXRlZCBhY3RpdmF0aW9uL3JlbmV3YWw6IHBhaWQsIHdpdGggYSB2YWxpZGl0eSB3aW5kb3cuIEl0IGhhcwogICAgLy8gbm8gcmVxdWVzdCBleHBpcnk7IHZhbGlkX3VudGlsIG11c3QgYmUgYWZ0ZXIgdmFsaWRfZnJvbS4KICAgIHJldHVybiBoYXNDb2RlICYmIHZhbHVlLnBheW1lbnRfc3RhdHVzID09PSAicGFpZCIgJiYKICAgICAgdmFsaWREYXRlKHZhbHVlLnZhbGlkX2Zyb20pICYmIHZhbGlkRGF0ZSh2YWx1ZS52YWxpZF91bnRpbCkgJiYKICAgICAgRGF0ZS5wYXJzZSh2YWx1ZS52YWxpZF91bnRpbCkgPiBEYXRlLnBhcnNlKHZhbHVlLnZhbGlkX2Zyb20pOwogIH0KICBpZiAoaXNTeW5jZWRMaWNlbnNlRXZlbnQodmFsdWUpKSB7CiAgICAvLyBBIG9uZS10aW1lIHN5bmMgb2YgYW4gYWxyZWFkeS1hY3RpdmUgbGljZW5zZSAoZGVzaWduIHNlY3Rpb24gMyk6CiAgICAvLyBwYWlkLCB3aXRoIGEgdmFsaWRpdHkgd2luZG93LCBubyBjb2RlLgogICAgcmV0dXJuIHZhbHVlLnBheW1lbnRfc3RhdHVzID09PSAicGFpZCIgJiYKICAgICAgdmFsaWREYXRlKHZhbHVlLnZhbGlkX2Zyb20pICYmIHZhbGlkRGF0ZSh2YWx1ZS52YWxpZF91bnRpbCkgJiYKICAgICAgRGF0ZS5wYXJzZSh2YWx1ZS52YWxpZF91bnRpbCkgPiBEYXRlLnBhcnNlKHZhbHVlLnZhbGlkX2Zyb20pOwogIH0KICByZXR1cm4gZmFsc2U7Cn0KZXhwb3J0IGFzeW5jIGZ1bmN0aW9uIGhhbmRsZU93bmVyRGVsaXZlcnkocmVxdWVzdDogUmVxdWVzdCwgZW52OiBPd25lckRlbGl2ZXJ5RW52KTogUHJvbWlzZTxSZXNwb25zZT4gewogIGlmICghZW52LkdVQVJESUFOX0RFTElWRVJZX0VOQ19LRVkgfHwgIWVudi5HVUFSRElBTl9ERUxJVkVSWV9ITUFDX0tFWSkKICAgIHJldHVybiBqc29uKHsgZXJyb3I6ICJkZWxpdmVyeV9ub3RfY29uZmlndXJlZCIgfSwgNTAzKTsKICBpZiAocmVxdWVzdC5tZXRob2QgPT09ICJQT1NUIikgewogICAgY29uc3QgdGltZXN0YW1wID0gcmVxdWVzdC5oZWFkZXJzLmdldCgieC1zZW5lLXRpbWVzdGFtcCIpID8/ICIiOwogICAgY29uc3QgZXZlbnRJZCA9IHJlcXVlc3QuaGVhZGVycy5nZXQoIngtc2VuZS1ldmVudC1pZCIpID8/ICIiOwogICAgY29uc3Qgc2lnbmF0dXJlID0gcmVxdWVzdC5oZWFkZXJzLmdldCgieC1zZW5lLXNpZ25hdHVyZSIpID8/ICIiOwogICAgY29uc3Qgc2Vjb25kcyA9IE51bWJlcih0aW1lc3RhbXApOwogICAgaWYgKCEvXlxkezEwfSQvLnRlc3QodGltZXN0YW1wKSB8fCAhTnVtYmVyLmlzRmluaXRlKHNlY29uZHMpIHx8CiAgICAgICAgTWF0aC5hYnMoRGF0ZS5ub3coKSAvIDEwMDAgLSBzZWNvbmRzKSA+IDMwMCB8fCAhdmFsaWRVdWlkKGV2ZW50SWQpIHx8ICFzaWduYXR1cmUpCiAgICAgIHJldHVybiBqc29uKHsgZXJyb3I6ICJpbnZhbGlkX2RlbGl2ZXJ5X2hlYWRlcnMiIH0sIDQwMCk7CiAgICBsZXQgYm9keTogYW55OwogICAgdHJ5IHsKICAgICAgY29uc3QgcmF3ID0gYXdhaXQgcmVxdWVzdC50ZXh0KCk7CiAgICAgIGlmIChyYXcubGVuZ3RoID4gNDhfMDAwKSByZXR1cm4ganNvbih7IGVycm9yOiAicGF5bG9hZF90b29fbGFyZ2UiIH0sIDQxMyk7CiAgICAgIGJvZHkgPSBKU09OLnBhcnNlKHJhdyk7CiAgICB9IGNhdGNoIHsgcmV0dXJuIGpzb24oeyBlcnJvcjogImludmFsaWRfanNvbiIgfSwgNDAwKTsgfQogICAgaWYgKGJvZHk/LmV2ZW50X2lkICE9PSBldmVudElkIHx8IHR5cGVvZiBib2R5Lml2ICE9PSAic3RyaW5nIiB8fAogICAgICAgIHR5cGVvZiBib2R5LmNpcGhlcnRleHQgIT09ICJzdHJpbmciIHx8IGJvZHkuaXYubGVuZ3RoID4gMzIgfHwgYm9keS5jaXBoZXJ0ZXh0Lmxlbmd0aCA+IDQ0MDAwKQogICAgICByZXR1cm4ganNvbih7IGVycm9yOiAiaW52YWxpZF9lbnZlbG9wZSIgfSwgNDAwKTsKICAgIGNvbnN0IGNhbm9uaWNhbCA9IFt0aW1lc3RhbXAsIGV2ZW50SWQsIGJvZHkuaXYsIGJvZHkuY2lwaGVydGV4dF0uam9pbigiLiIpOwogICAgbGV0IHBsYWludGV4dDogQXJyYXlCdWZmZXI7CiAgICB0cnkgewogICAgICBjb25zdCB2ZXJpZmllZCA9IGF3YWl0IGNyeXB0by5zdWJ0bGUudmVyaWZ5KCJITUFDIiwgYXdhaXQgaG1hY0tleShlbnYuR1VBUkRJQU5fREVMSVZFUllfSE1BQ19LRVkpLAogICAgICAgIGZyb21CNjQoc2lnbmF0dXJlKSBhcyB1bmtub3duIGFzIEJ1ZmZlclNvdXJjZSwgZW5jLmVuY29kZShjYW5vbmljYWwpIGFzIHVua25vd24gYXMgQnVmZmVyU291cmNlKTsKICAgICAgaWYgKCF2ZXJpZmllZCkgcmV0dXJuIGpzb24oeyBlcnJvcjogImludmFsaWRfc2lnbmF0dXJlIiB9LCA0MDEpOwogICAgICBwbGFpbnRleHQgPSBhd2FpdCBjcnlwdG8uc3VidGxlLmRlY3J5cHQoCiAgICAgICAgeyBuYW1lOiAiQUVTLUdDTSIsIGl2OiBmcm9tQjY0KGJvZHkuaXYpIGFzIHVua25vd24gYXMgQnVmZmVyU291cmNlLCBhZGRpdGlvbmFsRGF0YTogZW5jLmVuY29kZShldmVudElkKSBhcyB1bmtub3duIGFzIEJ1ZmZlclNvdXJjZSwgdGFnTGVuZ3RoOiAxMjggfSwKICAgICAgICBhd2FpdCBhZXNLZXkoZW52LkdVQVJESUFOX0RFTElWRVJZX0VOQ19LRVkpLCBmcm9tQjY0KGJvZHkuY2lwaGVydGV4dCkgYXMgdW5rbm93biBhcyBCdWZmZXJTb3VyY2UpOwogICAgfSBjYXRjaCB7IHJldHVybiBqc29uKHsgZXJyb3I6ICJpbnZhbGlkX2VudmVsb3BlIiB9LCA0MDApOyB9CiAgICBsZXQgZXZlbnQ6IGFueTsKICAgIHRyeSB7IGV2ZW50ID0gSlNPTi5wYXJzZShkZWMuZGVjb2RlKHBsYWludGV4dCkpOyB9IGNhdGNoIHsgcmV0dXJuIGpzb24oeyBlcnJvcjogImludmFsaWRfZXZlbnQiIH0sIDQwMCk7IH0KICAgIGlmICghdmFsaWRFdmVudChldmVudCwgZXZlbnRJZCkpIHJldHVybiBqc29uKHsgZXJyb3I6ICJpbnZhbGlkX2V2ZW50IiB9LCA0MDApOwogICAgY29uc3Qga2V5ID0gIm93bmVyLWV2ZW50OnYxOiIgKyBldmVudElkOwogICAgaWYgKGF3YWl0IGVudi5HVUFSRElBTl9EQVRBLmdldChrZXkpKSByZXR1cm4ganNvbih7IGFjY2VwdGVkOiB0cnVlLCBkdXBsaWNhdGU6IHRydWUgfSk7CiAgICAvLyBIaXN0b3JpYWwgZGUgbGljZW5jaWFzIHBlcm1hbmVudGU6IHVuIGV2ZW50byBjb21wbGV0YWRvIHNlIGd1YXJkYSBzaW4KICAgIC8vIGV4cGlyYXRpb25UdGwgKG51bmNhIHNlIGJvcnJhIHBvciBsaW1waWV6YSk7IHVuYSBzb2xpY2l0dWQgcGVuZGllbnRlIHNlCiAgICAvLyBndWFyZGEgdW4gZMOtYSwgY29tbyBhbnRlcy4gVmVyIG93bmVyRXZlbnRSZXRlbnRpb24uCiAgICBhd2FpdCBlbnYuR1VBUkRJQU5fREFUQS5wdXQoa2V5LCBKU09OLnN0cmluZ2lmeSh7CiAgICAgIGV2ZW50SWQsIGluc3RhbGxhdGlvbklkOiBldmVudC5pbnN0YWxsYXRpb25faWQsIHRpbWVzdGFtcCwgaXY6IGJvZHkuaXYsIGNpcGhlcnRleHQ6IGJvZHkuY2lwaGVydGV4dAogICAgfSksIG93bmVyRXZlbnRSZXRlbnRpb24oZXZlbnQpKTsKICAgIC8vIExpY2Vuc2UgZ2F0ZSByZWNvcmQgKGRlc2lnbiBzZWN0aW9uIDIpOiBhIGNvbXBsZXRlZCBvciBzeW5jZWQgZXZlbnQKICAgIC8vIHdyaXRlcyBsaWNlbnNlOnYxOntpbnN0YWxsYXRpb25faWR9IHNvIHRoZSBjbGllbnQgTXVzZSBnYXRlIGlzIG9uZSBLVgogICAgLy8gcmVhZCBwZXIgY2FsbC4gQSByZW5ld2FsIG92ZXJ3cml0ZXMgdmFsaWRVbnRpbCB3aXRoIHRoZSBuZXcgZGF0ZS4gQQogICAgLy8gcGVuZGluZyByZXF1ZXN0IG5ldmVyIHRvdWNoZXMgdGhlIHJlY29yZC4gTm8gZXhwaXJhdGlvblR0bDogbGljZW5zZQogICAgLy8gaGlzdG9yeSBpcyBrZXB0OyBleHBpcnkgaXMgZGVjaWRlZCBieSBjb21wYXJpbmcgdmFsaWRVbnRpbCB3aXRoIG5vdy4KICAgIGlmIChpc0FjdGl2ZUxpY2Vuc2VFdmVudChldmVudCkpIHsKICAgICAgYXdhaXQgZW52LkdVQVJESUFOX0RBVEEucHV0KGxpY2Vuc2VSZWNvcmRLZXkoZXZlbnQuaW5zdGFsbGF0aW9uX2lkKSwgSlNPTi5zdHJpbmdpZnkobGljZW5zZVJlY29yZEZyb21FdmVudChldmVudCkpKTsKICAgIH0KICAgIC8vIExpY2Vuc2UgcmViaW5kIG9uIGRldmljZSB0cmFuc2ZlciAodHJhbnNmZXIuY29tcGxldGVkKTogbW92ZSB0aGUKICAgIC8vIGxpY2Vuc2UgcmVjb3JkIGZyb20gdGhlIG9sZCBkZXZpY2UgdG8gdGhlIG5ldyBvbmUgc28gdGhlIGxpY2Vuc2UKICAgIC8vIGdhdGUgZm9sbG93cyB0aGUgbmV3IHBob25lLiBGb2xpbywgdHlwZSBhbmQgdmFsaWRpdHkgZGF0ZXMgYXJlCiAgICAvLyBrZXB0OyBvbmx5IGluc3RhbGxhdGlvbklkIGFuZCB1cGRhdGVkQXQgY2hhbmdlLiBJZiB0aGUgYnVzaW5lc3MKICAgIC8vIG5ldmVyIGFjdGl2YXRlZCB0aGVyZSBpcyBubyByZWNvcmQgdG8gbW92ZSBhbmQgbm90aGluZyBoYXBwZW5zLgogICAgLy8gQSByZWNvcmQgYWxyZWFkeSBzdG9yZWQgdW5kZXIgdGhlIG5ldyBkZXZpY2UgaXMgb3ZlcndyaXR0ZW4gYnkKICAgIC8vIHRoZSBtb3ZlZCBvbmUuIE5vIGV4cGlyYXRpb25UdGw6IGxpY2Vuc2UgaGlzdG9yeSBpcyBrZXB0LgogICAgaWYgKGlzVHJhbnNmZXJFdmVudChldmVudCkpIHsKICAgICAgY29uc3Qgb2xkS2V5ID0gbGljZW5zZVJlY29yZEtleShldmVudC5vbGRfaW5zdGFsbGF0aW9uX2lkKTsKICAgICAgY29uc3QgbmV3S2V5ID0gbGljZW5zZVJlY29yZEtleShldmVudC5pbnN0YWxsYXRpb25faWQpOwogICAgICBjb25zdCBvbGRSZWNvcmQgPSBhd2FpdCBlbnYuR1VBUkRJQU5fREFUQS5nZXQ8TGljZW5zZVJlY29yZD4ob2xkS2V5LCAianNvbiIpOwogICAgICBpZiAob2xkUmVjb3JkKSB7CiAgICAgICAgY29uc3QgbW92ZWQ6IExpY2Vuc2VSZWNvcmQgPSB7IC4uLm9sZFJlY29yZCwgaW5zdGFsbGF0aW9uSWQ6IGV2ZW50Lmluc3RhbGxhdGlvbl9pZCwgdXBkYXRlZEF0OiBuZXcgRGF0ZSgpLnRvSVNPU3RyaW5nKCkgfTsKICAgICAgICBhd2FpdCBlbnYuR1VBUkRJQU5fREFUQS5wdXQobmV3S2V5LCBKU09OLnN0cmluZ2lmeShtb3ZlZCkpOwogICAgICAgIGlmIChvbGRLZXkgIT09IG5ld0tleSkgYXdhaXQgZW52LkdVQVJESUFOX0RBVEEuZGVsZXRlKG9sZEtleSk7CiAgICAgIH0KICAgIH0KICAgIC8vIE93bmVyIG5vdGlmaWNhdGlvbiAocHVzaCwgYmVzdC1lZmZvcnQpOiBhZnRlciB0aGUgZXZlbnQgaXMgc3RvcmVkLAogICAgLy8gbm90aWZ5IHRoZSBvd25lciBNdXNlIGJ5IGVtYWlsIChHbWFpbCBBUEkpLiBPbmx5IC5yZXF1ZXN0ZWQgYW5kCiAgICAvLyAuY29tcGxldGVkIGV2ZW50cyBub3RpZnk7IGxpY2Vuc2Uuc3luY2VkIHN0YXlzIHNpbGVudCBpbnNpZGUKICAgIC8vIG5vdGlmeU93bmVyTXVzZS4gQSBub3RpZnkgZmFpbHVyZSBjYW4gbmV2ZXIgY2hhbmdlIHRoaXMgcmVzcG9uc2U6CiAgICAvLyB0aGUgZXZlbnQgaXMgYWxyZWFkeSBzdG9yZWQgYW5kIHRoZSBhbnN3ZXIgc3RheXMgeyBhY2NlcHRlZDogdHJ1ZSB9LgogICAgdHJ5IHsKICAgICAgYXdhaXQgbm90aWZ5T3duZXJNdXNlKGVudiwgZXZlbnQpOwogICAgfSBjYXRjaCB7CiAgICAgIC8vIG5vdGlmeU93bmVyTXVzZSBuZXZlciB0aHJvd3MgYnkgY29udHJhY3Q7IHRoaXMgZ3VhcmQga2VlcHMgYQogICAgICAvLyBub3RpZnkgZmFpbHVyZSBmcm9tIGV2ZXIgYnJlYWtpbmcgdGhlIGNvbW1lcmNpYWwgZmxvdy4KICAgICAgY29uc29sZS53YXJuKCJvd25lciBub3RpZnkgZmFpbGVkIGFmdGVyIGRlbGl2ZXJ5Iik7CiAgICB9CiAgICByZXR1cm4ganNvbih7IGFjY2VwdGVkOiB0cnVlIH0sIDIwMik7CiAgfQogIGlmIChyZXF1ZXN0Lm1ldGhvZCA9PT0gIkdFVCIpIHsKICAgIC8vIFRoaXMgZW5kcG9pbnQgaXMgY2FsbGVkIG9ubHkgYWZ0ZXIgaW5kZXgudHMgdmFsaWRhdGVzIHRoZSBjZW50cmFsIG93bmVyCiAgICAvLyBjcmVkZW50aWFsLiBJdCBkZWxpYmVyYXRlbHkgZG9lcyBub3QgYWNjZXB0IGluc3RhbGxhdGlvbklkIGFzIGEgZmlsdGVyOgogICAgLy8gYWxsIGxpY2Vuc2UgZXZlbnRzIGJlbG9uZyB0byB0aGUgY2VudHJhbCBvd25lciBjaGFubmVsLgogICAgLy8gP2tpbmQ9YWN0aXZlIHJldHVybnMgb25seSBhY3RpdmUgbGljZW5zZXMgKHRvdGFsICsgc2FmZSBsaXN0LCBubyBjb2RlKTsKICAgIC8vID9raW5kPXRyYW5zZmVycyByZXR1cm5zIG9ubHkgZGV2aWNlIHRyYW5zZmVycyAodG90YWwgKyBzYWZlIGxpc3QsIG5vCiAgICAvLyB3aGF0c2FwcCwgbm8gaG9sZGVyIG5hbWUsIG5vIGNvZGUpOyB0aGUgZGVmYXVsdCByZXR1cm5zIG9ubHkgcGVuZGluZwogICAgLy8gcmVxdWVzdHMsIG5ldmVyIGNvbXBsZXRlZCBldmVudHMgb3IgdHJhbnNmZXJzLgogICAgY29uc3Qga2luZCA9IG5ldyBVUkwocmVxdWVzdC51cmwpLnNlYXJjaFBhcmFtcy5nZXQoImtpbmQiKTsKICAgIGNvbnN0IGFsbDogdW5rbm93bltdID0gW107CiAgICBsZXQgY3Vyc29yOiBzdHJpbmcgfCB1bmRlZmluZWQ7CiAgICBkbyB7CiAgICAgIGNvbnN0IHBhZ2UgPSBhd2FpdCBlbnYuR1VBUkRJQU5fREFUQS5saXN0KHsgcHJlZml4OiAib3duZXItZXZlbnQ6djE6IiwgbGltaXQ6IDEwMCwgY3Vyc29yIH0pOwogICAgICBmb3IgKGNvbnN0IGl0ZW0gb2YgcGFnZS5rZXlzKSB7CiAgICAgICAgY29uc3Qgc3RvcmVkID0gYXdhaXQgZW52LkdVQVJESUFOX0RBVEEuZ2V0PGFueT4oaXRlbS5uYW1lLCAianNvbiIpOwogICAgICAgIGlmICghc3RvcmVkIHx8IHR5cGVvZiBzdG9yZWQuaW5zdGFsbGF0aW9uSWQgIT09ICJzdHJpbmciKSBjb250aW51ZTsKICAgICAgICB0cnkgewogICAgICAgICAgY29uc3QgcGxhaW50ZXh0ID0gYXdhaXQgY3J5cHRvLnN1YnRsZS5kZWNyeXB0KAogICAgICAgICAgICB7IG5hbWU6ICJBRVMtR0NNIiwgaXY6IGZyb21CNjQoc3RvcmVkLml2KSBhcyB1bmtub3duIGFzIEJ1ZmZlclNvdXJjZSwgYWRkaXRpb25hbERhdGE6IGVuYy5lbmNvZGUoc3RvcmVkLmV2ZW50SWQpIGFzIHVua25vd24gYXMgQnVmZmVyU291cmNlLCB0YWdMZW5ndGg6IDEyOCB9LAogICAgICAgICAgICBhd2FpdCBhZXNLZXkoZW52LkdVQVJESUFOX0RFTElWRVJZX0VOQ19LRVkpLCBmcm9tQjY0KHN0b3JlZC5jaXBoZXJ0ZXh0KSBhcyB1bmtub3duIGFzIEJ1ZmZlclNvdXJjZSk7CiAgICAgICAgICBjb25zdCBldmVudCA9IEpTT04ucGFyc2UoZGVjLmRlY29kZShwbGFpbnRleHQpKTsKICAgICAgICAgIGlmICh2YWxpZEV2ZW50KGV2ZW50LCBzdG9yZWQuZXZlbnRJZCkgJiYgZXZlbnQuaW5zdGFsbGF0aW9uX2lkID09PSBzdG9yZWQuaW5zdGFsbGF0aW9uSWQpIGFsbC5wdXNoKGV2ZW50KTsKICAgICAgICB9IGNhdGNoIHsgLyogbWFsZm9ybWVkIGNpcGhlcnRleHQgaXMgbmV2ZXIgcmV0dXJuZWQgKi8gfQogICAgICB9CiAgICAgIGN1cnNvciA9IHBhZ2UubGlzdF9jb21wbGV0ZSA/IHVuZGVmaW5lZCA6IHBhZ2UuY3Vyc29yOwogICAgfSB3aGlsZSAoY3Vyc29yKTsKICAgIGlmIChraW5kID09PSAiYWN0aXZlIikgcmV0dXJuIGpzb24oYWN0aXZlTGljZW5zZXNGcm9tRXZlbnRzKGFsbCkpOwogICAgaWYgKGtpbmQgPT09ICJ0cmFuc2ZlcnMiKSByZXR1cm4ganNvbihkZXZpY2VUcmFuc2ZlcnNGcm9tRXZlbnRzKGFsbCkpOwogICAgY29uc3QgZXZlbnRzID0gYWxsLmZpbHRlcigoZXZlbnQ6IGFueSkgPT4gWyJhY3RpdmF0aW9uLnJlcXVlc3RlZCIsICJyZW5ld2FsLnJlcXVlc3RlZCJdLmluY2x1ZGVzKGV2ZW50LmV2ZW50X3R5cGUpKTsKICAgIHJldHVybiBqc29uKHsgZXZlbnRzIH0pOwogIH0KICByZXR1cm4ganNvbih7IGVycm9yOiAibWV0aG9kX25vdF9hbGxvd2VkIiB9LCA0MDUpOwp9Cg==
+/**
+ * Encrypted owner-event transport for SERVER-SENE request codes.
+ * KV stores ciphertext only. Plaintext is returned only through the centrally
+ * authenticated owner route in index.ts, never through an installation/Muse token.
+ */
+import { notifyOwnerMuse } from "./owner-notify";
+
+export interface OwnerDeliveryEnv {
+  GUARDIAN_DATA: KVNamespace;
+  GUARDIAN_DELIVERY_ENC_KEY: string;
+  GUARDIAN_DELIVERY_HMAC_KEY: string;
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_ID?: string;
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET?: string;
+  GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN?: string;
+  GUARDIAN_NOTIFY_FROM?: string;
+  GUARDIAN_NOTIFY_TO?: string;
+}
+const enc = new TextEncoder();
+const dec = new TextDecoder();
+function fromB64(value: string): Uint8Array {
+  if (!/^[A-Za-z0-9_-]+$/.test(value)) throw new Error("invalid_base64");
+  const raw = atob(value.replace(/-/g, "+").replace(/_/g, "/"));
+  return Uint8Array.from(raw, c => c.charCodeAt(0));
+}
+function json(data: unknown, status = 200): Response {
+  return new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
+}
+async function hmacKey(value: string): Promise<CryptoKey> {
+  const raw = fromB64(value);
+  if (raw.byteLength < 32) throw new Error("invalid_hmac_key");
+  return crypto.subtle.importKey("raw", raw as unknown as BufferSource, { name: "HMAC", hash: "SHA-256" }, false, ["verify"]);
+}
+async function aesKey(value: string): Promise<CryptoKey> {
+  const raw = fromB64(value);
+  if (raw.byteLength !== 32) throw new Error("invalid_aes_key");
+  return crypto.subtle.importKey("raw", raw as unknown as BufferSource, "AES-GCM", false, ["decrypt"]);
+}
+function validUuid(value: unknown): value is string {
+  return typeof value === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value);
+}
+function validInstallationId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-f0-9-]{20,100}$/i.test(value);
+}
+function validDate(value: unknown): value is string {
+  return typeof value === "string" && Number.isFinite(Date.parse(value));
+}
+/** A license that is actually active, as reported by the SENE VENTAS producer.
+ * It is built only from a completed activation/renewal event; it is never
+ * invented from a pending request. The activation code is deliberately NOT
+ * included here: the owner already has it from the request, and the active
+ * list only needs folio, business, type and validity dates. */
+export type ActiveLicense = {
+  folio: string;
+  installationId: string;
+  businessName: string;
+  requestType: "activation" | "renewal";
+  validFrom: string;
+  validUntil: string;
+  status: "active";
+};
+export function isCompletedLicenseEvent(value: any): boolean {
+  return !!value && ["activation.completed", "renewal.completed"].includes(value.event_type);
+}
+export function isSyncedLicenseEvent(value: any): boolean {
+  return !!value && value.event_type === "license.synced";
+}
+/** A device transfer (transfer.completed): the license moves from
+ * old_installation_id to installation_id. It carries no request_type,
+ * amount, currency, code or payment_status, and valid_until is null when
+ * the business has not activated yet. */
+export function isTransferEvent(value: any): boolean {
+  return !!value && value.event_type === "transfer.completed";
+}
+/** A completed activation/renewal, or a one-time sync of an already-active
+ * license (license.synced, design section 3): both count as active. The
+ * synced event carries no activation code — the plain code of an
+ * already-active license cannot be recovered from D1 (only code_hash
+ * remains) — so it is valid without a `code` field. */
+export function isActiveLicenseEvent(value: any): boolean {
+  return isCompletedLicenseEvent(value) || isSyncedLicenseEvent(value);
+}
+export function isActiveLicense(value: any, now = Date.now()): boolean {
+  return isActiveLicenseEvent(value) &&
+    validDate(value.valid_from) && validDate(value.valid_until) &&
+    Date.parse(value.valid_until) >= now;
+}
+
+/** Per-installation license record used by the client-Muse license gate
+ * (design section 2): one KV read per call decides active vs expired. It
+ * is written when a completed or synced license event is stored, never for
+ * a pending request, and it has no expirationTtl: license history is never
+ * deleted; expiry is decided by comparing validUntil with now. */
+export type LicenseRecord = {
+  installationId: string;
+  folio: string;
+  requestType: "activation" | "renewal";
+  validFrom: string;
+  validUntil: string;
+  updatedAt: string;
+};
+export const LICENSE_RECORD_PREFIX = "license:v1:";
+export function licenseRecordKey(installationId: string): string {
+  return LICENSE_RECORD_PREFIX + installationId;
+}
+export function isLicenseRecordActive(record: unknown, now = Date.now()): boolean {
+  if (!record || typeof record !== "object") return false;
+  const r = record as Partial<LicenseRecord>;
+  return typeof r.installationId === "string" && typeof r.folio === "string" &&
+    (r.requestType === "activation" || r.requestType === "renewal") &&
+    validDate(r.validFrom) && validDate(r.validUntil) &&
+    Date.parse(r.validUntil as string) >= now;
+}
+export function licenseRecordFromEvent(event: any): LicenseRecord {
+  return {
+    installationId: event.installation_id as string,
+    folio: event.folio as string,
+    requestType: event.request_type as "activation" | "renewal",
+    validFrom: event.valid_from as string,
+    validUntil: event.valid_until as string,
+    updatedAt: new Date().toISOString(),
+  };
+}
+/** Keep only active licenses, in a safe public shape (no code, no whatsapp,
+ * no holder name, no amount). Sorted by expiry, soonest first. */
+export function activeLicensesFromEvents(events: unknown[], now = Date.now()): { total: number; licenses: ActiveLicense[] } {
+  const licenses = (events as any[])
+    .filter((event) => isActiveLicense(event, now))
+    .map((event) => ({
+      folio: event.folio as string,
+      installationId: event.installation_id as string,
+      businessName: event.business_name as string,
+      requestType: event.request_type as "activation" | "renewal",
+      validFrom: event.valid_from as string,
+      validUntil: event.valid_until as string,
+      status: "active" as const,
+    }))
+    .sort((a, b) => Date.parse(a.validUntil) - Date.parse(b.validUntil) || a.folio.localeCompare(b.folio));
+  return { total: licenses.length, licenses };
+}
+
+/** Keep only device transfers, in a safe public shape (no code, no
+ * whatsapp, no holder name, no amount). Sorted newest first. */
+export type DeviceTransfer = {
+  folio: string;
+  businessName: string;
+  oldInstallationId: string;
+  installationId: string;
+  validUntil: string | null;
+  transferredAt: string;
+};
+export function deviceTransfersFromEvents(events: unknown[]): { total: number; transfers: DeviceTransfer[] } {
+  const transfers = (events as any[])
+    .filter((event) => isTransferEvent(event))
+    .map((event) => ({
+      folio: event.folio as string,
+      businessName: event.business_name as string,
+      oldInstallationId: event.old_installation_id as string,
+      installationId: event.installation_id as string,
+      validUntil: (event.valid_until ?? null) as string | null,
+      transferredAt: event.created_at as string,
+    }))
+    .sort((a, b) => Date.parse(b.transferredAt) - Date.parse(a.transferredAt) || a.folio.localeCompare(b.folio));
+  return { total: transfers.length, transfers };
+}
+
+// Retención del historial de licencias (regla del usuario, 2026-11-27): el
+// historial de licencias se conserva SIEMPRE y nunca se borra por la
+// limpieza, por si un cliente regresa a SENE-VENTAS. Por eso un evento
+// completado se guarda SIN fecha de caducidad en KV (sin expirationTtl):
+// sigue guardado aunque la licencia ya haya vencido. La caducidad de la
+// licencia no cambia: valid_until se conserva intacto y solo
+// activeLicensesFromEvents decide qué sigue activo según esa fecha.
+// Una solicitud pendiente sí se guarda solo un día, como antes.
+// Un traspaso de dispositivo también se guarda sin caducidad: es
+// historial de licencias, igual que un evento completado.
+export function ownerEventRetention(event: any): { expirationTtl?: number } {
+  return isActiveLicenseEvent(event) || isTransferEvent(event) ? {} : { expirationTtl: 86400 };
+}
+function validEvent(value: any, eventId: string): boolean {
+  if (!value || value.event_id !== eventId ||
+      !validInstallationId(value.installation_id) ||
+      typeof value.folio !== "string" || !/^SENE-[A-Z0-9-]{8,40}$/.test(value.folio)) return false;
+  if (isTransferEvent(value)) {
+    // A device transfer (transfer.completed): the license moves to a new
+    // device. It carries no request_type, amount, currency, code or
+    // payment_status, and valid_until is null when the business has not
+    // activated yet. A stray `code` field, if present, is ignored: it is
+    // never used and never returned.
+    return validUuid(value.installation_id) &&
+      validUuid(value.old_installation_id) &&
+      typeof value.business_name === "string" && value.business_name.length >= 2 && value.business_name.length <= 80 &&
+      typeof value.holder_name === "string" && value.holder_name.length >= 2 && value.holder_name.length <= 100 &&
+      typeof value.whatsapp === "string" && /^\d{10,15}$/.test(value.whatsapp) &&
+      validDate(value.created_at) &&
+      (value.valid_until === null || validDate(value.valid_until));
+  }
+  if (!["activation", "renewal"].includes(value.request_type) ||
+      !validDate(value.created_at) ||
+      !Number.isSafeInteger(value.amount_cents) || value.amount_cents <= 0 ||
+      value.currency !== "MXN" ||
+      typeof value.business_name !== "string" || value.business_name.length < 2 || value.business_name.length > 80 ||
+      typeof value.holder_name !== "string" || value.holder_name.length < 2 || value.holder_name.length > 100 ||
+      typeof value.whatsapp !== "string" || !/^\d{10,15}$/.test(value.whatsapp)) return false;
+  // The activation code is required for requested and completed events, but
+  // never for a synced event: the plain code of an already-active license
+  // cannot be recovered from D1 (only code_hash remains).
+  const hasCode = typeof value.code === "string" && /^[A-HJ-NP-Z2-9]{10}$/.test(value.code);
+  if (["activation.requested", "renewal.requested"].includes(value.event_type)) {
+    return hasCode && value.payment_status === "pending" && validDate(value.expires_at);
+  }
+  if (isCompletedLicenseEvent(value)) {
+    // A completed activation/renewal: paid, with a validity window. It has
+    // no request expiry; valid_until must be after valid_from.
+    return hasCode && value.payment_status === "paid" &&
+      validDate(value.valid_from) && validDate(value.valid_until) &&
+      Date.parse(value.valid_until) > Date.parse(value.valid_from);
+  }
+  if (isSyncedLicenseEvent(value)) {
+    // A one-time sync of an already-active license (design section 3):
+    // paid, with a validity window, no code.
+    return value.payment_status === "paid" &&
+      validDate(value.valid_from) && validDate(value.valid_until) &&
+      Date.parse(value.valid_until) > Date.parse(value.valid_from);
+  }
+  return false;
+}
+export async function handleOwnerDelivery(request: Request, env: OwnerDeliveryEnv): Promise<Response> {
+  if (!env.GUARDIAN_DELIVERY_ENC_KEY || !env.GUARDIAN_DELIVERY_HMAC_KEY)
+    return json({ error: "delivery_not_configured" }, 503);
+  if (request.method === "POST") {
+    const timestamp = request.headers.get("x-sene-timestamp") ?? "";
+    const eventId = request.headers.get("x-sene-event-id") ?? "";
+    const signature = request.headers.get("x-sene-signature") ?? "";
+    const seconds = Number(timestamp);
+    if (!/^\d{10}$/.test(timestamp) || !Number.isFinite(seconds) ||
+        Math.abs(Date.now() / 1000 - seconds) > 300 || !validUuid(eventId) || !signature)
+      return json({ error: "invalid_delivery_headers" }, 400);
+    let body: any;
+    try {
+      const raw = await request.text();
+      if (raw.length > 48_000) return json({ error: "payload_too_large" }, 413);
+      body = JSON.parse(raw);
+    } catch { return json({ error: "invalid_json" }, 400); }
+    if (body?.event_id !== eventId || typeof body.iv !== "string" ||
+        typeof body.ciphertext !== "string" || body.iv.length > 32 || body.ciphertext.length > 44000)
+      return json({ error: "invalid_envelope" }, 400);
+    const canonical = [timestamp, eventId, body.iv, body.ciphertext].join(".");
+    let plaintext: ArrayBuffer;
+    try {
+      const verified = await crypto.subtle.verify("HMAC", await hmacKey(env.GUARDIAN_DELIVERY_HMAC_KEY),
+        fromB64(signature) as unknown as BufferSource, enc.encode(canonical) as unknown as BufferSource);
+      if (!verified) return json({ error: "invalid_signature" }, 401);
+      plaintext = await crypto.subtle.decrypt(
+        { name: "AES-GCM", iv: fromB64(body.iv) as unknown as BufferSource, additionalData: enc.encode(eventId) as unknown as BufferSource, tagLength: 128 },
+        await aesKey(env.GUARDIAN_DELIVERY_ENC_KEY), fromB64(body.ciphertext) as unknown as BufferSource);
+    } catch { return json({ error: "invalid_envelope" }, 400); }
+    let event: any;
+    try { event = JSON.parse(dec.decode(plaintext)); } catch { return json({ error: "invalid_event" }, 400); }
+    if (!validEvent(event, eventId)) return json({ error: "invalid_event" }, 400);
+    const key = "owner-event:v1:" + eventId;
+    if (await env.GUARDIAN_DATA.get(key)) return json({ accepted: true, duplicate: true });
+    // Historial de licencias permanente: un evento completado se guarda sin
+    // expirationTtl (nunca se borra por limpieza); una solicitud pendiente se
+    // guarda un día, como antes. Ver ownerEventRetention.
+    await env.GUARDIAN_DATA.put(key, JSON.stringify({
+      eventId, installationId: event.installation_id, timestamp, iv: body.iv, ciphertext: body.ciphertext
+    }), ownerEventRetention(event));
+    // License gate record (design section 2): a completed or synced event
+    // writes license:v1:{installation_id} so the client Muse gate is one KV
+    // read per call. A renewal overwrites validUntil with the new date. A
+    // pending request never touches the record. No expirationTtl: license
+    // history is kept; expiry is decided by comparing validUntil with now.
+    if (isActiveLicenseEvent(event)) {
+      await env.GUARDIAN_DATA.put(licenseRecordKey(event.installation_id), JSON.stringify(licenseRecordFromEvent(event)));
+    }
+    // License rebind on device transfer (transfer.completed): move the
+    // license record from the old device to the new one so the license
+    // gate follows the new phone. Folio, type and validity dates are
+    // kept; only installationId and updatedAt change. If the business
+    // never activated there is no record to move and nothing happens.
+    // A record already stored under the new device is overwritten by
+    // the moved one. No expirationTtl: license history is kept.
+    if (isTransferEvent(event)) {
+      const oldKey = licenseRecordKey(event.old_installation_id);
+      const newKey = licenseRecordKey(event.installation_id);
+      const oldRecord = await env.GUARDIAN_DATA.get<LicenseRecord>(oldKey, "json");
+      if (oldRecord) {
+        const moved: LicenseRecord = { ...oldRecord, installationId: event.installation_id, updatedAt: new Date().toISOString() };
+        await env.GUARDIAN_DATA.put(newKey, JSON.stringify(moved));
+        if (oldKey !== newKey) await env.GUARDIAN_DATA.delete(oldKey);
+      }
+    }
+    // Owner notification (push, best-effort): after the event is stored,
+    // notify the owner Muse by email (Gmail API). Only .requested and
+    // .completed events notify; license.synced stays silent inside
+    // notifyOwnerMuse. A notify failure can never change this response:
+    // the event is already stored and the answer stays { accepted: true }.
+    try {
+      await notifyOwnerMuse(env, event);
+    } catch {
+      // notifyOwnerMuse never throws by contract; this guard keeps a
+      // notify failure from ever breaking the commercial flow.
+      console.warn("owner notify failed after delivery");
+    }
+    return json({ accepted: true }, 202);
+  }
+  if (request.method === "GET") {
+    // This endpoint is called only after index.ts validates the central owner
+    // credential. It deliberately does not accept installationId as a filter:
+    // all license events belong to the central owner channel.
+    // ?kind=active returns only active licenses (total + safe list, no code);
+    // ?kind=transfers returns only device transfers (total + safe list, no
+    // whatsapp, no holder name, no code); the default returns only pending
+    // requests, never completed events or transfers.
+    const kind = new URL(request.url).searchParams.get("kind");
+    const all: unknown[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await env.GUARDIAN_DATA.list({ prefix: "owner-event:v1:", limit: 100, cursor });
+      for (const item of page.keys) {
+        const stored = await env.GUARDIAN_DATA.get<any>(item.name, "json");
+        if (!stored || typeof stored.installationId !== "string") continue;
+        try {
+          const plaintext = await crypto.subtle.decrypt(
+            { name: "AES-GCM", iv: fromB64(stored.iv) as unknown as BufferSource, additionalData: enc.encode(stored.eventId) as unknown as BufferSource, tagLength: 128 },
+            await aesKey(env.GUARDIAN_DELIVERY_ENC_KEY), fromB64(stored.ciphertext) as unknown as BufferSource);
+          const event = JSON.parse(dec.decode(plaintext));
+          if (validEvent(event, stored.eventId) && event.installation_id === stored.installationId) all.push(event);
+        } catch { /* malformed ciphertext is never returned */ }
+      }
+      cursor = page.list_complete ? undefined : page.cursor;
+    } while (cursor);
+    if (kind === "active") return json(activeLicensesFromEvents(all));
+    if (kind === "transfers") return json(deviceTransfersFromEvents(all));
+    const events = all.filter((event: any) => ["activation.requested", "renewal.requested"].includes(event.event_type));
+    return json({ events });
+  }
+  return json({ error: "method_not_allowed" }, 405);
+}
