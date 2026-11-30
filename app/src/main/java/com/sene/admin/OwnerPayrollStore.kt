@@ -10,7 +10,7 @@ import java.util.Locale
 import java.util.UUID
 
 object OwnerPayrollStore {
-    data class Profile(val id:String,val name:String,val phone:String,val weeklySalaryCents:Long,val payDay:String,val workDays:String,val hours:Int,val createdAt:String="",val firstShiftAt:String="")
+    data class Profile(val id:String,val name:String,val phone:String,val weeklySalaryCents:Long,val payDay:String,val workDays:String,val hours:Int,val createdAt:String="",val firstShiftAt:String="",val puesto:String="")
     data class Entry(val id:String,val profileId:String,val type:String,val date:String,val description:String,val amountCents:Long,val payrollId:String)
     data class Payroll(val id:String,val profileId:String,val period:String,val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,val loanCents:Long,val consumptionCents:Long,val netCents:Long,val status:String,val createdAt:String,val paidAt:String,val deliveredCents:Long)
     private const val PREFS="sene_admin_payroll_v1"
@@ -22,7 +22,7 @@ object OwnerPayrollStore {
     private fun saveArray(c:Context,key:String,a:JSONArray)=prefs(c).edit().putString(key,a.toString()).commit()
 
     fun profiles(c:Context):List<Profile>{
-        val a=array(c,PROFILES);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);Profile(o.getString("id"),o.getString("name"),o.optString("phone"),o.optLong("salary"),o.optString("payDay"),o.optString("workDays"),o.optInt("hours",0),o.optString("createdAt"),o.optString("firstShiftAt"))}catch(_:Exception){null}}
+        val a=array(c,PROFILES);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);Profile(o.getString("id"),o.getString("name"),o.optString("phone"),o.optLong("salary"),o.optString("payDay"),o.optString("workDays"),o.optInt("hours",0),o.optString("createdAt"),o.optString("firstShiftAt"),o.optString("puesto"))}catch(_:Exception){null}}
     }
     fun profile(c:Context,id:String)=profiles(c).firstOrNull{it.id==id}
 
@@ -74,7 +74,7 @@ object OwnerPayrollStore {
         if(!replaced)a.put(profileJson(p))
         return saveArray(c,PROFILES,a)
     }
-    private fun profileJson(p:Profile)=JSONObject().put("id",p.id).put("name",p.name).put("phone",p.phone).put("salary",p.weeklySalaryCents).put("payDay",p.payDay).put("workDays",p.workDays).put("hours",p.hours).put("createdAt",p.createdAt).put("firstShiftAt",p.firstShiftAt)
+    private fun profileJson(p:Profile)=JSONObject().put("id",p.id).put("name",p.name).put("phone",p.phone).put("salary",p.weeklySalaryCents).put("payDay",p.payDay).put("workDays",p.workDays).put("hours",p.hours).put("createdAt",p.createdAt).put("firstShiftAt",p.firstShiftAt).put("puesto",p.puesto)
 
     private fun reportValue(lines:List<String>,vararg labels:String):String {
         val line=lines.firstOrNull { raw ->
@@ -139,7 +139,7 @@ object OwnerPayrollStore {
             val hours=Regex("\\d+").find(reportValue(lines,"HORAS DE JORNADA"))?.value?.toIntOrNull()?.takeIf{it in 1..24}?:old?.hours?:0
             val createdAt=reportValue(lines,"FECHA Y HORA DE CREACIÓN DEL PERFIL","FECHA Y HORA DE CREACION DEL PERFIL").ifBlank{old?.createdAt.orEmpty()}
             val firstShiftAt=reportValue(lines,"FECHA Y HORA DEL PRIMER INICIO DE TURNO").ifBlank{old?.firstShiftAt.orEmpty()}
-            if(!upsertProfile(c,Profile(r.workerId,name,phone,salary,payDay,workDays,hours,createdAt,firstShiftAt)))return false
+            if(!upsertProfile(c,Profile(r.workerId,name,phone,salary,payDay,workDays,hours,createdAt,firstShiftAt,old?.puesto.orEmpty())))return false
             if(!prefs(c).edit().putString(stampKey,stamp).commit())return false
         }
         return importDailyAttendance(c,r,lines) && importAttendance(c,r,lines,stamp) && importPayrollRequests(c,r,lines) && importEarlyExit(c,r,lines)
@@ -677,7 +677,8 @@ object OwnerPayrollStore {
     fun createOrGetPayroll(c:Context,profileId:String):Payroll{
         val p=profile(c,profileId)?:throw IllegalStateException("Perfil no encontrado")
         require(p.name.isNotBlank()) { "Falta el nombre del trabajador" }
-        require(p.phone.filter{it.isDigit()}.length in 10..15) { "Configura el celular del trabajador antes de generar la nómina" }
+        val phoneDigits = p.phone.filter{it.isDigit()}
+        require(phoneDigits.isEmpty() || phoneDigits.length in 10..15) { "Configura el celular del trabajador antes de generar la nómina" }
         require(p.weeklySalaryCents>0L) { "El perfil todavía no tiene sueldo semanal configurado" }
         require(p.hours in 1..24) { "Configura las horas de jornada antes de generar la nómina" }
         require(p.workDays.isNotBlank()) { "Configura los días laborales antes de generar la nómina" }
