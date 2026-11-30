@@ -35,12 +35,13 @@ class MainActivity : AppCompatActivity() {
     private var accessGranted = false
     private var biometricFallbackShown = false
     private var updateStatusView: TextView? = null
-    @Volatile private var syncNowRunning = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SeneAdminAutoSyncScheduler.ensureScheduled(this)
         GuardianAutoSyncScheduler.ensureScheduled(this)
+        // Recepción automática [SYNC]: el Worker revisa las novedades de
+        // SENE VENTAS cada 15 minutos, sin que el dueño apriete nada.
+        SeneSyncAutoScheduler.ensureScheduled(this)
         // No mostrar la pantalla principal hasta crear el PIN o autenticar al dueño.
         // La limpieza de archivos no debe retrasar el acceso inicial a SeneAdmin.
         val cleanupContext = applicationContext
@@ -140,12 +141,6 @@ class MainActivity : AppCompatActivity() {
                 if (!isFinishing && !isDestroyed) processServerReportEnvelopes()
             })
         }
-        // Receptor [SYNC]: revisión automática al abrir el tablero si pasaron
-        // más de 3 h desde la última sincronización con éxito. Sin Worker
-        // nuevo (ver SeneSyncReceiver): el tablero se abre a diario y el
-        // freno de 3 h mantiene el tráfico mínimo; syncIfDue no llama al
-        // servidor si no toca o si aún no hay vínculo con SENE VENTAS.
-        SeneSyncReceiver.syncIfDue(this)
     }
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
@@ -404,6 +399,7 @@ class MainActivity : AppCompatActivity() {
             .replace("Ó", "O").replace("Ú", "U")
             .replace(Regex("\\s+"), " ").trim()
         var salesToday: String? = null
+        var salesFromSync = false
         allReports.filter { normalizeReportDate(it.date) == todayIso }
             .sortedBy { reportTimestamp(it) }
             .forEach { report ->
@@ -418,13 +414,40 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
             }
+        // Sin reporte de ventas de hoy, las ventas que ya trajo el [SYNC]
+        // (LOG_SALES): el tablero no dice "Sin datos" cuando el sync ya
+        // trajo ventas.
+        if (salesToday == null) {
+            val syncTotal = try {
+                val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_SALES)
+                var total = 0L
+                for (i in 0 until log.length()) {
+                    val row = log.optJSONObject(i) ?: continue
+                    if (SeneSyncProtocol.dayOf(row.optLong("ts", 0L)) == todayIso) {
+                        total += row.optLong("totalCents", 0L)
+                    }
+                }
+                total
+            } catch (_: Exception) { 0L }
+            if (syncTotal > 0L) {
+                salesToday = OwnerPayrollStore.money(syncTotal)
+                salesFromSync = true
+            }
+        }
         // Productos y poco stock: el inventario más reciente ya recibido
-        // (misma fuente que showSeneInventory). Sin inventario, no hay banner.
+        // (misma fuente que showSeneInventory). Si no hay reporte con
+        // inventario, la copia local que dejó el [SYNC] (InventoryLocalStore).
+        // Sin inventario en ningún lado, no hay banner.
         val latestInventory = allReports
             .sortedWith(compareByDescending<SeneReport> { reportTimestamp(it) }.thenByDescending { it.number })
             .mapNotNull { SharedInventoryManager.inventoryFromReport(it) }
             .firstOrNull()
-        val lowStockCount = latestInventory?.items
+        val syncInventory = latestInventory ?: try {
+            InventoryLocalStore.snapshot(this, "INVENTARIO_MAESTRO")
+                ?: InventoryLocalStore.snapshot(this, "INVENTARIO_SENE")
+        } catch (_: Exception) { null }
+        val effectiveInventory = latestInventory ?: syncInventory
+        val lowStockCount = effectiveInventory?.items
             ?.distinctBy { it.code.ifBlank { it.name } }
             ?.count { it.stock <= 5 } ?: 0
         // Trabajadores registrados y nómina del periodo vigente (nóminas ya
@@ -502,10 +525,14 @@ class MainActivity : AppCompatActivity() {
         }
         dashboardRow(
             dashboardCard("VENTAS HOY", salesToday ?: "Sin datos de hoy",
-                if (salesToday == null) "Sin reporte de ventas" else "Según reportes de hoy"),
+                if (salesToday == null) "Sin reporte de ventas"
+                else if (salesFromSync) "Según lo recibido por sync"
+                else "Según reportes de hoy"),
             dashboardCard("PRODUCTOS",
-                latestInventory?.let { it.items.size.toString() } ?: "Sin datos",
-                if (latestInventory == null) "Sin inventario recibido" else "En inventario")
+                effectiveInventory?.let { it.items.size.toString() } ?: "Sin datos",
+                if (effectiveInventory == null) "Sin inventario recibido"
+                else if (latestInventory == null) "En inventario (por sync)"
+                else "En inventario")
         )
         dashboardRow(
             dashboardCard("TRABAJADORES", workerProfiles.size.toString(), "Registrados"),
@@ -577,12 +604,7 @@ class MainActivity : AppCompatActivity() {
             },
             Triple("⚠", "Dañados") { showDamagedProducts() }
         )
-        // Receptor [SYNC]: sincronización manual. Solo pide pendientes,
-        // aplica y confirma ACK; las pantallas normales siguen leyendo local.
-        quickActionRow(
-            Triple("↻", "SINCRONIZAR AHORA") { syncNowFromDashboard() }
-        )
-        if (latestInventory != null && lowStockCount > 0) {
+        if (effectiveInventory != null && lowStockCount > 0) {
             val banner = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = android.view.Gravity.CENTER_VERTICAL
@@ -663,7 +685,8 @@ class MainActivity : AppCompatActivity() {
         setContentView(ScrollView(this).apply {
             isFillViewport = true; clipToPadding = false; addView(root)
         })
-        // Procesar lo ya recibido localmente; el Worker consulta SERVER-SENE cada dos horas.
+        // Procesar lo ya recibido localmente; el Worker [SYNC] consulta
+        // SERVER-SENE cada 15 minutos, sin que el dueño apriete nada.
         processServerReportEnvelopes()
     }
 
@@ -681,35 +704,16 @@ class MainActivity : AppCompatActivity() {
         val nextText = if (!linked) {
             "La conexión ahora es por QR: SENE VENTAS pasa los datos automáticamente y las actualizaciones llegan solas por esa vía."
         } else if (lastSuccess <= 0L) {
-            "La primera solicitud automática se realizará en cuanto haya conexión."
+            "La primera revisión automática se realizará en cuanto haya conexión."
         } else {
-            val next = lastSuccess + 2L * 60L * 60L * 1000L
+            val next = lastSuccess + 15L * 60L * 1000L
             val remaining = (next - System.currentTimeMillis()).coerceAtLeast(0L)
-            val hours = remaining / 3600000L
             val minutes = (remaining % 3600000L) / 60000L
-            "Próxima solicitud automática en ${hours} h ${minutes} min."
+            "Próxima revisión automática en $minutes min."
         }
         info("ACTUALIZACIÓN AUTOMÁTICA", autoUpdateSummary() + "\n\n" +
-            "SeneAdmin solicita únicamente las novedades pendientes cada dos horas.\n" +
+            "SeneAdmin revisa solo las novedades de SENE VENTAS cada 15 minutos.\n" +
             nextText + "\nNo necesitas pulsar nada para actualizar.")
-    }
-
-    /** Sincronización manual [SYNC]: pide pendientes, aplica y confirma ACK. */
-    private fun syncNowFromDashboard() {
-        if (syncNowRunning) {
-            Toast.makeText(this, "La sincronización ya está en curso.", Toast.LENGTH_SHORT).show()
-            return
-        }
-        syncNowRunning = true
-        Toast.makeText(this, "Sincronizando con SENE VENTAS…", Toast.LENGTH_SHORT).show()
-        SeneSyncReceiver.syncNow(this) { result ->
-            runOnUiThread {
-                syncNowRunning = false
-                if (isFinishing || isDestroyed) return@runOnUiThread
-                Toast.makeText(this, result.message, Toast.LENGTH_LONG).show()
-                if (result.success) showHome()
-            }
-        }
     }
 
     private fun showServerReportInbox() {
