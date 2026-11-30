@@ -145,6 +145,23 @@ object AttendanceCore {
         val vacationDays: Int
     )
 
+    /** Resumen mensual para la vista de asistencias (referencia del dueño):
+     * días asistidos, horas trabajadas, horas adicionales, faltas y cierres
+     * anticipados. Las horas adicionales son las que superan la jornada
+     * esperada del día; se pagan al mismo valor por hora. */
+    data class MonthSummary(
+        val workedDays: Int,
+        val shifts: Int,
+        val hoursMillis: Long,
+        val overtimeMillis: Long,
+        val lateCount: Int,
+        val absenceCount: Int,
+        val earlyExitDays: Int,
+        val incompleteDays: Int,
+        val permissionDays: Int,
+        val vacationDays: Int
+    )
+
     data class PanelTotals(
         val totalWorkers: Int,
         val entered: Int,
@@ -594,6 +611,58 @@ object AttendanceCore {
             incompleteDays = incompleteDays, permissionDays = permissionDays,
             vacationDays = vacationDays
         )
+    }
+
+    /**
+     * Resumen del mes (referencia del dueño). Reutiliza [periodSummary];
+     * las horas adicionales y los cierres anticipados se cuentan día por
+     * día. Un segundo turno suma horas, pero no duplica el día trabajado:
+     * las horas adicionales son por día, no por turno.
+     */
+    fun monthSummary(
+        days: Map<String, DayRecord>,
+        startDate: String,
+        endDate: String,
+        workDays: Set<String>,
+        today: String,
+        expectedMillisPerDay: Long = 0L
+    ): MonthSummary {
+        val base = periodSummary(days, startDate, endDate, workDays, today, expectedMillisPerDay)
+        var overtimeMillis = 0L
+        var earlyExitDays = 0
+        var current = startDate
+        while (current <= endDate && current.isNotBlank()) {
+            val day = days[current]
+            if (day != null) {
+                if (expectedMillisPerDay > 0L) {
+                    overtimeMillis += (workedMillis(day) - expectedMillisPerDay).coerceAtLeast(0L)
+                }
+                if (day.shifts.any { it.status == SHIFT_SALIDA_ANTICIPADA }) {
+                    earlyExitDays++
+                }
+            }
+            current = nextDay(current)
+        }
+        return MonthSummary(
+            workedDays = base.workedDays,
+            shifts = base.shifts,
+            hoursMillis = base.hoursMillis,
+            overtimeMillis = overtimeMillis,
+            lateCount = base.lateCount,
+            absenceCount = base.absenceCount,
+            earlyExitDays = earlyExitDays,
+            incompleteDays = base.incompleteDays,
+            permissionDays = base.permissionDays,
+            vacationDays = base.vacationDays
+        )
+    }
+
+    /** Etiqueta del turno en la tabla por día: ÚNICO TURNO, PRIMER/SEGUNDO TURNO. */
+    fun shiftDisplayLabel(index: Int, total: Int): String = when {
+        total <= 1 -> "ÚNICO TURNO"
+        index == 0 -> "PRIMER TURNO"
+        index == 1 -> "SEGUNDO TURNO"
+        else -> "TURNO ${index + 1}"
     }
 
     /** Totales del panel del patrón para una fecha. */

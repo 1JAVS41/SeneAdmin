@@ -677,6 +677,22 @@ object AttendanceStore {
         )
     }
 
+    /** Resumen mensual de un trabajador (días, horas, adicionales, faltas, cierres anticipados). */
+    fun monthSummary(
+        c: Context,
+        employeeId: String,
+        startDate: String,
+        endDate: String
+    ): AttendanceCore.MonthSummary {
+        val days = loadDays(c, employeeId)
+        val profile = try { OwnerPayrollStore.profile(c, employeeId) } catch (_: Exception) { null }
+        val workDays = parseWorkDays(profile?.workDays.orEmpty())
+        val sched = schedule(c, employeeId)
+        return AttendanceCore.monthSummary(
+            days, startDate, endDate, workDays, today(), expectedMillisPerDay(sched)
+        )
+    }
+
     /** Totales del panel del patrón para una fecha (todos los perfiles). */
     fun panelTotals(c: Context, date: String): PanelTotals {
         val profiles = try { OwnerPayrollStore.profiles(c) } catch (_: Exception) { emptyList() }
