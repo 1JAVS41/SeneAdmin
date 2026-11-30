@@ -453,6 +453,215 @@ class MainActivity : AppCompatActivity() {
         hero.addView(headerRow)
         root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) })
 
+        // ---- Tablero de admin: resumen de hoy con datos reales de la app ----
+        // Ventas hoy: mismo criterio que ReportPresentation ("Ventas del día")
+        // sobre los reportes de hoy ya recibidos. Sin reporte de ventas, la
+        // tarjeta dice "Sin datos de hoy": nunca se inventa una cifra.
+        val todayIso = java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).format(java.util.Date())
+        val todayLabel = java.text.SimpleDateFormat("EEEE, d 'de' MMMM 'de' yyyy", Locale("es", "MX"))
+            .format(java.util.Date()).replaceFirstChar { it.uppercaseChar() }
+        val allReports = SeneAdminStore.reports(this)
+        val salesKeys = setOf("VENTAS DEL DIA", "VENTA DEL DIA", "TOTAL DE VENTAS",
+            "VENTAS TOTALES", "VENTA NETA DEL DIA", "VENTAS NETAS")
+        fun normalizeKey(raw: String) = raw.uppercase(Locale.ROOT)
+            .replace("Á", "A").replace("É", "E").replace("Í", "I")
+            .replace("Ó", "O").replace("Ú", "U")
+            .replace(Regex("\\s+"), " ").trim()
+        var salesToday: String? = null
+        allReports.filter { normalizeReportDate(it.date) == todayIso }
+            .sortedBy { reportTimestamp(it) }
+            .forEach { report ->
+                report.body.replace("\r", "").lines().forEach { raw ->
+                    val line = raw.trim()
+                    val sep = line.indexOf(':')
+                    if (sep <= 0) return@forEach
+                    val key = normalizeKey(line.substring(0, sep))
+                    if (key in salesKeys || key.startsWith("VENTAS NETAS ")) {
+                        val value = line.substring(sep + 1).trim()
+                        if (value.isNotBlank() && value != "-" && !value.equals("N/A", true)) salesToday = value
+                    }
+                }
+            }
+        // Productos y poco stock: el inventario más reciente ya recibido
+        // (misma fuente que showSeneInventory). Sin inventario, no hay banner.
+        val latestInventory = allReports
+            .sortedWith(compareByDescending<SeneReport> { reportTimestamp(it) }.thenByDescending { it.number })
+            .mapNotNull { SharedInventoryManager.inventoryFromReport(it) }
+            .firstOrNull()
+        val lowStockCount = latestInventory?.items
+            ?.distinctBy { it.code.ifBlank { it.name } }
+            ?.count { it.stock <= 5 } ?: 0
+        // Trabajadores registrados y nómina del periodo vigente (nóminas ya
+        // calculadas y guardadas en OwnerPayrollStore).
+        val workerProfiles = OwnerPayrollStore.profiles(this)
+        val latestPayrolls = workerProfiles.mapNotNull { profile ->
+            OwnerPayrollStore.payrolls(this, profile.id).maxByOrNull { it.createdAt }
+        }
+        val payrollPeriods = latestPayrolls.map { it.period }.distinct()
+
+        val dashboard = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        dashboard.addView(TextView(this).apply {
+            text = "¡Buen día!"
+            textSize = 22f; typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
+        })
+        dashboard.addView(TextView(this).apply {
+            text = "Resumen de hoy · $todayLabel"
+            textSize = 13f; setTextColor(SENE_MUTED)
+            setPadding(0, dp(4), 0, dp(2))
+        })
+        // Protocolo §10.11: mostrar la última sincronización, solo con datos
+        // locales (última sincronización guardada, o fecha del reporte más
+        // reciente). Sin fuente local, no se pone la línea ni se inventa nada.
+        val lastSyncMillis = getSharedPreferences("sene_admin_payroll_sync", MODE_PRIVATE)
+            .getLong("last_success", 0L)
+        val lastSyncText = when {
+            lastSyncMillis > 0L -> "Última sincronización: " +
+                java.text.SimpleDateFormat("d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "MX"))
+                    .format(java.util.Date(lastSyncMillis))
+            else -> allReports.maxByOrNull { reportTimestamp(it) }
+                ?.let { "Último reporte recibido: ${it.date} ${it.time}" }
+        }
+        if (lastSyncText != null) {
+            dashboard.addView(TextView(this).apply {
+                text = lastSyncText
+                textSize = 12f; setTextColor(SENE_MUTED)
+                setPadding(0, dp(2), 0, dp(14))
+            })
+        }
+        fun dashboardCard(label: String, value: String, sub: String): LinearLayout {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(13), dp(14), dp(13))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(-1); cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), SENE_BORDER)
+                }
+                elevation = dp(2).toFloat()
+            }
+            card.addView(TextView(this).apply {
+                text = label; textSize = 10f; typeface = Typeface.DEFAULT_BOLD
+                setTextColor(SENE_MUTED)
+            })
+            card.addView(TextView(this).apply {
+                text = value
+                textSize = if (value.length > 12) 15f else 20f
+                typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
+                setPadding(0, dp(4), 0, 0)
+            })
+            card.addView(TextView(this).apply {
+                text = sub; textSize = 11f; setTextColor(SENE_MUTED)
+                setPadding(0, dp(3), 0, 0)
+            })
+            return card
+        }
+        fun dashboardRow(first: LinearLayout, second: LinearLayout) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            row.addView(first, LinearLayout.LayoutParams(0, -2, 1f))
+            row.addView(second, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(10) })
+            dashboard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        dashboardRow(
+            dashboardCard("VENTAS HOY", salesToday ?: "Sin datos de hoy",
+                if (salesToday == null) "Sin reporte de ventas" else "Según reportes de hoy"),
+            dashboardCard("PRODUCTOS",
+                latestInventory?.let { it.items.size.toString() } ?: "Sin datos",
+                if (latestInventory == null) "Sin inventario recibido" else "En inventario")
+        )
+        dashboardRow(
+            dashboardCard("TRABAJADORES", workerProfiles.size.toString(), "Registrados"),
+            dashboardCard("NÓMINA",
+                if (latestPayrolls.isEmpty()) "Sin datos"
+                else OwnerPayrollStore.money(latestPayrolls.sumOf { it.netCents }),
+                if (latestPayrolls.isEmpty()) "Sin nómina calculada"
+                else if (payrollPeriods.size == 1) "Periodo ${payrollPeriods.first()}"
+                else "Nómina vigente")
+        )
+        dashboard.addView(TextView(this).apply {
+            text = "ACCIONES RÁPIDAS"
+            textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
+            setPadding(0, dp(6), 0, dp(10))
+        })
+        fun quickAction(icon: String, label: String, action: () -> Unit): LinearLayout {
+            val card = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = android.view.Gravity.CENTER
+                setPadding(dp(8), dp(13), dp(8), dp(13))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(-1); cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), SENE_BORDER)
+                }
+                elevation = dp(2).toFloat()
+                isClickable = true; isFocusable = true
+                setOnClickListener { action() }
+            }
+            card.addView(TextView(this).apply {
+                text = icon; textSize = 22f; gravity = android.view.Gravity.CENTER
+                setTextColor(GREEN_DARK)
+            })
+            card.addView(TextView(this).apply {
+                text = label; textSize = 12f; typeface = Typeface.DEFAULT_BOLD
+                gravity = android.view.Gravity.CENTER; setTextColor(SENE_TEXT)
+                setPadding(0, dp(6), 0, 0)
+            })
+            return card
+        }
+        fun quickActionRow(vararg actions: Triple<String, String, () -> Unit>) {
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+            }
+            actions.forEachIndexed { index, (icon, label, action) ->
+                row.addView(quickAction(icon, label, action),
+                    LinearLayout.LayoutParams(0, -2, 1f).apply {
+                        if (index > 0) leftMargin = dp(10)
+                    })
+            }
+            dashboard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        // Trabajadores, Nómina y Asistencias viven en PayrollActivity (nómina y
+        // asistencia se consultan por trabajador, "ASISTENCIA DE LA SEMANA").
+        // El botón Asistencias es solo el punto de entrada: el módulo de
+        // asistencias completo (entradas/salidas, retardos, doble turno, faltas,
+        // panel general) llega en el siguiente trabajo y usará este botón.
+        // Dañados tiene su pantalla propia.
+        quickActionRow(
+            Triple("▦", "Inventario") { showSeneInventory() },
+            Triple("♙", "Trabajadores") { startActivity(Intent(this, PayrollActivity::class.java)) },
+            Triple("$", "Nómina") { startActivity(Intent(this, PayrollActivity::class.java)) }
+        )
+        quickActionRow(
+            Triple("≡", "Reportes") { showReports() },
+            Triple("✓", "Asistencias") { startActivity(Intent(this, PayrollActivity::class.java)) },
+            Triple("⚠", "Dañados") { showDamagedProducts() }
+        )
+        if (latestInventory != null && lowStockCount > 0) {
+            val banner = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = android.view.Gravity.CENTER_VERTICAL
+                setPadding(dp(15), dp(13), dp(15), dp(13))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(0xFFFFF3CD.toInt()); cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), 0xFFE8C468.toInt())
+                }
+                isClickable = true; isFocusable = true
+                setOnClickListener { showSeneInventory() }
+            }
+            banner.addView(TextView(this).apply {
+                text = "⚠"; textSize = 20f; setTextColor(0xFF7A5A00.toInt())
+                setPadding(0, 0, dp(10), 0)
+            })
+            banner.addView(TextView(this).apply {
+                text = if (lowStockCount == 1) "Tienes 1 producto con poco stock. Toca para revisarlo."
+                else "Tienes $lowStockCount productos con poco stock. Toca para revisarlos."
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFF7A5A00.toInt())
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            dashboard.addView(banner, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        }
+        root.addView(dashboard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(18) })
+
         fun mainOption(icon: String, label: String, detail: String? = null, action: () -> Unit) {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -596,7 +805,10 @@ class MainActivity : AppCompatActivity() {
             var dialogTitle: String? = null
             var dialogMessage: String? = null
             try {
-                val legacyKey = OwnerKeyStore.read(appContext)
+                // Clave actual primero y luego las históricas (si la clave cambió
+                // por QR, los reportes viejos se siguen pudiendo leer).
+                val allKeys = OwnerKeyStore.readAllKeys(appContext)
+                val legacyKey = allKeys.firstOrNull()
                 // La retención también queda fuera del hilo principal y nunca borra
                 // respaldos sin disponer de la clave necesaria para verificarlos.
                 if (!legacyKey.isNullOrBlank() && SharedInventoryManager.savedTree(appContext) != null) {
@@ -617,9 +829,17 @@ class MainActivity : AppCompatActivity() {
                         val report = if (encryptedPayload.trimStart().startsWith("SENE-ADMIN-REPORT|2")) {
                             SeneReportV2Reader.read(encryptedPayload)
                         } else {
-                            val key = legacyKey?.takeIf { it.isNotBlank() }
-                                ?: throw IllegalStateException("Este reporte histórico requiere la clave de cifrado anterior.")
-                            SeneReportReader.read(encryptedPayload, key)
+                            // Reportes v1: se prueban la clave actual y luego las
+                            // históricas, en orden, hasta que una funcione. Si
+                            // ninguna abre el reporte, se conserva el fallo actual.
+                            var decoded: SeneReport? = null
+                            for (candidateKey in allKeys) {
+                                try {
+                                    decoded = SeneReportReader.read(encryptedPayload, candidateKey)
+                                    break
+                                } catch (_: Exception) { }
+                            }
+                            decoded ?: throw IllegalStateException("Este reporte histórico requiere la clave de cifrado anterior.")
                         }
                         val envelopeWorker = event.optString("w")
                         require(envelopeWorker.isBlank() || envelopeWorker == report.workerId) {
