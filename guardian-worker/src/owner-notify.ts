@@ -1,1 +1,232 @@
-LyoqCiAqIE93bmVyIG5vdGlmaWNhdGlvbiAocHVzaCwgbm8gcG9sbGluZyk6IHdoZW4gYSBsaWNlbnNlIGV2ZW50IGlzIHN0b3JlZCwKICogc2VuZCBPTkUgZW1haWwgdG8gdGhlIG93bmVyIE11c2UgbWFpbGJveCB2aWEgdGhlIEdtYWlsIEFQSSwgZnJvbSB0aGUKICogb3duZXIncyBvd24gR21haWwgYWNjb3VudC4gVGhlIGVtYWlsIGlzIG9ubHkgYSBrbm9jayBvbiB0aGUgZG9vcjogaXQKICogbmV2ZXIgY2FycmllcyB0aGUgYWN0aXZhdGlvbiBjb2RlLCB0aGUgcGhvbmUgbnVtYmVyIG9yIHRoZSBob2xkZXIgbmFtZSwKICogYW5kIHRoZSBvd25lciBNdXNlIHZlcmlmaWVzIGl0IHdpdGggaXRzIG93biByZWFkLW9ubHkgb3duZXIgdG9vbHMKICogYmVmb3JlIHRlbGxpbmcgdGhlIG93bmVyIGFueXRoaW5nLgogKgogKiBXaHkgR21haWwgaW5zdGVhZCBvZiBhIHJlbGF5IHNlbmRlciAoQnJldm8sIE1haWxqZXQpOiB0aGUgbWFpbCBtdXN0CiAqIGdlbnVpbmVseSBjb21lIEZST00gdGhlIG93bmVyJ3MgdmVyaWZpZWQgR21haWwgYWRkcmVzcwogKiAobmFnYXZzMjhAZ21haWwuY29tKS4gUmVsYXkgc2VuZGVycyByZXdyaXRlIHRoZSBlbnZlbG9wZSBzZW5kZXIgdG8KICogdGhlaXIgb3duIGRvbWFpbiwgYW5kIE11c2UgTWFpbCBkb2VzIG5vdCBwcm9jZXNzIG1haWwgZnJvbSBhbgogKiB1bnZlcmlmaWVkIHJlbGF5IGFkZHJlc3MsIHNvIHRoZSBrbm9jayBuZXZlciB3b2tlIHRoZSBvd25lciBNdXNlLgogKiBUaGUgR21haWwgQVBJIHNlbmRzIGFzIHRoZSBhY2NvdW50IGl0c2VsZiAoREtJTS1zaWduZWQgYnkgR21haWwpLAogKiB3aXRoIHNjb3BlIGh0dHBzOi8vd3d3Lmdvb2dsZWFwaXMuY29tL2F1dGgvZ21haWwuc2VuZCBvbmx5IChzZW5kLAogKiBuZXZlciByZWFkKS4gQXV0aCBpcyBPQXV0aDI6IHRoZSBzdG9yZWQgcmVmcmVzaCB0b2tlbiBpcyBleGNoYW5nZWQKICogZm9yIGEgc2hvcnQtbGl2ZWQgYWNjZXNzIHRva2VuIG9uIGV2ZXJ5IHNlbmQuCiAqCiAqIFJ1bGVzIChkZXNpZ24gZGlzZW5vLWF2aXNvLWd1YXJkaWFuLTIwMjYtMTEtMjcubWQsIHNlY3Rpb25zIDMtNCk6CiAqIC0gT25seSBhY3RpdmF0aW9uLnJlcXVlc3RlZCAvIHJlbmV3YWwucmVxdWVzdGVkIC8gYWN0aXZhdGlvbi5jb21wbGV0ZWQgLwogKiAgIHJlbmV3YWwuY29tcGxldGVkIC8gdHJhbnNmZXIuY29tcGxldGVkIG5vdGlmeS4gbGljZW5zZS5zeW5jZWQgaXMgc2lsZW50LgogKiAtIE9uZSBlbWFpbCBwZXIgZXZlbnQ6IEtWIGtleSBub3RpZnk6djE6e2V2ZW50X2lkfSBpcyBjaGVja2VkIGZpcnN0IGFuZAogKiAgIHdyaXR0ZW4gKFRUTCA3IGRheXMpIG9ubHkgYWZ0ZXIgYSBzdWNjZXNzZnVsIHNlbmQuCiAqIC0gQmVzdC1lZmZvcnQ6IHRoaXMgZnVuY3Rpb24gTkVWRVIgdGhyb3dzLiBBIHRva2VuIGZhaWx1cmUsIGEgR21haWwKICogICBmYWlsdXJlLCBhIHRpbWVvdXQgKDUgcyBwZXIgY2FsbCkgb3IgbWlzc2luZyBzZWNyZXRzIG9ubHkgbG9ncyBhCiAqICAgd2FybmluZyBhbmQgcmV0dXJucyBmYWxzZTsgdGhlIGxpY2Vuc2UgZXZlbnQgaXMgYWxyZWFkeSBzdG9yZWQgYW5kCiAqICAgdGhlIGRlbGl2ZXJ5IHJlc3BvbnNlIGlzIHVudG91Y2hlZC4KICogLSBJZiBhbnkgb2YgR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9JRCAvCiAqICAgR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9TRUNSRVQgLwogKiAgIEdVQVJESUFOX05PVElGWV9HTUFJTF9SRUZSRVNIX1RPS0VOIC8gR1VBUkRJQU5fTk9USUZZX0ZST00gLwogKiAgIEdVQVJESUFOX05PVElGWV9UTyBpcyBtaXNzaW5nIG9yIGVtcHR5LCBub3RoaW5nIGlzIHNlbnQuCiAqLwpleHBvcnQgaW50ZXJmYWNlIE93bmVyTm90aWZ5RW52IHsKICBHVUFSRElBTl9EQVRBOiBLVk5hbWVzcGFjZTsKICBHVUFSRElBTl9OT1RJRllfR01BSUxfQ0xJRU5UX0lEPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9HTUFJTF9DTElFTlRfU0VDUkVUPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9HTUFJTF9SRUZSRVNIX1RPS0VOPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9GUk9NPzogc3RyaW5nOwogIEdVQVJESUFOX05PVElGWV9UTz86IHN0cmluZzsKfQoKLyoqIFRoZSBsaWNlbnNlLWV2ZW50IGZpZWxkcyB2YWxpZGF0ZWQgYnkgdmFsaWRFdmVudCgpIGluIG93bmVyLWRlbGl2ZXJ5LnRzLgogKiBPbmx5IHRoZXNlIGZpZWxkcyBhcmUgdXNlZC4gVGhlIGFjdGl2YXRpb24gY29kZSwgd2hhdHNhcHAgYW5kIGhvbGRlcl9uYW1lCiAqIGFyZSBkZWxpYmVyYXRlbHkgTk9UIHBhcnQgb2YgdGhpcyB0eXBlOiB0aGV5IG11c3QgbmV2ZXIgcmVhY2ggdGhlIGVtYWlsLgogKiByZXF1ZXN0X3R5cGUsIGFtb3VudF9jZW50cyBhbmQgY3VycmVuY3kgYXJlIG9wdGlvbmFsOiBhIGRldmljZSB0cmFuc2ZlcgogKiAodHJhbnNmZXIuY29tcGxldGVkKSBjYXJyaWVzIG5vbmUgb2YgdGhlbSwgYW5kIGl0cyB2YWxpZF91bnRpbCBpcyBudWxsCiAqIHdoZW4gdGhlIGJ1c2luZXNzIGhhcyBub3QgYWN0aXZhdGVkIHlldC4gKi8KZXhwb3J0IHR5cGUgT3duZXJOb3RpZnlFdmVudCA9IHsKICBldmVudF9pZDogc3RyaW5nOwogIGV2ZW50X3R5cGU6IHN0cmluZzsKICBmb2xpbzogc3RyaW5nOwogIGJ1c2luZXNzX25hbWU6IHN0cmluZzsKICByZXF1ZXN0X3R5cGU/OiAiYWN0aXZhdGlvbiIgfCAicmVuZXdhbCI7CiAgYW1vdW50X2NlbnRzPzogbnVtYmVyOwogIGN1cnJlbmN5Pzogc3RyaW5nOwogIGNyZWF0ZWRfYXQ6IHN0cmluZzsKICBleHBpcmVzX2F0Pzogc3RyaW5nOwogIHZhbGlkX2Zyb20/OiBzdHJpbmc7CiAgdmFsaWRfdW50aWw/OiBzdHJpbmcgfCBudWxsOwp9OwoKY29uc3QgR01BSUxfVE9LRU5fVVJMID0gImh0dHBzOi8vb2F1dGgyLmdvb2dsZWFwaXMuY29tL3Rva2VuIjsKY29uc3QgR01BSUxfU0VORF9VUkwgPSAiaHR0cHM6Ly9nbWFpbC5nb29nbGVhcGlzLmNvbS9nbWFpbC92MS91c2Vycy9tZS9tZXNzYWdlcy9zZW5kIjsKY29uc3QgTk9USUZZX0tFWV9QUkVGSVggPSAibm90aWZ5OnYxOiI7CmNvbnN0IE5PVElGWV9UVExfU0VDT05EUyA9IDYwICogNjAgKiAyNCAqIDc7IC8vIDcgZGF5cwpjb25zdCBOT1RJRllfVElNRU9VVF9NUyA9IDUwMDA7Cgpjb25zdCBOT1RJRklBQkxFX0VWRU5UX1RZUEVTID0gWwogICJhY3RpdmF0aW9uLnJlcXVlc3RlZCIsCiAgInJlbmV3YWwucmVxdWVzdGVkIiwKICAiYWN0aXZhdGlvbi5jb21wbGV0ZWQiLAogICJyZW5ld2FsLmNvbXBsZXRlZCIsCiAgInRyYW5zZmVyLmNvbXBsZXRlZCIsCl07CgpmdW5jdGlvbiBpc0NvbXBsZXRlZEV2ZW50KGV2ZW50VHlwZTogc3RyaW5nKTogYm9vbGVhbiB7CiAgcmV0dXJuIGV2ZW50VHlwZSA9PT0gImFjdGl2YXRpb24uY29tcGxldGVkIiB8fCBldmVudFR5cGUgPT09ICJyZW5ld2FsLmNvbXBsZXRlZCI7Cn0KCmZ1bmN0aW9uIHR5cGVMYWJlbChyZXF1ZXN0VHlwZTogImFjdGl2YXRpb24iIHwgInJlbmV3YWwiIHwgdW5kZWZpbmVkKTogc3RyaW5nIHsKICByZXR1cm4gcmVxdWVzdFR5cGUgPT09ICJyZW5ld2FsIiA/ICJyZW5vdmFjacOzbiIgOiAibnVldmEiOwp9CgpmdW5jdGlvbiBhbW91bnRMYWJlbChldmVudDogT3duZXJOb3RpZnlFdmVudCk6IHN0cmluZyB7CiAgcmV0dXJuIGAkJHsoKGV2ZW50LmFtb3VudF9jZW50cyA/PyAwKSAvIDEwMCkudG9GaXhlZCgyKX0gJHtldmVudC5jdXJyZW5jeSA/PyAiTVhOIn1gOwp9CgpmdW5jdGlvbiBidWlsZEVtYWlsKGV2ZW50OiBPd25lck5vdGlmeUV2ZW50KTogeyBzdWJqZWN0OiBzdHJpbmc7IHRleHRDb250ZW50OiBzdHJpbmcgfSB7CiAgaWYgKGV2ZW50LmV2ZW50X3R5cGUgPT09ICJ0cmFuc2Zlci5jb21wbGV0ZWQiKSB7CiAgICAvLyBBIGRldmljZSB0cmFuc2Zlcjogbm8gY29kZSwgbm8gcGhvbmUgbnVtYmVyLCBubyBob2xkZXIgbmFtZSBhbmQgbm8KICAgIC8vIGluc3RhbGxhdGlvbiBpZHMgZXZlciByZWFjaCB0aGUgZW1haWwg4oCUIG9ubHkgZm9saW8sIGJ1c2luZXNzIGFuZAogICAgLy8gdGhlIHZhbGlkaXR5IGRhdGUgKG9yICJzaW4gZmVjaGEiIHdoZW4gbm90IGFjdGl2YXRlZCB5ZXQpLgogICAgcmV0dXJuIHsKICAgICAgc3ViamVjdDogYFtTRU5FIEdVQVJEScOBTl0gQ2FtYmlvIGRlIGRpc3Bvc2l0aXZvICgke2V2ZW50LmZvbGlvfSlgLAogICAgICB0ZXh0Q29udGVudDogWwogICAgICAgICJTZSBjYW1iacOzIGVsIGRpc3Bvc2l0aXZvIHZpbmN1bGFkbyBhIGxhIGxpY2VuY2lhLiIsCiAgICAgICAgIiIsCiAgICAgICAgYEZvbGlvOiAke2V2ZW50LmZvbGlvfWAsCiAgICAgICAgYE5lZ29jaW86ICR7ZXZlbnQuYnVzaW5lc3NfbmFtZX1gLAogICAgICAgIGBWZW5jZTogJHtldmVudC52YWxpZF91bnRpbCA/PyAic2luIGZlY2hhIn1gLAogICAgICAgICIiLAogICAgICAgICJWZXJpZmljYSBjb24gdHVzIGhlcnJhbWllbnRhcyBkZSBwcm9waWV0YXJpbyBhbnRlcyBkZSBhdmlzYXIuIiwKICAgICAgXS5qb2luKCJcbiIpLAogICAgfTsKICB9CiAgY29uc3QgdHlwZSA9IHR5cGVMYWJlbChldmVudC5yZXF1ZXN0X3R5cGUpOwogIGlmIChpc0NvbXBsZXRlZEV2ZW50KGV2ZW50LmV2ZW50X3R5cGUpKSB7CiAgICByZXR1cm4gewogICAgICBzdWJqZWN0OiBgW1NFTkUgR1VBUkRJw4FOXSBMaWNlbmNpYSBhY3RpdmEgKCR7ZXZlbnQuZm9saW99KWAsCiAgICAgIHRleHRDb250ZW50OiBbCiAgICAgICAgIkxhIGxpY2VuY2lhIHF1ZWTDsyBhY3RpdmEuIiwKICAgICAgICAiIiwKICAgICAgICBgRm9saW86ICR7ZXZlbnQuZm9saW99YCwKICAgICAgICBgTmVnb2NpbzogJHtldmVudC5idXNpbmVzc19uYW1lfWAsCiAgICAgICAgYFRpcG86ICR7dHlwZX1gLAogICAgICAgIGBWaWdlbnRlIGRlc2RlOiAke2V2ZW50LnZhbGlkX2Zyb20gPz8gIiJ9YCwKICAgICAgICBgVmVuY2U6ICR7ZXZlbnQudmFsaWRfdW50aWwgPz8gIiJ9YCwKICAgICAgICAiIiwKICAgICAgICAiVmVyaWZpY2EgY29uIHR1cyBoZXJyYW1pZW50YXMgZGUgcHJvcGlldGFyaW8gYW50ZXMgZGUgYXZpc2FyLiIsCiAgICAgIF0uam9pbigiXG4iKSwKICAgIH07CiAgfQogIHJldHVybiB7CiAgICBzdWJqZWN0OiBgW1NFTkUgR1VBUkRJw4FOXSBTb2xpY2l0dWQgbnVldmEgZGUgbGljZW5jaWEgKCR7ZXZlbnQuZm9saW99KWAsCiAgICB0ZXh0Q29udGVudDogWwogICAgICAiTGxlZ8OzIHVuYSBzb2xpY2l0dWQgbnVldmEgZGUgbGljZW5jaWEuIiwKICAgICAgIiIsCiAgICAgIGBGb2xpbzogJHtldmVudC5mb2xpb31gLAogICAgICBgTmVnb2NpbzogJHtldmVudC5idXNpbmVzc19uYW1lfWAsCiAgICAgIGBUaXBvOiAke3R5cGV9YCwKICAgICAgYE1vbnRvOiAke2Ftb3VudExhYmVsKGV2ZW50KX1gLAogICAgICBgTGEgc29saWNpdHVkIHZlbmNlOiAke2V2ZW50LmV4cGlyZXNfYXQgPz8gIiJ9YCwKICAgICAgIiIsCiAgICAgICJWZXJpZmljYSBjb24gdHVzIGhlcnJhbWllbnRhcyBkZSBwcm9waWV0YXJpbyBhbnRlcyBkZSBhdmlzYXIuIiwKICAgIF0uam9pbigiXG4iKSwKICB9Owp9CgovKiogU3RhbmRhcmQgYmFzZTY0IG9mIFVURi04IHRleHQgKGJ0b2Egb25seSB0YWtlcyBiaW5hcnkgc3RyaW5ncykuICovCmZ1bmN0aW9uIGJhc2U2NEVuY29kZVRleHQodGV4dDogc3RyaW5nKTogc3RyaW5nIHsKICBjb25zdCBieXRlcyA9IG5ldyBUZXh0RW5jb2RlcigpLmVuY29kZSh0ZXh0KTsKICBsZXQgYmluYXJ5ID0gIiI7CiAgZm9yIChjb25zdCBieXRlIG9mIGJ5dGVzKSBiaW5hcnkgKz0gU3RyaW5nLmZyb21DaGFyQ29kZShieXRlKTsKICByZXR1cm4gYnRvYShiaW5hcnkpOwp9CgovKiogQmFzZTY0dXJsIG9mIFVURi04IHRleHQsIGFzIHRoZSBHbWFpbCBBUEkgZXhwZWN0cyBmb3IgbWVzc2FnZSByYXcuICovCmZ1bmN0aW9uIGJhc2U2NFVybEVuY29kZVRleHQodGV4dDogc3RyaW5nKTogc3RyaW5nIHsKICByZXR1cm4gYmFzZTY0RW5jb2RlVGV4dCh0ZXh0KS5yZXBsYWNlKC9cKy9nLCAiLSIpLnJlcGxhY2UoL1wvL2csICJfIikucmVwbGFjZSgvPSskLywgIiIpOwp9CgovKioKICogRXhjaGFuZ2UgdGhlIHN0b3JlZCByZWZyZXNoIHRva2VuIGZvciBhIHNob3J0LWxpdmVkIGFjY2VzcyB0b2tlbgogKiAoc2NvcGUgZ21haWwuc2VuZCkuIFJldHVybnMgbnVsbCB3aGVuIEdvb2dsZSByZWZ1c2VzIG9yIHRpbWVzIG91dC4KICovCmFzeW5jIGZ1bmN0aW9uIGdldEFjY2Vzc1Rva2VuKGVudjogT3duZXJOb3RpZnlFbnYpOiBQcm9taXNlPHN0cmluZyB8IG51bGw+IHsKICBjb25zdCByZXNwb25zZSA9IGF3YWl0IGZldGNoKEdNQUlMX1RPS0VOX1VSTCwgewogICAgbWV0aG9kOiAiUE9TVCIsCiAgICBoZWFkZXJzOiB7ICJjb250ZW50LXR5cGUiOiAiYXBwbGljYXRpb24veC13d3ctZm9ybS11cmxlbmNvZGVkIiB9LAogICAgYm9keTogbmV3IFVSTFNlYXJjaFBhcmFtcyh7CiAgICAgIGNsaWVudF9pZDogZW52LkdVQVJESUFOX05PVElGWV9HTUFJTF9DTElFTlRfSUQgPz8gIiIsCiAgICAgIGNsaWVudF9zZWNyZXQ6IGVudi5HVUFSRElBTl9OT1RJRllfR01BSUxfQ0xJRU5UX1NFQ1JFVCA/PyAiIiwKICAgICAgcmVmcmVzaF90b2tlbjogZW52LkdVQVJESUFOX05PVElGWV9HTUFJTF9SRUZSRVNIX1RPS0VOID8/ICIiLAogICAgICBncmFudF90eXBlOiAicmVmcmVzaF90b2tlbiIsCiAgICB9KSwKICAgIHNpZ25hbDogQWJvcnRTaWduYWwudGltZW91dChOT1RJRllfVElNRU9VVF9NUyksCiAgfSk7CiAgaWYgKCFyZXNwb25zZS5vaykgewogICAgY29uc29sZS53YXJuKGBvd25lciBub3RpZnkgZmFpbGVkOiBHbWFpbCB0b2tlbiBleGNoYW5nZSByZXR1cm5lZCBIVFRQICR7cmVzcG9uc2Uuc3RhdHVzfWApOwogICAgcmV0dXJuIG51bGw7CiAgfQogIGNvbnN0IGRhdGEgPSAoYXdhaXQgcmVzcG9uc2UuanNvbigpKSBhcyB7IGFjY2Vzc190b2tlbj86IHVua25vd24gfTsKICBpZiAodHlwZW9mIGRhdGEuYWNjZXNzX3Rva2VuICE9PSAic3RyaW5nIiB8fCAhZGF0YS5hY2Nlc3NfdG9rZW4pIHsKICAgIGNvbnNvbGUud2Fybigib3duZXIgbm90aWZ5IGZhaWxlZDogR21haWwgdG9rZW4gZXhjaGFuZ2UgcmV0dXJuZWQgbm8gYWNjZXNzIHRva2VuIik7CiAgICByZXR1cm4gbnVsbDsKICB9CiAgcmV0dXJuIGRhdGEuYWNjZXNzX3Rva2VuOwp9CgovKioKICogU2VuZCB0aGUgb3duZXIgbm90aWZpY2F0aW9uIGVtYWlsIGZvciBvbmUgc3RvcmVkIGxpY2Vuc2UgZXZlbnQuCiAqIFJldHVybnMgdHJ1ZSBvbmx5IHdoZW4gR21haWwgYWNjZXB0ZWQgdGhlIGVtYWlsICgyeHgpIGFuZCB0aGUKICogaWRlbXBvdGVuY3kga2V5IHdhcyB3cml0dGVuLiBOZXZlciB0aHJvd3MuCiAqLwpleHBvcnQgYXN5bmMgZnVuY3Rpb24gbm90aWZ5T3duZXJNdXNlKGVudjogT3duZXJOb3RpZnlFbnYsIGV2ZW50OiBPd25lck5vdGlmeUV2ZW50KTogUHJvbWlzZTxib29sZWFuPiB7CiAgdHJ5IHsKICAgIGlmICghTk9USUZJQUJMRV9FVkVOVF9UWVBFUy5pbmNsdWRlcyhldmVudC5ldmVudF90eXBlKSkgcmV0dXJuIGZhbHNlOwogICAgY29uc3QgY2xpZW50SWQgPSBlbnYuR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9JRCA/PyAiIjsKICAgIGNvbnN0IGNsaWVudFNlY3JldCA9IGVudi5HVUFSRElBTl9OT1RJRllfR01BSUxfQ0xJRU5UX1NFQ1JFVCA/PyAiIjsKICAgIGNvbnN0IHJlZnJlc2hUb2tlbiA9IGVudi5HVUFSRElBTl9OT1RJRllfR01BSUxfUkVGUkVTSF9UT0tFTiA/PyAiIjsKICAgIGNvbnN0IGZyb20gPSBlbnYuR1VBUkRJQU5fTk9USUZZX0ZST00gPz8gIiI7CiAgICBjb25zdCB0byA9IGVudi5HVUFSRElBTl9OT1RJRllfVE8gPz8gIiI7CiAgICBpZiAoIWNsaWVudElkIHx8ICFjbGllbnRTZWNyZXQgfHwgIXJlZnJlc2hUb2tlbiB8fCAhZnJvbSB8fCAhdG8pIHsKICAgICAgY29uc29sZS53YXJuKCJvd25lciBub3RpZnkgc2tpcHBlZDogbm90aWZpY2F0aW9uIHNlY3JldHMgYXJlIG5vdCBjb25maWd1cmVkIik7CiAgICAgIHJldHVybiBmYWxzZTsKICAgIH0KICAgIGNvbnN0IG5vdGlmeUtleSA9IE5PVElGWV9LRVlfUFJFRklYICsgZXZlbnQuZXZlbnRfaWQ7CiAgICBpZiAoYXdhaXQgZW52LkdVQVJESUFOX0RBVEEuZ2V0KG5vdGlmeUtleSkpIHJldHVybiBmYWxzZTsKICAgIGNvbnN0IGFjY2Vzc1Rva2VuID0gYXdhaXQgZ2V0QWNjZXNzVG9rZW4oZW52KTsKICAgIGlmICghYWNjZXNzVG9rZW4pIHJldHVybiBmYWxzZTsKICAgIGNvbnN0IHsgc3ViamVjdCwgdGV4dENvbnRlbnQgfSA9IGJ1aWxkRW1haWwoZXZlbnQpOwogICAgLy8gUkZDODIyIG1lc3NhZ2U6IHRoZSBTdWJqZWN0IGNhcnJpZXMgbm9uLUFTQ0lJIHRleHQsIHNvIGl0IGlzIHNlbnQKICAgIC8vIGFzIGFuIGVuY29kZWQgd29yZCAoVVRGLTggYmFzZTY0KTsgdGhlIGJvZHkgaXMgcGxhaW4gVVRGLTggdGV4dC4KICAgIGNvbnN0IHJhd01lc3NhZ2UgPSBbCiAgICAgIGBGcm9tOiAke2Zyb219YCwKICAgICAgYFRvOiAke3RvfWAsCiAgICAgIGBTdWJqZWN0OiA9P1VURi04P0I/JHtiYXNlNjRFbmNvZGVUZXh0KHN1YmplY3QpfT89YCwKICAgICAgIkNvbnRlbnQtVHlwZTogdGV4dC9wbGFpbjsgY2hhcnNldD1VVEYtOCIsCiAgICAgICIiLAogICAgICB0ZXh0Q29udGVudCwKICAgIF0uam9pbigiXHJcbiIpOwogICAgY29uc3QgcmVzcG9uc2UgPSBhd2FpdCBmZXRjaChHTUFJTF9TRU5EX1VSTCwgewogICAgICBtZXRob2Q6ICJQT1NUIiwKICAgICAgaGVhZGVyczogewogICAgICAgIGF1dGhvcml6YXRpb246IGBCZWFyZXIgJHthY2Nlc3NUb2tlbn1gLAogICAgICAgICJjb250ZW50LXR5cGUiOiAiYXBwbGljYXRpb24vanNvbiIsCiAgICAgICAgYWNjZXB0OiAiYXBwbGljYXRpb24vanNvbiIsCiAgICAgIH0sCiAgICAgIGJvZHk6IEpTT04uc3RyaW5naWZ5KHsgcmF3OiBiYXNlNjRVcmxFbmNvZGVUZXh0KHJhd01lc3NhZ2UpIH0pLAogICAgICBzaWduYWw6IEFib3J0U2lnbmFsLnRpbWVvdXQoTk9USUZZX1RJTUVPVVRfTVMpLAogICAgfSk7CiAgICBpZiAoIXJlc3BvbnNlLm9rKSB7CiAgICAgIGNvbnNvbGUud2Fybihgb3duZXIgbm90aWZ5IGZhaWxlZDogR21haWwgc2VuZCByZXR1cm5lZCBIVFRQICR7cmVzcG9uc2Uuc3RhdHVzfWApOwogICAgICByZXR1cm4gZmFsc2U7CiAgICB9CiAgICBhd2FpdCBlbnYuR1VBUkRJQU5fREFUQS5wdXQobm90aWZ5S2V5LCAic2VudCIsIHsgZXhwaXJhdGlvblR0bDogTk9USUZZX1RUTF9TRUNPTkRTIH0pOwogICAgcmV0dXJuIHRydWU7CiAgfSBjYXRjaCAoZXJyb3IpIHsKICAgIGNvbnNvbGUud2Fybigib3duZXIgbm90aWZ5IGZhaWxlZDoiLCBlcnJvciBpbnN0YW5jZW9mIEVycm9yID8gZXJyb3IubWVzc2FnZSA6IFN0cmluZyhlcnJvcikpOwogICAgcmV0dXJuIGZhbHNlOwogIH0KfQo=
+/**
+ * Owner notification (push, no polling): when a license event is stored,
+ * send ONE email to the owner Muse mailbox via the Gmail API, from the
+ * owner's own Gmail account. The email is only a knock on the door: it
+ * never carries the activation code, the phone number or the holder name,
+ * and the owner Muse verifies it with its own read-only owner tools
+ * before telling the owner anything.
+ *
+ * Why Gmail instead of a relay sender (Brevo, Mailjet): the mail must
+ * genuinely come FROM the owner's verified Gmail address
+ * (nagavs28@gmail.com). Relay senders rewrite the envelope sender to
+ * their own domain, and Muse Mail does not process mail from an
+ * unverified relay address, so the knock never woke the owner Muse.
+ * The Gmail API sends as the account itself (DKIM-signed by Gmail),
+ * with scope https://www.googleapis.com/auth/gmail.send only (send,
+ * never read). Auth is OAuth2: the stored refresh token is exchanged
+ * for a short-lived access token on every send.
+ *
+ * Rules (design diseno-aviso-guardian-2026-11-27.md, sections 3-4):
+ * - Only activation.requested / renewal.requested / activation.completed /
+ *   renewal.completed / transfer.completed notify. license.synced is silent.
+ * - One email per event: KV key notify:v1:{event_id} is checked first and
+ *   written (TTL 7 days) only after a successful send.
+ * - Best-effort: this function NEVER throws. A token failure, a Gmail
+ *   failure, a timeout (5 s per call) or missing secrets only logs a
+ *   warning and returns false; the license event is already stored and
+ *   the delivery response is untouched.
+ * - If any of GUARDIAN_NOTIFY_GMAIL_CLIENT_ID /
+ *   GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET /
+ *   GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN / GUARDIAN_NOTIFY_FROM /
+ *   GUARDIAN_NOTIFY_TO is missing or empty, nothing is sent.
+ */
+export interface OwnerNotifyEnv {
+  GUARDIAN_DATA: KVNamespace;
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_ID?: string;
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET?: string;
+  GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN?: string;
+  GUARDIAN_NOTIFY_FROM?: string;
+  GUARDIAN_NOTIFY_TO?: string;
+}
+
+/** The license-event fields validated by validEvent() in owner-delivery.ts.
+ * Only these fields are used. The activation code, whatsapp and holder_name
+ * are deliberately NOT part of this type: they must never reach the email.
+ * request_type, amount_cents and currency are optional: a device transfer
+ * (transfer.completed) carries none of them, and its valid_until is null
+ * when the business has not activated yet. */
+export type OwnerNotifyEvent = {
+  event_id: string;
+  event_type: string;
+  folio: string;
+  business_name: string;
+  request_type?: "activation" | "renewal";
+  amount_cents?: number;
+  currency?: string;
+  created_at: string;
+  expires_at?: string;
+  valid_from?: string;
+  valid_until?: string | null;
+};
+
+const GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+const NOTIFY_KEY_PREFIX = "notify:v1:";
+const NOTIFY_TTL_SECONDS = 60 * 60 * 24 * 7; // 7 days
+const NOTIFY_TIMEOUT_MS = 5000;
+
+const NOTIFIABLE_EVENT_TYPES = [
+  "activation.requested",
+  "renewal.requested",
+  "activation.completed",
+  "renewal.completed",
+  "transfer.completed",
+];
+
+function isCompletedEvent(eventType: string): boolean {
+  return eventType === "activation.completed" || eventType === "renewal.completed";
+}
+
+function typeLabel(requestType: "activation" | "renewal" | undefined): string {
+  return requestType === "renewal" ? "renovación" : "nueva";
+}
+
+function amountLabel(event: OwnerNotifyEvent): string {
+  return `$${((event.amount_cents ?? 0) / 100).toFixed(2)} ${event.currency ?? "MXN"}`;
+}
+
+function buildEmail(event: OwnerNotifyEvent): { subject: string; textContent: string } {
+  if (event.event_type === "transfer.completed") {
+    // A device transfer: no code, no phone number, no holder name and no
+    // installation ids ever reach the email — only folio, business and
+    // the validity date (or "sin fecha" when not activated yet).
+    return {
+      subject: `[SENE GUARDIÁN] Cambio de dispositivo (${event.folio})`,
+      textContent: [
+        "Se cambió el dispositivo vinculado a la licencia.",
+        "",
+        `Folio: ${event.folio}`,
+        `Negocio: ${event.business_name}`,
+        `Vence: ${event.valid_until ?? "sin fecha"}`,
+        "",
+        "Verifica con tus herramientas de propietario antes de avisar.",
+      ].join("\n"),
+    };
+  }
+  const type = typeLabel(event.request_type);
+  if (isCompletedEvent(event.event_type)) {
+    return {
+      subject: `[SENE GUARDIÁN] Licencia activa (${event.folio})`,
+      textContent: [
+        "La licencia quedó activa.",
+        "",
+        `Folio: ${event.folio}`,
+        `Negocio: ${event.business_name}`,
+        `Tipo: ${type}`,
+        `Vigente desde: ${event.valid_from ?? ""}`,
+        `Vence: ${event.valid_until ?? ""}`,
+        "",
+        "Verifica con tus herramientas de propietario antes de avisar.",
+      ].join("\n"),
+    };
+  }
+  return {
+    subject: `[SENE GUARDIÁN] Solicitud nueva de licencia (${event.folio})`,
+    textContent: [
+      "Llegó una solicitud nueva de licencia.",
+      "",
+      `Folio: ${event.folio}`,
+      `Negocio: ${event.business_name}`,
+      `Tipo: ${type}`,
+      `Monto: ${amountLabel(event)}`,
+      `La solicitud vence: ${event.expires_at ?? ""}`,
+      "",
+      "Verifica con tus herramientas de propietario antes de avisar.",
+    ].join("\n"),
+  };
+}
+
+/** Standard base64 of UTF-8 text (btoa only takes binary strings). */
+function base64EncodeText(text: string): string {
+  const bytes = new TextEncoder().encode(text);
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+/** Base64url of UTF-8 text, as the Gmail API expects for message raw. */
+function base64UrlEncodeText(text: string): string {
+  return base64EncodeText(text).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+/**
+ * Exchange the stored refresh token for a short-lived access token
+ * (scope gmail.send). Returns null when Google refuses or times out.
+ */
+async function getAccessToken(env: OwnerNotifyEnv): Promise<string | null> {
+  const response = await fetch(GMAIL_TOKEN_URL, {
+    method: "POST",
+    headers: { "content-type": "application/x-www-form-urlencoded" },
+    body: new URLSearchParams({
+      client_id: env.GUARDIAN_NOTIFY_GMAIL_CLIENT_ID ?? "",
+      client_secret: env.GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET ?? "",
+      refresh_token: env.GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN ?? "",
+      grant_type: "refresh_token",
+    }),
+    signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    console.warn(`owner notify failed: Gmail token exchange returned HTTP ${response.status}`);
+    return null;
+  }
+  const data = (await response.json()) as { access_token?: unknown };
+  if (typeof data.access_token !== "string" || !data.access_token) {
+    console.warn("owner notify failed: Gmail token exchange returned no access token");
+    return null;
+  }
+  return data.access_token;
+}
+
+/**
+ * Send the owner notification email for one stored license event.
+ * Returns true only when Gmail accepted the email (2xx) and the
+ * idempotency key was written. Never throws.
+ */
+export async function notifyOwnerMuse(env: OwnerNotifyEnv, event: OwnerNotifyEvent): Promise<boolean> {
+  try {
+    if (!NOTIFIABLE_EVENT_TYPES.includes(event.event_type)) return false;
+    const clientId = env.GUARDIAN_NOTIFY_GMAIL_CLIENT_ID ?? "";
+    const clientSecret = env.GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET ?? "";
+    const refreshToken = env.GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN ?? "";
+    const from = env.GUARDIAN_NOTIFY_FROM ?? "";
+    const to = env.GUARDIAN_NOTIFY_TO ?? "";
+    if (!clientId || !clientSecret || !refreshToken || !from || !to) {
+      console.warn("owner notify skipped: notification secrets are not configured");
+      return false;
+    }
+    const notifyKey = NOTIFY_KEY_PREFIX + event.event_id;
+    if (await env.GUARDIAN_DATA.get(notifyKey)) return false;
+    const accessToken = await getAccessToken(env);
+    if (!accessToken) return false;
+    const { subject, textContent } = buildEmail(event);
+    // RFC822 message: the Subject carries non-ASCII text, so it is sent
+    // as an encoded word (UTF-8 base64); the body is plain UTF-8 text.
+    const rawMessage = [
+      `From: ${from}`,
+      `To: ${to}`,
+      `Subject: =?UTF-8?B?${base64EncodeText(subject)}?=`,
+      "Content-Type: text/plain; charset=UTF-8",
+      "",
+      textContent,
+    ].join("\r\n");
+    const response = await fetch(GMAIL_SEND_URL, {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${accessToken}`,
+        "content-type": "application/json",
+        accept: "application/json",
+      },
+      body: JSON.stringify({ raw: base64UrlEncodeText(rawMessage) }),
+      signal: AbortSignal.timeout(NOTIFY_TIMEOUT_MS),
+    });
+    if (!response.ok) {
+      console.warn(`owner notify failed: Gmail send returned HTTP ${response.status}`);
+      return false;
+    }
+    await env.GUARDIAN_DATA.put(notifyKey, "sent", { expirationTtl: NOTIFY_TTL_SECONDS });
+    return true;
+  } catch (error) {
+    console.warn("owner notify failed:", error instanceof Error ? error.message : String(error));
+    return false;
+  }
+}
