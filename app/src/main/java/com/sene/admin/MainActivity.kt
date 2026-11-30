@@ -337,78 +337,6 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showPairingDialog() {
-        if(!AccessPinStore.hasPin(this)) { askCreatePin(); return }
-        val pin=EditText(this).apply {
-            hint="PIN de SeneAdmin"
-            inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
-        }
-        AlertDialog.Builder(this).setTitle("VERIFICAR AL PATRÓN")
-            .setMessage("Confirma tu PIN de SeneAdmin para administrar la vinculación de este negocio.")
-            .setView(pin).setPositiveButton("CONTINUAR",null).setNegativeButton("CANCELAR",null).create().also{dialog->
-                dialog.setOnShowListener{
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-                        if(!AccessPinStore.matches(this,pin.text.toString())) {
-                            pin.error="PIN incorrecto"
-                            return@setOnClickListener
-                        }
-                        dialog.dismiss()
-                        showPairingCodeDialog()
-                    }
-                }
-                dialog.show()
-            }
-    }
-
-    private fun showPairingCodeDialog() {
-        if(ServerPairing.isLinked(this)) {
-            AlertDialog.Builder(this).setTitle(ServerPairing.businessName(this))
-                .setMessage("Conectado a SENE SERVER.\n\nEste negocio está vinculado a SeneAdmin en este dispositivo. La información se actualiza automáticamente cada dos horas.")
-                .setPositiveButton("CERRAR",null).show()
-            return
-        }
-        val code=EditText(this).apply {
-            hint="Código temporal de SENE VENTAS"
-            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS
-            setSingleLine(true)
-        }
-        AlertDialog.Builder(this).setTitle("VINCULAR SENE ADMIN")
-            .setMessage("En SENE VENTAS entra a SOY PATRÓN → VINCULAR SENE ADMIN y genera un código temporal. Escríbelo aquí. Es de un solo uso y tiene una vigencia de 10 minutos.")
-            .setView(code).setPositiveButton("VINCULAR",null).setNegativeButton("CANCELAR",null).create().also{dialog->
-                dialog.setOnShowListener{
-                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-                        val value=code.text.toString().trim().uppercase(Locale.ROOT)
-                        if(value.length<5){code.error="Ingresa el código completo";return@setOnClickListener}
-                        dialog.dismiss()
-                        val progress=AlertDialog.Builder(this).setTitle("Vinculando negocio")
-                            .setMessage("Validando el código temporal con SERVER-SENE...").setCancelable(false).create()
-                        progress.show()
-                        Thread{
-                            val response=try{ServerPairing.claim(this,value)}
-                                catch(e:Exception){org.json.JSONObject().put("_error",e.message?:"No fue posible conectar")}
-                            val saved=response.optInt("_http_status",0) in 200..299 && ServerPairing.saveClaim(this,response)
-                            runOnUiThread{
-                                progress.dismiss()
-                                if(isFinishing||isDestroyed)return@runOnUiThread
-                                if(saved){
-                                    Toast.makeText(this,"SeneAdmin quedó vinculado con "+ServerPairing.businessName(this),Toast.LENGTH_LONG).show()
-                                    AdminPayrollRequestSync.sync(this,true,onComplete={if(!isFinishing&&!isDestroyed)processServerReportEnvelopes()})
-                                    showHome()
-                                }else{
-                                    AlertDialog.Builder(this).setTitle("NO SE PUDO VINCULAR")
-                                        .setMessage(response.optString("message",response.optString("_error",
-                                            "El código no es válido, caducó o SERVER-SENE aún no tiene habilitada esta función.")))
-                                        .setPositiveButton("ACEPTAR",null).show()
-                                }
-                            }
-                        }.start()
-                    }
-                }
-                dialog.show()
-            }
-    }
-
-
     private fun showHome() {
         fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
         val navy = 0xFF145A43.toInt()
@@ -428,6 +356,7 @@ class MainActivity : AppCompatActivity() {
             elevation = dp(5).toFloat()
         }
         val linked = ServerPairing.isLinked(this)
+        val guardianLinked = GuardianConfigStore.read(this) != null
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -451,9 +380,9 @@ class MainActivity : AppCompatActivity() {
             textSize = 24f; typeface = Typeface.DEFAULT_BOLD; setTextColor(-1)
         })
         headerText.addView(TextView(this).apply {
-            text = if(linked) "Conectado a SENE SERVER" else "Sin conexión con SENE SERVER"
+            text = if(guardianLinked) "Conectado a SENE SERVER" else "Sin conexión con SENE SERVER"
             textSize = 13f; typeface = Typeface.DEFAULT_BOLD
-            setTextColor(if(linked) 0xFFDDF4E5.toInt() else 0xFFFFE5D8.toInt())
+            setTextColor(if(guardianLinked) 0xFFDDF4E5.toInt() else 0xFFFFE5D8.toInt())
             setPadding(0, dp(7), 0, 0)
         })
         headerRow.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
@@ -721,9 +650,6 @@ class MainActivity : AppCompatActivity() {
             root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
 
-        mainOption("↔", "VINCULAR") {
-            showPairingDialog()
-        }
         mainOption("↻", "ACTUALIZAR", autoUpdateSummary()) {
             showAutoUpdateInfo()
         }
@@ -753,7 +679,7 @@ class MainActivity : AppCompatActivity() {
         val lastSuccess = getSharedPreferences("sene_admin_payroll_sync", MODE_PRIVATE)
             .getLong("last_success", 0L)
         val nextText = if (!linked) {
-            "Vincula SeneAdmin para iniciar las actualizaciones."
+            "La conexión ahora es por QR: SENE VENTAS pasa los datos automáticamente y las actualizaciones llegan solas por esa vía."
         } else if (lastSuccess <= 0L) {
             "La primera solicitud automática se realizará en cuanto haya conexión."
         } else {
