@@ -1,0 +1,952 @@
+package com.sene.admin
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.content.Intent
+import android.graphics.Typeface
+import android.os.Bundle
+import android.text.InputType
+import android.view.ViewGroup
+import android.widget.Button
+import android.widget.EditText
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import android.widget.Toast
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Locale
+
+/**
+ * Pantalla de asistencias (módulo ordenado por el dueño 2026-11-30).
+ *
+ * Una sola Activity con modos internos; UI programática como
+ * MainActivity/PayrollActivity (sin XML de layouts), paleta verde existente.
+ *
+ * Modos:
+ * - PIN: campo de PIN (4-8 dígitos). PIN del patrón -> panel; PIN de
+ *   trabajador -> registro de entrada/salida de ese trabajador; otro PIN ->
+ *   "PIN incorrecto" (sin decir de quién era).
+ * - PANEL (patrón, modo por defecto al abrir desde el tablero): totales del
+ *   día, filtros y lista de trabajadores con su estado de ese día.
+ * - DETAIL: historial de 30 días + resumen semanal de un trabajador.
+ *   El trabajador con su PIN solo ve SU historial ([AttendanceCore.canView]).
+ * - REGISTER: estado actual del trabajador y botón ENTRADA o SALIDA según
+ *   tenga turno abierto (hora real System.currentTimeMillis(), nunca a mano).
+ * - CONFIG: horario y PIN del trabajador (solo patrón).
+ * - EXCEPTION: permiso/vacaciones (solo patrón).
+ * - CORRECT: corregir un turno (solo patrón; motivo obligatorio).
+ * - CORRECTIONS: historial de correcciones.
+ * - REPORT: texto de AttendanceStore.buildReportText + Compartir.
+ *
+ * Todo con datos reales de la tienda; "Sin datos" cuando no hay; nunca se
+ * inventan horas ni estados. Un turno abierto muestra "EN CURSO".
+ */
+class AttendanceActivity : Activity() {
+
+    private enum class Mode { PIN, PANEL, DETAIL, REGISTER, CONFIG, EXCEPTION, CORRECT, CORRECTIONS, REPORT }
+
+    private lateinit var root: LinearLayout
+    private var mode = Mode.PANEL
+    private var isPatron = true
+    private var workerId: String? = null // trabajador autenticado con su PIN (null si es patrón)
+    private var panelDate = AttendanceStore.today()
+    private var filterWorkerId = "" // "" = todos
+    private var filterStatus = "Todos"
+    private var detailWorkerId = ""
+    private var correctShiftId = ""
+    private var correctDate = ""
+    private var reportText = ""
+    private var reportStart = ""
+    private var reportEnd = ""
+    private var reportWorkerId = ""
+    private var reportRange = "Semana"
+    private var syncRunning = false
+
+    private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val extraWorker = intent.getStringExtra("employee_id").orEmpty()
+        if (extraWorker.isNotBlank() && OwnerPayrollStore.profile(this, extraWorker) != null) {
+            detailWorkerId = extraWorker
+            mode = Mode.DETAIL
+        }
+        render()
+    }
+
+    // ---- Datos ----
+
+    private fun profiles() =
+        OwnerPayrollStore.profiles(this).sortedBy { it.name.lowercase(Locale.ROOT) }
+
+    private fun profileName(id: String): String =
+        OwnerPayrollStore.profile(this, id)?.name ?: "Sin datos"
+
+    /** Días laborales del perfil como nombres de día del núcleo (lunes..domingo, sin acentos).
+     * Igual que AttendanceStore.parseWorkDays: sin días configurados el conjunto
+     * queda vacío y el día se muestra como Descanso (nunca como Falta). */
+    private fun workDaysSet(profile: OwnerPayrollStore.Profile): Set<String> {
+        return profile.workDays.split(Regex("[,;|]"))
+            .map { it.trim().lowercase(Locale("es", "MX")) }
+            .map { it.replace("é", "e").replace("á", "a").replace("í", "i").replace("ó", "o").replace("ú", "u") }
+            .filter { it.isNotBlank() }.toSet()
+    }
+
+    private fun isScheduled(profile: OwnerPayrollStore.Profile, date: String): Boolean =
+        AttendanceCore.dayOfWeekName(date) in workDaysSet(profile)
+
+    private fun dayStatus(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): String {
+        val expected = (profile.hours.coerceIn(1, 24) * 3600000L)
+        return AttendanceCore.dayStatus(day, panelDate, AttendanceStore.today(), isScheduled(profile, panelDate), expected)
+    }
+
+    private fun prevDay(date: String): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return date
+            val cal = Calendar.getInstance().apply { time = parsed; add(Calendar.DAY_OF_YEAR, -1) }
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        } catch (_: Exception) { date }
+    }
+
+    private fun addDays(date: String, days: Int): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return date
+            val cal = Calendar.getInstance().apply { time = parsed; add(Calendar.DAY_OF_YEAR, days) }
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        } catch (_: Exception) { date }
+    }
+
+    private fun prettyDate(date: String): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return date
+            val dayName = AttendanceCore.dayOfWeekName(date)
+            val pretty = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale("es", "MX")).format(parsed)
+            "$dayName, $pretty"
+        } catch (_: Exception) { date }
+    }
+
+    private fun hoursText(millis: Long): String {
+        val totalMin = millis / 60000L
+        return "${totalMin / 60} h ${totalMin % 60} min"
+    }
+
+    private fun fmtHourMin(ts: Long): String =
+        if (ts <= 0L) "" else AttendanceCore.hourMinute(ts)
+
+    // ---- Render general ----
+
+    private fun render() {
+        root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(18), dp(18), dp(18), dp(28))
+            setBackgroundColor(SENE_BG)
+        }
+        root.addView(hero())
+        when (mode) {
+            Mode.PIN -> renderPin()
+            Mode.PANEL -> renderPanel()
+            Mode.DETAIL -> renderDetail()
+            Mode.REGISTER -> renderRegister()
+            Mode.CONFIG -> renderConfig()
+            Mode.EXCEPTION -> renderException()
+            Mode.CORRECT -> renderCorrect()
+            Mode.CORRECTIONS -> renderCorrections()
+            Mode.REPORT -> renderReport()
+        }
+        setContentView(ScrollView(this).apply {
+            isFillViewport = true; clipToPadding = false; addView(root)
+        })
+    }
+
+    private fun hero(): LinearLayout {
+        val hero = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(21), dp(21), dp(21), dp(21))
+            background = android.graphics.drawable.GradientDrawable(
+                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
+                intArrayOf(GREEN_DARK, GREEN_MID, 0xFF27875B.toInt())
+            ).apply { cornerRadius = dp(24).toFloat() }
+            elevation = dp(4).toFloat()
+        }
+        hero.addView(TextView(this).apply {
+            text = "SENE / ADMIN"; textSize = 11f; letterSpacing = .14f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFFEAF6EF.toInt())
+        })
+        hero.addView(TextView(this).apply {
+            text = "ASISTENCIAS"; textSize = 25f
+            typeface = Typeface.create("sans-serif", Typeface.BOLD)
+            setTextColor(-1); setPadding(0, dp(7), 0, dp(5))
+        })
+        hero.addView(TextView(this).apply {
+            text = when (mode) {
+                Mode.PIN -> "Introduce tu PIN para registrar entrada o salida."
+                Mode.PANEL -> "Panel del patrón: quién entró, quién falta y turnos sin cerrar."
+                Mode.DETAIL -> "Historial y resumen del trabajador."
+                Mode.REGISTER -> "Registra tu entrada o salida con la hora actual."
+                Mode.CONFIG -> "Horario y PIN del trabajador."
+                Mode.EXCEPTION -> "Permiso o vacaciones."
+                Mode.CORRECT -> "Corregir un turno registrado."
+                Mode.CORRECTIONS -> "Historial de correcciones."
+                Mode.REPORT -> "Reporte de asistencias."
+            }
+            textSize = 12f; setTextColor(0xFFEAF6EF.toInt())
+        })
+        root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(17) })
+        return hero
+    }
+
+    private fun sectionTitle(text: String) {
+        root.addView(TextView(this).apply {
+            this.text = text; textSize = 12f; letterSpacing = .1f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(SENE_MUTED)
+            setPadding(dp(2), 0, 0, dp(10))
+        })
+    }
+
+    private fun card(): LinearLayout {
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(-1); cornerRadius = dp(18).toFloat()
+                setStroke(dp(1), SENE_BORDER)
+            }
+            elevation = dp(2).toFloat()
+        }
+        root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+        return card
+    }
+
+    private fun cardTitle(card: LinearLayout, text: String, size: Float = 15f) {
+        card.addView(TextView(this).apply {
+            this.text = text; textSize = size
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
+        })
+    }
+
+    private fun cardLine(card: LinearLayout, text: String, bold: Boolean = false) {
+        card.addView(TextView(this).apply {
+            this.text = text; textSize = 13f
+            if (bold) typeface = Typeface.DEFAULT_BOLD
+            setTextColor(SENE_TEXT); setPadding(0, dp(4), 0, 0)
+        })
+    }
+
+    private fun button(text: String, primary: Boolean = false, action: () -> Unit): Button {
+        val btn = Button(this).apply {
+            this.text = text
+            setTextColor(if (primary) -1 else GREEN_DARK)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(if (primary) GREEN_DARK else -1)
+                cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), if (primary) GREEN_DARK else SENE_BORDER)
+            }
+            setOnClickListener { action() }
+        }
+        root.addView(btn, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        return btn
+    }
+
+    private fun smallButton(card: LinearLayout, text: String, action: () -> Unit) {
+        card.addView(Button(this).apply {
+            this.text = text; setTextColor(GREEN_DARK)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(-1); cornerRadius = dp(12).toFloat()
+                setStroke(dp(1), SENE_BORDER)
+            }
+            setOnClickListener { action() }
+        }, LinearLayout.LayoutParams(-2, -2).apply { topMargin = dp(8) })
+    }
+
+    private fun field(hint: String, inputType: Int, initial: String = ""): EditText {
+        val edit = EditText(this).apply {
+            this.hint = hint; setText(initial); setSingleLine(true)
+            this.inputType = inputType
+        }
+        root.addView(edit, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        return edit
+    }
+
+    private fun emptyCard(text: String, detail: String = "") {
+        val card = card()
+        cardTitle(card, text)
+        if (detail.isNotBlank()) cardLine(card, detail)
+    }
+
+    private fun toast(msg: String) = Toast.makeText(this, msg, Toast.LENGTH_LONG).show()
+
+    private fun backButton(label: String = "VOLVER", toPanel: Boolean = true) {
+        button(label) {
+            mode = if (toPanel && isPatron) Mode.PANEL else Mode.PIN
+            if (!isPatron) mode = Mode.REGISTER
+            render()
+        }
+    }
+
+    // ---- Modo PIN ----
+
+    private fun renderPin() {
+        sectionTitle("REGISTRAR ENTRADA / SALIDA")
+        val pinField = field(
+            "PIN (4 a 8 dígitos)",
+            InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD
+        )
+        button("VALIDAR PIN", primary = true) {
+            val pin = pinField.text.toString().trim()
+            if (pin.length !in 4..8 || pin.any { !it.isDigit() }) {
+                toast("El PIN tiene de 4 a 8 dígitos.")
+                return@button
+            }
+            if (AccessPinStore.matches(this, pin)) {
+                isPatron = true; workerId = null
+                mode = Mode.PANEL; panelDate = AttendanceStore.today()
+                render()
+                return@button
+            }
+            val worker = try { AttendanceStore.verifyWorkerPin(this, pin) } catch (_: Exception) { null }
+            if (!worker.isNullOrBlank()) {
+                isPatron = false; workerId = worker
+                mode = Mode.REGISTER
+                render()
+                return@button
+            }
+            toast("PIN incorrecto")
+        }
+        button("VOLVER AL PANEL") {
+            if (isPatron) { mode = Mode.PANEL; render() } else finish()
+        }
+    }
+
+    // ---- Panel del patrón ----
+
+    private fun renderPanel() {
+        sectionTitle("DÍA")
+        val navRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun navButton(label: String, action: () -> Unit) {
+            navRow.addView(Button(this).apply {
+                text = label; setTextColor(GREEN_DARK)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(-1); cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), SENE_BORDER)
+                }
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        }
+        navButton("‹") { panelDate = prevDay(panelDate); render() }
+        navButton("HOY") { panelDate = AttendanceStore.today(); render() }
+        navButton("›") { panelDate = AttendanceCore.nextDay(panelDate).ifBlank { panelDate }; render() }
+        root.addView(navRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        root.addView(TextView(this).apply {
+            text = prettyDate(panelDate); textSize = 15f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
+            gravity = android.view.Gravity.CENTER
+            setPadding(0, dp(2), 0, dp(10))
+        })
+
+        val all = profiles()
+        if (all.isEmpty()) {
+            emptyCard("Sin datos", "Aún no hay trabajadores registrados.")
+        } else {
+            val daysByWorker = LinkedHashMap<String, AttendanceCore.DayRecord?>()
+            val workDaysByWorker = LinkedHashMap<String, Set<String>>()
+            for (p in all) {
+                daysByWorker[p.id] = try { AttendanceStore.loadDay(this, p.id, panelDate) } catch (_: Exception) { null }
+                workDaysByWorker[p.id] = workDaysSet(p)
+            }
+            val totals = try {
+                AttendanceStore.panelTotals(this, panelDate)
+            } catch (_: Exception) {
+                AttendanceCore.panelTotals(daysByWorker, panelDate, AttendanceStore.today(), workDaysByWorker)
+            }
+            val totalsCard = card()
+            cardTitle(totalsCard, "TOTALES DEL DÍA")
+            cardLine(totalsCard, "Trabajadores: ${totals.totalWorkers} · Entraron: ${totals.entered} · No entraron: ${totals.notEntered}")
+            cardLine(totalsCard, "Retardos: ${totals.late} · En curso: ${totals.inProgress} · Salieron: ${totals.exited}")
+            cardLine(totalsCard, "Faltas: ${totals.absences} · Turnos sin cerrar: ${totals.unclosedShifts} · Inconsistencias: ${totals.inconsistencies}")
+
+            sectionTitle("FILTROS")
+            button("Trabajador: ${if (filterWorkerId.isBlank()) "Todos" else profileName(filterWorkerId)}") {
+                val names = listOf("Todos") + all.map { it.name }
+                val ids = listOf("") + all.map { it.id }
+                val checked = ids.indexOf(filterWorkerId).coerceAtLeast(0)
+                AlertDialog.Builder(this)
+                    .setTitle("Filtrar por trabajador")
+                    .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
+                        filterWorkerId = ids[which]; dialog.dismiss(); render()
+                    }
+                    .setNegativeButton("CANCELAR", null).show()
+            }
+            val statusOptions = arrayOf("Todos", "En curso", "Retardo", "Falta", "Sin registro", "Salido")
+            button("Estado: $filterStatus") {
+                val checked = statusOptions.indexOf(filterStatus).coerceAtLeast(0)
+                AlertDialog.Builder(this)
+                    .setTitle("Filtrar por estado")
+                    .setSingleChoiceItems(statusOptions, checked) { dialog, which ->
+                        filterStatus = statusOptions[which]; dialog.dismiss(); render()
+                    }
+                    .setNegativeButton("CANCELAR", null).show()
+            }
+
+            sectionTitle("TRABAJADORES")
+            var shown = 0
+            for (p in all) {
+                if (filterWorkerId.isNotBlank() && p.id != filterWorkerId) continue
+                val day = daysByWorker[p.id]
+                if (!passesStatusFilter(p, day)) continue
+                shown++
+                val card = card()
+                card.isClickable = true; card.isFocusable = true
+                card.setOnClickListener { detailWorkerId = p.id; mode = Mode.DETAIL; render() }
+                cardTitle(card, p.name)
+                cardLine(card, dayLine(p, day), bold = true)
+                val extra = dayDetailLine(day)
+                if (extra.isNotBlank()) cardLine(card, extra)
+                cardLine(card, "Toca para ver el detalle")
+            }
+            if (shown == 0) emptyCard("Sin datos", "Ningún trabajador coincide con el filtro.")
+        }
+
+        button("REGISTRAR ENTRADA / SALIDA", primary = true) { mode = Mode.PIN; render() }
+        button("SINCRONIZAR") { syncNow() }
+        button("REPORTE") { startReport() }
+    }
+
+    private fun passesStatusFilter(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): Boolean {
+        val shifts = day?.shifts.orEmpty()
+        return when (filterStatus) {
+            "En curso" -> shifts.any { it.status == AttendanceCore.SHIFT_EN_CURSO }
+            "Retardo" -> shifts.any { it.late }
+            "Falta" -> dayStatus(profile, day) == AttendanceCore.DAY_FALTA
+            "Sin registro" -> dayStatus(profile, day) == AttendanceCore.DAY_SIN_REGISTRO
+            "Salido" -> shifts.any { it.outTs > 0L } && shifts.none { it.status == AttendanceCore.SHIFT_EN_CURSO }
+            else -> true
+        }
+    }
+
+    /** Línea principal del trabajador para el día (nombre + estado). */
+    private fun dayLine(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): String {
+        val status = dayStatus(profile, day)
+        val shifts = day?.shifts.orEmpty()
+        if (day?.exception == AttendanceCore.EXCEPTION_PERMISO) return "Permiso"
+        if (day?.exception == AttendanceCore.EXCEPTION_VACACIONES) return "Vacaciones"
+        if (status == AttendanceCore.DAY_DESCANSO) return "Descanso"
+        if (shifts.isEmpty()) {
+            return when (status) {
+                AttendanceCore.DAY_FALTA -> "FALTA"
+                AttendanceCore.DAY_SIN_REGISTRO -> "Sin registro"
+                AttendanceCore.DAY_FUTURO -> "Sin registro"
+                else -> "Sin registro"
+            }
+        }
+        val open = shifts.firstOrNull { it.status == AttendanceCore.SHIFT_EN_CURSO }
+        val firstIn = shifts.filter { it.inTs > 0L }.minByOrNull { it.inTs }
+        val lastOut = shifts.filter { it.outTs > 0L }.maxByOrNull { it.outTs }
+        val lateShift = shifts.firstOrNull { it.late }
+        return when {
+            open != null && firstIn != null ->
+                "EN CURSO desde ${AttendanceCore.hourMinute(firstIn.inTs)}" +
+                    if (lateShift != null) " · Retardo ${lateShift.lateMinutes} min" else ""
+            lastOut != null && firstIn != null ->
+                if (shifts.size > 1) "Salió ${AttendanceCore.hourMinute(lastOut.outTs)} · ${shifts.size} turnos"
+                else "Salió ${AttendanceCore.hourMinute(lastOut.outTs)}"
+            firstIn != null -> "Entró ${AttendanceCore.hourMinute(firstIn.inTs)}" +
+                if (lateShift != null) " · Retardo ${lateShift.lateMinutes} min" else ""
+            lastOut != null -> "Salió ${AttendanceCore.hourMinute(lastOut.outTs)} (sin entrada)"
+            else -> "Sin registro"
+        }
+    }
+
+    private fun dayDetailLine(day: AttendanceCore.DayRecord?): String {
+        val shifts = day?.shifts.orEmpty()
+        if (shifts.isEmpty()) return ""
+        val parts = mutableListOf<String>()
+        if (shifts.any { it.inconsistent }) parts.add("Inconsistencia por resolver")
+        if (shifts.any { it.status == AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA }) parts.add("Salida sin entrada")
+        if (shifts.any { it.corrected }) parts.add("Corregido")
+        return parts.joinToString(" · ")
+    }
+
+    private fun syncNow() {
+        if (syncRunning) { toast("La sincronización ya está en curso."); return }
+        syncRunning = true
+        toast("Sincronizando…")
+        SeneSyncReceiver.syncNow(this) { result ->
+            runOnUiThread {
+                syncRunning = false
+                toast(result.message.ifBlank { "Sin datos" })
+                if (!isFinishing && !isDestroyed) render()
+            }
+        }
+    }
+
+    // ---- Detalle del trabajador ----
+
+    private fun renderDetail() {
+        val targetId = detailWorkerId
+        if (!AttendanceCore.canView(isPatron, workerId, targetId)) {
+            toast("Solo puedes ver tu propio historial.")
+            mode = if (isPatron) Mode.PANEL else Mode.REGISTER
+            render()
+            return
+        }
+        val profile = OwnerPayrollStore.profile(this, targetId)
+        if (profile == null) {
+            emptyCard("Sin datos", "El trabajador ya no existe.")
+            backButton()
+            return
+        }
+        sectionTitle("TRABAJADOR")
+        val headCard = card()
+        cardTitle(headCard, profile.name)
+        val schedule = try { AttendanceStore.schedule(this, targetId, profile.hours.coerceIn(1, 24)) } catch (_: Exception) { null }
+        cardLine(headCard, "Horario: ${schedule?.entryHour ?: "Sin datos"} – ${schedule?.exitHour ?: "Sin datos"}" +
+            if (schedule != null && schedule.toleranceMin > 0) " · Tolerancia ${schedule.toleranceMin} min" else "")
+        cardLine(headCard, "Días: ${profile.workDays.ifBlank { "Sin datos" }} · Jornada: ${if (profile.hours > 0) "${profile.hours} h" else "Sin datos"}")
+
+        // Resumen de la semana actual (lunes a domingo de hoy).
+        val today = AttendanceStore.today()
+        val weekStart = weekMonday(today)
+        val weekEnd = addDays(weekStart, 6)
+        val summary = try { AttendanceStore.periodSummary(this, targetId, weekStart, weekEnd) } catch (_: Exception) { null }
+        sectionTitle("RESUMEN DE LA SEMANA ($weekStart A $weekEnd)")
+        val sumCard = card()
+        if (summary == null) {
+            cardLine(sumCard, "Sin datos")
+        } else {
+            cardLine(sumCard, "Días trabajados: ${summary.workedDays} · Turnos: ${summary.shifts} · Horas: ${hoursText(summary.hoursMillis)}")
+            cardLine(sumCard, "Retardos: ${summary.lateCount} · Faltas: ${summary.absenceCount} · Días incompletos: ${summary.incompleteDays}")
+            if (summary.permissionDays > 0 || summary.vacationDays > 0) {
+                cardLine(sumCard, "Permisos: ${summary.permissionDays} · Vacaciones: ${summary.vacationDays}")
+            }
+        }
+
+        // Historial de los últimos 30 días.
+        sectionTitle("HISTORIAL · ÚLTIMOS 30 DÍAS")
+        val days = try { AttendanceStore.loadDays(this, targetId) } catch (_: Exception) { emptyMap<String, AttendanceCore.DayRecord>() }
+        var shown = 0
+        var date = today
+        repeat(30) {
+            val day = days[date]
+            if (day != null && (day.shifts.isNotEmpty() || day.exception.isNotBlank())) {
+                shown++
+                val card = card()
+                cardTitle(card, prettyDate(date), size = 14f)
+                if (day.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(card, "Permiso" + motiveSuffix(day.exceptionMotive), bold = true)
+                if (day.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(card, "Vacaciones" + motiveSuffix(day.exceptionMotive), bold = true)
+                for (shift in day.shifts) {
+                    val inHour = AttendanceCore.displayInHour(shift)
+                    val outHour = AttendanceCore.displayOutHour(shift)
+                    var line = "$inHour – $outHour · ${AttendanceCore.statusLabel(shift.status)}"
+                    if (shift.late) line += " · Retardo ${shift.lateMinutes} min"
+                    if (shift.corrected) line += " · Corregido"
+                    if (shift.inconsistent) line += " · Inconsistencia"
+                    cardLine(card, line)
+                    if (isPatron) {
+                        smallButton(card, "CORREGIR ESTE TURNO") {
+                            correctShiftId = shift.id; correctDate = date
+                            mode = Mode.CORRECT; render()
+                        }
+                    }
+                }
+            }
+            date = prevDay(date)
+        }
+        if (shown == 0) emptyCard("Sin datos", "Sin registros en los últimos 30 días.")
+
+        if (isPatron) {
+            button("CONFIGURAR HORARIO Y PIN") { mode = Mode.CONFIG; render() }
+            button("PERMISO / VACACIONES") { mode = Mode.EXCEPTION; render() }
+            button("VER CORRECCIONES") { mode = Mode.CORRECTIONS; render() }
+            button("VOLVER AL PANEL") { mode = Mode.PANEL; render() }
+        } else {
+            button("VOLVER") { mode = Mode.REGISTER; render() }
+        }
+    }
+
+    private fun motiveSuffix(motive: String): String =
+        if (motive.isBlank()) "" else " · $motive"
+
+    private fun weekMonday(date: String): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return date
+            val cal = Calendar.getInstance().apply {
+                time = parsed
+                firstDayOfWeek = Calendar.MONDAY
+                set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
+            }
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        } catch (_: Exception) { date }
+    }
+
+    // ---- Registrar entrada/salida (trabajador con su PIN) ----
+
+    private fun renderRegister() {
+        val id = workerId
+        if (id.isNullOrBlank()) {
+            emptyCard("Sin datos", "No hay trabajador autenticado.")
+            button("VOLVER") { mode = Mode.PIN; render() }
+            return
+        }
+        val name = profileName(id)
+        sectionTitle("REGISTRAR ENTRADA / SALIDA")
+        val today = AttendanceStore.today()
+        val day = try { AttendanceStore.loadDay(this, id, today) } catch (_: Exception) { null }
+        val open = day?.shifts?.firstOrNull { it.status == AttendanceCore.SHIFT_EN_CURSO }
+        val statusCard = card()
+        cardTitle(statusCard, name)
+        if (open != null) {
+            cardLine(statusCard, "EN CURSO desde ${AttendanceCore.hourMinute(open.inTs)}", bold = true)
+            cardLine(statusCard, "Tu turno sigue abierto. Registra tu salida con la hora actual.")
+        } else {
+            val lastClosed = day?.shifts?.filter { it.outTs > 0L }?.maxByOrNull { it.outTs }
+            if (lastClosed != null) {
+                cardLine(statusCard, "Saliste a las ${AttendanceCore.hourMinute(lastClosed.outTs)}.", bold = true)
+            } else if (day?.shifts?.isNotEmpty() == true) {
+                cardLine(statusCard, "Sin turno abierto hoy.", bold = true)
+            } else {
+                cardLine(statusCard, "Aún no registras entrada hoy.", bold = true)
+            }
+            cardLine(statusCard, "La hora se toma automáticamente al tocar el botón.")
+        }
+        if (day?.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(statusCard, "Hoy tienes permiso registrado.")
+        if (day?.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(statusCard, "Hoy tienes vacaciones registradas.")
+
+        if (open != null) {
+            button("REGISTRAR SALIDA", primary = true) {
+                val now = System.currentTimeMillis()
+                val result = try { AttendanceStore.clockOut(this, id, now) } catch (e: Exception) { toast("No se pudo registrar: ${e.message}"); return@button }
+                when (result) {
+                    is AttendanceCore.OutResult.Closed ->
+                        toast("Salida registrada a las ${AttendanceCore.hourMinute(result.shift.outTs)}.")
+                    is AttendanceCore.OutResult.Orphan ->
+                        toast("Se registró una salida sin entrada. El patrón debe revisarla.")
+                }
+                render()
+            }
+        } else {
+            button("REGISTRAR ENTRADA", primary = true) {
+                val now = System.currentTimeMillis()
+                val result = try { AttendanceStore.clockIn(this, id, now) } catch (e: Exception) { toast("No se pudo registrar: ${e.message}"); return@button }
+                when (result) {
+                    is AttendanceCore.InResult.Created ->
+                        toast("Entrada registrada a las ${AttendanceCore.hourMinute(result.shift.inTs)}.")
+                    is AttendanceCore.InResult.AlreadyOpen -> showOpenShiftConflict(id, result.openShift)
+                }
+                render()
+            }
+        }
+        button("VER MI HISTORIAL") { detailWorkerId = id; mode = Mode.DETAIL; render() }
+        button("TERMINAR") { finish() }
+    }
+
+    /** Ya hay un turno abierto y se pide ENTRADA: inconsistencia a resolver primero. */
+    private fun showOpenShiftConflict(employeeId: String, openShift: AttendanceCore.ShiftRecord) {
+        AlertDialog.Builder(this)
+            .setTitle("TURNO SIN CERRAR")
+            .setMessage(
+                "Ya tienes un turno abierto desde las ${AttendanceCore.hourMinute(openShift.inTs)} " +
+                    "y no se cerró. Para registrar una nueva entrada primero hay que cerrar ese turno."
+            )
+            .setPositiveButton("CERRAR TURNO ANTERIOR Y ENTRAR") { _, _ ->
+                val now = System.currentTimeMillis()
+                val closed = try {
+                    AttendanceStore.resolveOpenShift(this, employeeId, AttendanceStore.today(), now, "Cierre al registrar nueva entrada (turno anterior sin cerrar)")
+                } catch (_: Exception) { false }
+                if (!closed) {
+                    toast("No se pudo cerrar el turno anterior. Pídele al patrón que lo revise.")
+                    return@setPositiveButton
+                }
+                val result = try { AttendanceStore.clockIn(this, employeeId, now) } catch (_: Exception) { null }
+                if (result is AttendanceCore.InResult.Created) {
+                    toast("Turno anterior cerrado. Entrada registrada a las ${AttendanceCore.hourMinute(result.shift.inTs)}.")
+                } else {
+                    toast("Turno anterior cerrado. Vuelve a registrar tu entrada.")
+                }
+                render()
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    // ---- Configurar horario y PIN (solo patrón) ----
+
+    private fun renderConfig() {
+        if (!isPatron) { toast("Solo el patrón puede configurar el horario."); mode = Mode.REGISTER; render(); return }
+        val targetId = detailWorkerId
+        val profile = OwnerPayrollStore.profile(this, targetId)
+        if (profile == null) { emptyCard("Sin datos", "El trabajador ya no existe."); backButton(); return }
+        sectionTitle("CONFIGURAR HORARIO Y PIN · ${profile.name}")
+        val current = try { AttendanceStore.schedule(this, targetId, profile.hours.coerceIn(1, 24)) } catch (_: Exception) { null }
+        val info = card()
+        if (current == null) {
+            cardLine(info, "Horario actual: Sin datos (se usa 08:00 – 17:00 mientras no se configure).")
+        } else {
+            cardLine(info, "Horario actual: ${current.entryHour} – ${current.exitHour} · Tolerancia ${current.toleranceMin} min")
+        }
+        val hasPin = try { AttendanceStore.hasWorkerPin(this, targetId) } catch (_: Exception) { false }
+        cardLine(info, if (hasPin) "El trabajador ya tiene PIN." else "El trabajador aún no tiene PIN.")
+        val entryField = field("Hora de entrada (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.entryHour ?: "08:00")
+        val exitField = field("Hora de salida (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.exitHour ?: "17:00")
+        val toleranceField = field("Tolerancia en minutos", InputType.TYPE_CLASS_NUMBER, (current?.toleranceMin ?: 0).toString())
+        val pin1Field = field("PIN nuevo del trabajador (4-8 dígitos, vacío = no cambiar)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        val pin2Field = field("Repite el PIN nuevo", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        button("GUARDAR HORARIO Y PIN", primary = true) {
+            val entry = entryField.text.toString().trim()
+            val exit = exitField.text.toString().trim()
+            if (!AttendanceCore.validHour(entry) || !AttendanceCore.validHour(exit)) {
+                toast("La hora debe ser HH:mm válida (por ejemplo 08:00)."); return@button
+            }
+            if (AttendanceCore.hourToMinutes(exit) <= AttendanceCore.hourToMinutes(entry)) {
+                toast("La hora de salida debe ser después de la hora de entrada."); return@button
+            }
+            val tolerance = toleranceField.text.toString().trim().toIntOrNull()
+            if (tolerance == null || tolerance !in 0..120) {
+                toast("La tolerancia debe ser un número de 0 a 120 minutos."); return@button
+            }
+            val pin1 = pin1Field.text.toString().trim()
+            val pin2 = pin2Field.text.toString().trim()
+            if (pin1.isNotEmpty() || pin2.isNotEmpty()) {
+                if (pin1 != pin2) { toast("Los dos PIN no coinciden."); return@button }
+                if (pin1.length !in 4..8 || pin1.any { !it.isDigit() }) {
+                    toast("El PIN tiene de 4 a 8 dígitos."); return@button
+                }
+            }
+            val savedSchedule = try {
+                AttendanceStore.saveSchedule(this, AttendanceCore.Schedule(targetId, entry, exit, tolerance))
+            } catch (_: Exception) { false }
+            if (!savedSchedule) { toast("No se pudo guardar el horario."); return@button }
+            if (pin1.isNotEmpty()) {
+                val savedPin = try { AttendanceStore.setWorkerPin(this, targetId, pin1) } catch (_: Exception) { false }
+                if (!savedPin) { toast("Horario guardado, pero el PIN no se pudo guardar."); render(); return@button }
+            }
+            toast("Horario guardado.")
+            mode = Mode.DETAIL; render()
+        }
+        button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
+    }
+
+    // ---- Permiso / Vacaciones (solo patrón) ----
+
+    private fun renderException() {
+        if (!isPatron) { toast("Solo el patrón puede registrar permisos."); mode = Mode.REGISTER; render(); return }
+        val targetId = detailWorkerId
+        val profile = OwnerPayrollStore.profile(this, targetId)
+        if (profile == null) { emptyCard("Sin datos", "El trabajador ya no existe."); backButton(); return }
+        sectionTitle("PERMISO / VACACIONES · ${profile.name}")
+        val dateField = field("Fecha (aaaa-mm-dd)", InputType.TYPE_CLASS_DATETIME, panelDate)
+        var chosenType = AttendanceCore.EXCEPTION_PERMISO
+        val typeLabel = TextView(this).apply {
+            text = "Tipo: Permiso"; textSize = 14f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
+            setPadding(0, dp(4), 0, dp(8))
+        }
+        root.addView(typeLabel)
+        val typeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun typeButton(label: String, type: String) {
+            typeRow.addView(Button(this).apply {
+                text = label; setTextColor(GREEN_DARK)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(-1); cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), SENE_BORDER)
+                }
+                setOnClickListener { chosenType = type; typeLabel.text = "Tipo: $label" }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        }
+        typeButton("PERMISO", AttendanceCore.EXCEPTION_PERMISO)
+        typeButton("VACACIONES", AttendanceCore.EXCEPTION_VACACIONES)
+        root.addView(typeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+        val motiveField = field("Motivo", InputType.TYPE_CLASS_TEXT)
+        val existingDate = dateField.text.toString().trim()
+        val existing = try { AttendanceStore.loadDay(this, targetId, existingDate) } catch (_: Exception) { null }
+        val info = card()
+        if (existing != null && existing.exception.isNotBlank()) {
+            cardTitle(info, "Excepción existente")
+            val label = if (existing.exception == AttendanceCore.EXCEPTION_PERMISO) "Permiso" else "Vacaciones"
+            cardLine(info, "$label el $existingDate" + motiveSuffix(existing.exceptionMotive))
+            smallButton(info, "QUITAR EXCEPCIÓN") {
+                val ok = try { AttendanceStore.clearException(this, targetId, existingDate) } catch (_: Exception) { false }
+                toast(if (ok) "Excepción quitada." else "No se pudo quitar la excepción.")
+                render()
+            }
+        } else {
+            cardLine(info, "Sin excepción registrada para esa fecha.")
+        }
+        button("GUARDAR PERMISO / VACACIONES", primary = true) {
+            val date = dateField.text.toString().trim()
+            if (!date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
+                toast("La fecha debe ser aaaa-mm-dd (por ejemplo 2026-11-30)."); return@button
+            }
+            val motive = motiveField.text.toString().trim()
+            val ok = try {
+                AttendanceStore.setException(this, targetId, date, chosenType, motive, "patron")
+            } catch (_: Exception) { false }
+            if (!ok) { toast("No se pudo guardar."); return@button }
+            toast("Guardado.")
+            mode = Mode.DETAIL; render()
+        }
+        button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
+    }
+
+    // ---- Corregir turno (solo patrón) ----
+
+    private fun renderCorrect() {
+        if (!isPatron) { toast("Solo el patrón puede corregir turnos."); mode = Mode.REGISTER; render(); return }
+        val targetId = detailWorkerId
+        val day = try { AttendanceStore.loadDay(this, targetId, correctDate) } catch (_: Exception) { null }
+        val shift = day?.shifts?.firstOrNull { it.id == correctShiftId }
+        sectionTitle("CORREGIR TURNO · ${profileName(targetId)} · $correctDate")
+        if (shift == null) {
+            emptyCard("Sin datos", "El turno ya no existe.")
+            button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
+            return
+        }
+        val info = card()
+        cardLine(info, "Actual: ${AttendanceCore.displayInHour(shift)} – ${AttendanceCore.displayOutHour(shift)} · ${AttendanceCore.statusLabel(shift.status)}")
+        if (shift.corrected) cardLine(info, "Este turno ya fue corregido antes; el original queda en el historial de correcciones.")
+        val inField = field("Nueva hora de entrada (HH:mm)", InputType.TYPE_CLASS_DATETIME, fmtHourMin(shift.inTs))
+        val outField = field("Nueva hora de salida (HH:mm, vacío = sigue en curso)", InputType.TYPE_CLASS_DATETIME, fmtHourMin(shift.outTs))
+        val motiveField = field("Motivo (obligatorio)", InputType.TYPE_CLASS_TEXT, shift.motive)
+        button("GUARDAR CORRECCIÓN", primary = true) {
+            val newIn = inField.text.toString().trim()
+            val newOut = outField.text.toString().trim()
+            if (!AttendanceCore.validHour(newIn)) {
+                toast("La hora de entrada debe ser HH:mm válida."); return@button
+            }
+            if (newOut.isNotEmpty() && !AttendanceCore.validHour(newOut)) {
+                toast("La hora de salida debe ser HH:mm válida o quedar vacía."); return@button
+            }
+            val motive = motiveField.text.toString().trim()
+            if (motive.isBlank()) { toast("El motivo es obligatorio."); return@button }
+            val newInTs = AttendanceCore.tsOf(correctDate, newIn)
+            val newOutTs = if (newOut.isBlank()) 0L else AttendanceCore.tsOf(correctDate, newOut)
+            if (newOutTs > 0L && newOutTs <= newInTs) {
+                toast("La salida debe ser después de la entrada."); return@button
+            }
+            val result = try {
+                AttendanceStore.applyCorrection(this, targetId, correctDate, correctShiftId, newInTs, newOutTs, motive, "patron")
+            } catch (e: Exception) { toast("No se pudo corregir: ${e.message}"); return@button }
+            when (result) {
+                is AttendanceCore.CorrectionResult.Applied -> toast("Corrección aplicada.")
+                is AttendanceCore.CorrectionResult.BlockedByPaidPayroll ->
+                    toast("La nómina de ese periodo ya está pagada: la corrección quedó registrada pero la nómina no se tocó.")
+                is AttendanceCore.CorrectionResult.NotFound -> toast("El turno ya no existe.")
+            }
+            mode = Mode.DETAIL; render()
+        }
+        button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
+    }
+
+    // ---- Historial de correcciones ----
+
+    private fun renderCorrections() {
+        val targetId = if (isPatron) detailWorkerId else workerId.orEmpty()
+        if (!AttendanceCore.canView(isPatron, workerId, targetId)) {
+            toast("Solo puedes ver tus propias correcciones.")
+            mode = if (isPatron) Mode.PANEL else Mode.REGISTER; render(); return
+        }
+        sectionTitle("CORRECCIONES · ${profileName(targetId)}")
+        val list = try { AttendanceStore.corrections(this, targetId) } catch (_: Exception) { emptyList<AttendanceCore.Correction>() }
+        if (list.isEmpty()) {
+            emptyCard("Sin datos", "No hay correcciones registradas.")
+        } else {
+            for (c in list.sortedByDescending { it.atMillis }) {
+                val card = card()
+                cardTitle(card, "${c.date} · ${profileName(c.employeeId)}", size = 14f)
+                val origIn = fmtHourMin(c.originalInTs)
+                val origOut = if (c.originalOutTs > 0L) fmtHourMin(c.originalOutTs) else AttendanceCore.DISPLAY_EN_CURSO
+                val newIn = fmtHourMin(c.correctedInTs)
+                val newOut = if (c.correctedOutTs > 0L) fmtHourMin(c.correctedOutTs) else AttendanceCore.DISPLAY_EN_CURSO
+                cardLine(card, "Antes: $origIn – $origOut · Después: $newIn – $newOut")
+                cardLine(card, "Motivo: ${c.motive.ifBlank { "Sin datos" }} · Por: ${c.by.ifBlank { "Sin datos" }}")
+                cardLine(card, if (c.applied) "Aplicada." else "Registrada sin aplicar (nómina pagada).")
+            }
+        }
+        if (isPatron) button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
+        else button("VOLVER") { mode = Mode.REGISTER; render() }
+    }
+
+    // ---- Reporte ----
+
+    private fun startReport() {
+        reportRange = "Semana"
+        val today = AttendanceStore.today()
+        reportStart = weekMonday(today)
+        reportEnd = addDays(reportStart, 6)
+        reportWorkerId = ""
+        refreshReportText()
+        mode = Mode.REPORT
+        render()
+    }
+
+    private fun refreshReportText() {
+        reportText = try {
+            AttendanceStore.buildReportText(this, reportWorkerId.ifBlank { null }, reportStart, reportEnd)
+        } catch (_: Exception) { "" }
+    }
+
+    private fun renderReport() {
+        sectionTitle("REPORTE DE ASISTENCIAS")
+        val rangeOptions = arrayOf("Día", "Semana", "Quincena", "Mes")
+        button("Rango: $reportRange ($reportStart a $reportEnd)") {
+            val checked = rangeOptions.indexOf(reportRange).coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("Rango del reporte")
+                .setSingleChoiceItems(rangeOptions, checked) { dialog, which ->
+                    reportRange = rangeOptions[which]
+                    val base = AttendanceStore.today()
+                    when (reportRange) {
+                        "Día" -> { reportStart = base; reportEnd = base }
+                        "Semana" -> { reportStart = weekMonday(base); reportEnd = addDays(reportStart, 6) }
+                        "Quincena" -> { reportStart = base.substring(0, 8) + "01"; reportEnd = base.substring(0, 8) + "15" }
+                        "Mes" -> {
+                            reportStart = base.substring(0, 8) + "01"
+                            reportEnd = addDays(base.substring(0, 8) + "01", 30)
+                            // Fin de mes real: último día antes del día 1 del mes siguiente.
+                            val nextMonthFirst = try {
+                                val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(reportStart)!!
+                                val cal = Calendar.getInstance().apply { time = parsed; add(Calendar.MONTH, 1) }
+                                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+                            } catch (_: Exception) { reportEnd }
+                            reportEnd = prevDay(nextMonthFirst)
+                        }
+                    }
+                    refreshReportText()
+                    dialog.dismiss(); render()
+                }
+                .setNegativeButton("CANCELAR", null).show()
+        }
+        val all = profiles()
+        button("Trabajador: ${if (reportWorkerId.isBlank()) "Todos" else profileName(reportWorkerId)}") {
+            val names = listOf("Todos") + all.map { it.name }
+            val ids = listOf("") + all.map { it.id }
+            val checked = ids.indexOf(reportWorkerId).coerceAtLeast(0)
+            AlertDialog.Builder(this)
+                .setTitle("Trabajador del reporte")
+                .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
+                    reportWorkerId = ids[which]
+                    refreshReportText()
+                    dialog.dismiss(); render()
+                }
+                .setNegativeButton("CANCELAR", null).show()
+        }
+        val reportCard = card()
+        if (reportText.isBlank()) {
+            cardLine(reportCard, "Sin datos para ese rango.")
+        } else {
+            reportCard.addView(TextView(this).apply {
+                text = reportText; textSize = 13f; setTextColor(SENE_TEXT)
+            })
+        }
+        button("COMPARTIR", primary = true) {
+            if (reportText.isBlank()) { toast("No hay reporte para compartir."); return@button }
+            val send = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_SUBJECT, "Reporte de asistencias")
+                putExtra(Intent.EXTRA_TEXT, reportText)
+            }
+            startActivity(Intent.createChooser(send, "Compartir reporte de asistencias"))
+        }
+        button("VOLVER AL PANEL") { mode = Mode.PANEL; render() }
+    }
+}
