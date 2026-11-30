@@ -639,7 +639,13 @@ class MainActivity : AppCompatActivity() {
         )
         quickActionRow(
             Triple("≡", "Reportes") { showReports() },
-            Triple("✓", "Asistencias") { startActivity(Intent(this, AttendanceActivity::class.java)) },
+            Triple("✓", "Asistencias") {
+                try {
+                    startActivity(Intent(this, AttendanceActivity::class.java))
+                } catch (e: Exception) {
+                    Toast.makeText(this, "No se pudo abrir Asistencias: " + (e.message ?: "error desconocido"), Toast.LENGTH_LONG).show()
+                }
+            },
             Triple("⚠", "Dañados") { showDamagedProducts() }
         )
         // Receptor [SYNC]: sincronización manual. Solo pide pendientes,
@@ -715,23 +721,14 @@ class MainActivity : AppCompatActivity() {
             root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
 
-        mainOption("♙", "MIS TRABAJADORES") {
-            startActivity(Intent(this, PayrollActivity::class.java))
-        }
         mainOption("↔", "VINCULAR") {
             showPairingDialog()
         }
         mainOption("↻", "ACTUALIZAR", autoUpdateSummary()) {
             showAutoUpdateInfo()
         }
-        mainOption("▦", "INVENTARIO") {
-            showSeneInventory()
-        }
         mainOption("!", "PENDIENTES") {
             showPendingReviews()
-        }
-        mainOption("🛡", "SENE GUARDIÁN", "Consulta administrativa de solo lectura") {
-            startActivity(Intent(this, GuardianSettingsActivity::class.java))
         }
         mainOption("⚙", "AJUSTES") {
             showSettings()
