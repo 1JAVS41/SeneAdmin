@@ -250,8 +250,8 @@ fun Activity.showSeneThanksPresentation() {
         setPadding(dp(22), dp(18), dp(22), dp(18))
         background = GradientDrawable(
             GradientDrawable.Orientation.TL_BR,
-            intArrayOf(0xFF07162D.toInt(), 0xFF102C50.toInt(), 0xFF07172E.toInt())
-        ).apply { cornerRadius = dp(26).toFloat(); setStroke(dp(1), 0xFF527AA8.toInt()) }
+            intArrayOf(GREEN_DARK, GREEN_MID, GREEN_DARK)
+        ).apply { cornerRadius = dp(26).toFloat(); setStroke(dp(1), SENE_TINT) }
     }
     panel.addView(TextView(this).apply {
         text = "UN MENSAJE DE SENE VENTAS"
@@ -267,7 +267,7 @@ fun Activity.showSeneThanksPresentation() {
     val counter = TextView(this).apply {
         textSize = 11f; letterSpacing = .12f
         typeface = android.graphics.Typeface.DEFAULT_BOLD
-        setTextColor(0xFF8ECFFF.toInt()); gravity = Gravity.CENTER
+        setTextColor(SENE_TINT); gravity = Gravity.CENTER
     }
     panel.addView(counter, LinearLayout.LayoutParams(-1, dp(22)))
     val heading = TextView(this).apply {
@@ -280,7 +280,7 @@ fun Activity.showSeneThanksPresentation() {
     val body = TextView(this).apply {
         textSize = 16f
         typeface = android.graphics.Typeface.create("sans-serif", android.graphics.Typeface.NORMAL)
-        setTextColor(0xFFEAF3FF.toInt()); gravity = Gravity.CENTER
+        setTextColor(0xFFEAF6EF.toInt()); gravity = Gravity.CENTER
         setLineSpacing(dp(5).toFloat(), 1.04f)
         setPadding(dp(5), dp(2), dp(5), dp(12))
     }
@@ -289,7 +289,7 @@ fun Activity.showSeneThanksPresentation() {
         isAllCaps = false
         textSize = 15f
         typeface = android.graphics.Typeface.create("sans-serif-black", android.graphics.Typeface.BOLD)
-        setTextColor(0xFF10213B.toInt())
+        setTextColor(SENE_TEXT)
         background = GradientDrawable(
             GradientDrawable.Orientation.LEFT_RIGHT,
             intArrayOf(0xFFFFE5A0.toInt(), 0xFFFFB43F.toInt())

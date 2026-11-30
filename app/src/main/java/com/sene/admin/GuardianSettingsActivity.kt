@@ -2,6 +2,7 @@ package com.sene.admin
 
 import android.app.Activity
 import android.app.AlertDialog
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.text.InputType
 import android.view.ViewGroup
@@ -21,44 +22,65 @@ class GuardianSettingsActivity : Activity() {
     private lateinit var status: TextView
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+    private fun rounded(color: Int, radius: Int, stroke: Int = 0) =
+        android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat(); if (stroke != 0) setStroke(dp(1), stroke) }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(24))
+            setBackgroundColor(SENE_BG)
         }
         root.addView(TextView(this).apply {
             text = "SENE GUARDIÁN"
             textSize = 23f
             setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(GREEN_DARK)
         })
         root.addView(TextView(this).apply {
             text = "Conexión de solo lectura. Con el consentimiento activo, la captura se revisa cada 2 horas y solo se envía si algo cambió (o una vez al día como señal); también puedes enviarla ahora manualmente."
             textSize = 14f
+            setTextColor(SENE_MUTED)
             setPadding(0, dp(8), 0, dp(16))
         })
         installation = EditText(this).apply {
             hint = "Identificador de instalación (installationId)"
             setSingleLine(true)
+            setTextColor(SENE_TEXT)
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+            background = rounded(-1, 14, SENE_BORDER)
         }
         root.addView(installation)
         token = EditText(this).apply {
             hint = "Token de ingestión (ingestToken)"
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setSingleLine(true)
+            setTextColor(SENE_TEXT)
+            setPadding(dp(15), dp(13), dp(15), dp(13))
+            background = rounded(-1, 14, SENE_BORDER)
         }
         root.addView(token)
         consent = CheckBox(this).apply {
             text = "Autorizo a SENE GUARDIÁN a enviar el resumen agregado de inventario de este dispositivo."
             textSize = 14f
+            setTextColor(SENE_TEXT)
             setPadding(0, dp(12), 0, dp(12))
         }
         root.addView(consent)
-        status = TextView(this).apply { textSize = 13f; setPadding(0, dp(8), 0, dp(12)) }
+        status = TextView(this).apply { textSize = 13f; setTextColor(SENE_TEXT); setPadding(0, dp(8), 0, dp(12)) }
         root.addView(status)
 
-        val save = Button(this).apply { text = "GUARDAR CONFIGURACIÓN" }
+        val save = Button(this).apply {
+            text = "GUARDAR CONFIGURACIÓN"
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            minHeight = dp(54)
+            setTextColor(-1)
+            background = rounded(GREEN_MAIN, 14)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
         root.addView(save)
         save.setOnClickListener {
             try {
@@ -79,7 +101,15 @@ class GuardianSettingsActivity : Activity() {
             }
         }
 
-        val send = Button(this).apply { text = "ENVIAR CAPTURA AHORA" }
+        val send = Button(this).apply {
+            text = "ENVIAR CAPTURA AHORA"
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            minHeight = dp(54)
+            setTextColor(-1)
+            background = rounded(GREEN_MAIN, 14)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
         root.addView(send)
         send.setOnClickListener {
             val config = GuardianConfigStore.read(this)
@@ -106,7 +136,15 @@ class GuardianSettingsActivity : Activity() {
             }.start()
         }
 
-        val disable = Button(this).apply { text = "DESACTIVAR Y BORRAR CREDENCIALES" }
+        val disable = Button(this).apply {
+            text = "DESACTIVAR Y BORRAR CREDENCIALES"
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            minHeight = dp(54)
+            setTextColor(SENE_TEXT)
+            background = rounded(-1, 14, SENE_BORDER)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
+        }
         root.addView(disable)
         disable.setOnClickListener {
             AlertDialog.Builder(this)

@@ -19,6 +19,15 @@ import android.widget.TextView
 import android.widget.Toast
 import java.util.Locale
 
+internal const val GREEN_MAIN=0xFF00A651.toInt()
+internal const val GREEN_DARK=0xFF145A43.toInt()
+internal const val GREEN_MID=0xFF237A55.toInt()
+internal const val SENE_BG=0xFFF4F7F4.toInt()
+internal const val SENE_TINT=0xFFDDF4E5.toInt()
+internal const val SENE_BORDER=0xFFD5E5DA.toInt()
+internal const val SENE_TEXT=0xFF1C2B23.toInt()
+internal const val SENE_MUTED=0xFF64748B.toInt()
+
 class MainActivity : AppCompatActivity() {
     @Volatile private var reportEnvelopeProcessing = false
     private var showReportProcessingResult = false
@@ -708,15 +717,15 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         if (latestByWorker.isNotEmpty()) {
             var totalOutOfStock = 0
             latestByWorker.forEach { (workerName, reportDate, snapshot) ->
                 val empty = snapshot.items.filter { it.stock <= 0 }.distinctBy { it.code.ifBlank { it.name } }
                 totalOutOfStock += empty.size
-                addLabel(content, "TRABAJADOR", workerName, 0xFFDCEBFA.toInt())
-                addLabel(content, "INVENTARIO ACTUALIZADO", reportDate, 0xFFDCEBFA.toInt())
+                addLabel(content, "TRABAJADOR", workerName, SENE_TINT)
+                addLabel(content, "INVENTARIO ACTUALIZADO", reportDate, SENE_TINT)
                 if (empty.isEmpty()) {
                     addLabel(content, "ESTADO", "Sin productos agotados", 0xFFDDF4E5.toInt())
                 } else {
@@ -746,8 +755,8 @@ class MainActivity : AppCompatActivity() {
             return
         }
         val empty = local.items.filter { it.stock <= 0 }.distinctBy { it.code.ifBlank { it.name } }
-        addLabel(content, "INVENTARIO ACTUALIZADO", local.updated, 0xFFDCEBFA.toInt())
-        if (local.category != "INVENTARIO_SENE") addLabel(content, "ORIGEN DE LA COPIA", "Inventario maestro", 0xFFDCEBFA.toInt())
+        addLabel(content, "INVENTARIO ACTUALIZADO", local.updated, SENE_TINT)
+        if (local.category != "INVENTARIO_SENE") addLabel(content, "ORIGEN DE LA COPIA", "Inventario maestro", SENE_TINT)
         if (empty.isEmpty()) addLabel(content, "ESTADO", "No hay productos agotados en el inventario más reciente.", 0xFFDDF4E5.toInt())
         empty.sortedBy { it.name.lowercase(Locale.ROOT) }.forEach { item ->
             addLabel(content, item.name, "Código: " + item.code + " · Existencia: " + item.stock, 0xFFFFE8E5.toInt())
@@ -778,7 +787,7 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         if (records.isEmpty()) {
             addLabel(content, "ESTADO", "No hay productos dañados registrados.", 0xFFDDF4E5.toInt())
@@ -793,10 +802,10 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("CERRAR", null).show()
     }
 
-    private fun addLabel(parent:LinearLayout,label:String,value:String,accent:Int=0xFFE8F1FB.toInt(),foreground:Int=0xFF173C65.toInt()) {
+    private fun addLabel(parent:LinearLayout,label:String,value:String,accent:Int=SENE_TINT,foreground:Int=GREEN_DARK) {
         val card=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(14,10,14,10)
             background=android.graphics.drawable.GradientDrawable().apply{setColor(accent);cornerRadius=18f} }
-        card.addView(TextView(this).apply{text=label.uppercase(Locale.ROOT);textSize=10f;typeface=Typeface.DEFAULT_BOLD;setTextColor(0xFF173C65.toInt())})
+        card.addView(TextView(this).apply{text=label.uppercase(Locale.ROOT);textSize=10f;typeface=Typeface.DEFAULT_BOLD;setTextColor(GREEN_DARK)})
         card.addView(TextView(this).apply{text=value;textSize=14f;typeface=Typeface.DEFAULT_BOLD;setTextColor(foreground);setPadding(0,3,0,0)})
         val lp=LinearLayout.LayoutParams(-1,-2);lp.bottomMargin=8;parent.addView(card,lp)
     }
@@ -853,7 +862,7 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         latestByWorker.forEach { (workerName, snapshot, reportDate) ->
             val card = LinearLayout(this).apply {
@@ -862,13 +871,13 @@ class MainActivity : AppCompatActivity() {
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(-1)
                     cornerRadius = 18f
-                    setStroke(1, 0xFFDCE6F3.toInt())
+                    setStroke(1, SENE_BORDER)
                 }
                 isClickable = true
                 isFocusable = true
                 setOnClickListener { showWorkerInventory(workerName, snapshot) }
             }
-            addLabel(card, "TRABAJADOR", workerName, 0xFFDCEBFA.toInt())
+            addLabel(card, "TRABAJADOR", workerName, SENE_TINT)
             addLabel(card, "ÚLTIMA ACTUALIZACIÓN", reportDate)
             addLabel(card, "PRODUCTOS", snapshot.items.size.toString(), 0xFFDDF4E5.toInt())
             addLabel(card, "EXISTENCIAS TOTALES", snapshot.items.sumOf { it.stock.coerceAtLeast(0).toLong() }.toString(), 0xFFDDF4E5.toInt())
@@ -884,11 +893,11 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
-        addLabel(content, "TRABAJADOR", workerName, 0xFFDCEBFA.toInt())
-        addLabel(content, "ÚLTIMA ACTUALIZACIÓN", snapshot.updated, 0xFFDCEBFA.toInt())
-        addLabel(content, "PRODUCTOS REGISTRADOS", snapshot.items.size.toString(), 0xFF90CAF9.toInt())
+        addLabel(content, "TRABAJADOR", workerName, SENE_TINT)
+        addLabel(content, "ÚLTIMA ACTUALIZACIÓN", snapshot.updated, SENE_TINT)
+        addLabel(content, "PRODUCTOS REGISTRADOS", snapshot.items.size.toString(), SENE_TINT)
         addLabel(content, "EXISTENCIAS TOTALES", snapshot.items.sumOf { it.stock.coerceAtLeast(0).toLong() }.toString(), 0xFFA5D6A7.toInt())
         snapshot.items.sortedBy { it.name.lowercase(Locale.ROOT) }.forEach { item ->
             val card = LinearLayout(this).apply {
@@ -1026,11 +1035,11 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
-        addLabel(content, "Última actualización", latest.updated, 0xFFDCEBFA.toInt())
-        if (latest.category != category) addLabel(content, "Origen de la copia", "Inventario maestro", 0xFFDCEBFA.toInt())
-        addLabel(content, "Productos registrados", latest.items.size.toString(), 0xFF90CAF9.toInt())
+        addLabel(content, "Última actualización", latest.updated, SENE_TINT)
+        if (latest.category != category) addLabel(content, "Origen de la copia", "Inventario maestro", SENE_TINT)
+        addLabel(content, "Productos registrados", latest.items.size.toString(), SENE_TINT)
         addLabel(content, "Existencias totales", latest.items.sumOf { it.stock.coerceAtLeast(0).toLong() }.toString(), 0xFFA5D6A7.toInt())
         latest.items.sortedBy { it.name.lowercase(Locale.ROOT) }.forEach { item ->
             val card = LinearLayout(this).apply {
@@ -1045,7 +1054,7 @@ class MainActivity : AppCompatActivity() {
                 text = "PRODUCTO"
                 textSize = 10f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF123B68.toInt())
+                setTextColor(GREEN_DARK)
                 setPadding(8, 4, 8, 4)
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(0xFFFFE082.toInt())
@@ -1056,7 +1065,7 @@ class MainActivity : AppCompatActivity() {
                 text = item.name
                 textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
-                setTextColor(0xFF123B68.toInt())
+                setTextColor(GREEN_DARK)
                 setPadding(0, 0, 0, 7)
             })
             addLabel(card, "Código", item.code)
@@ -1082,7 +1091,7 @@ class MainActivity : AppCompatActivity() {
             background = android.graphics.drawable.GradientDrawable().apply {
                 setColor(android.graphics.Color.WHITE)
                 cornerRadius = 24f
-                setStroke(1, 0xFFDCE7F3.toInt())
+                setStroke(1, SENE_BORDER)
             }
         }
         panel.addView(TextView(this).apply {
@@ -1090,13 +1099,13 @@ class MainActivity : AppCompatActivity() {
             textSize = 11f
             letterSpacing = 0.12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF2374C6.toInt())
+            setTextColor(GREEN_MAIN)
         })
         panel.addView(TextView(this).apply {
             text = "Organizando tu información"
             textSize = 19f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF173C65.toInt())
+            setTextColor(GREEN_DARK)
             setPadding(0, 5, 0, 4)
         })
         panel.addView(TextView(this).apply {
@@ -1108,22 +1117,22 @@ class MainActivity : AppCompatActivity() {
         val bar = ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal).apply {
             max = 1000
             progress = 0
-            progressTintList = android.content.res.ColorStateList.valueOf(0xFF2383D1.toInt())
-            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(0xFFE6EDF5.toInt())
+            progressTintList = android.content.res.ColorStateList.valueOf(GREEN_MAIN)
+            progressBackgroundTintList = android.content.res.ColorStateList.valueOf(SENE_BORDER)
         }
         panel.addView(bar, LinearLayout.LayoutParams(-1, (10 * resources.displayMetrics.density).toInt()))
         val status = TextView(this).apply {
             text = "Preparando..."
             textSize = 13f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF31516F.toInt())
+            setTextColor(SENE_TEXT)
             setPadding(0, 14, 0, 3)
         }
         panel.addView(status)
         val counter = TextView(this).apply {
             text = "0 de $total pasos"
             textSize = 12f
-            setTextColor(0xFF7A8A9B.toInt())
+            setTextColor(SENE_MUTED)
         }
         panel.addView(counter)
         val dialog = AlertDialog.Builder(this)
@@ -1148,13 +1157,13 @@ class MainActivity : AppCompatActivity() {
             reports.map { it.workerId to (OwnerPayrollStore.profile(this, it.workerId)?.name ?: it.workerId) })
             .distinctBy { it.first }.sortedBy { it.second.lowercase(Locale.ROOT) }
         if (profiles.isEmpty()) { info("REPORTES", "Todavía no hay reportes recibidos."); return }
-        val list = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(14,12,14,12); setBackgroundColor(0xFFF4F7FB.toInt()) }
+        val list = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(14,12,14,12); setBackgroundColor(SENE_BG) }
         profiles.forEach { (workerId,name) ->
             val card = LinearLayout(this).apply {
                 orientation=LinearLayout.VERTICAL; setPadding(16,14,16,14); elevation=2f
                 background=android.graphics.drawable.GradientDrawable().apply { setColor(-1); cornerRadius=18f }
             }
-            card.addView(TextView(this).apply { text=name; textSize=16f; typeface=Typeface.DEFAULT_BOLD; setTextColor(0xFF173C65.toInt()) })
+            card.addView(TextView(this).apply { text=name; textSize=16f; typeface=Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK) })
             card.addView(TextView(this).apply { text="Ventas, caja y actividad importante"; textSize=12f; setTextColor(0xFF64748B.toInt()); setPadding(0,4,0,0) })
             val lp=LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=9; list.addView(card,lp)
             card.setOnClickListener { showWorkerReports(workerId,name) }
@@ -1170,7 +1179,7 @@ class MainActivity : AppCompatActivity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         if (reports.isEmpty()) {
             addLabel(content, "REPORTES", "Todavía no hay reportes para este trabajador.")
@@ -1201,7 +1210,7 @@ class MainActivity : AppCompatActivity() {
                 "INVENTARIO DE AYER",
                 yesterdayInventory?.let { "Ayer tenías ${it.items.size} productos en total." }
                     ?: "Ayer no hay un registro de inventario disponible.",
-                0xFFE8F1FB.toInt()
+                SENE_TINT
             )
             // Un solo resumen por fecha; se omiten únicamente eventos técnicos de sincronización.
             val businessReports = reports.filterNot { report ->
