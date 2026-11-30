@@ -30,10 +30,14 @@ import org.json.JSONObject
  * - Abonos (AB): solo registro en SeneSyncStore (provisional):
  *   OwnerPayrollStore no tiene tipo de abono; VENTAS tampoco emite AB hoy
  *   (diccionario §6: sin emisor).
- * - Pago de nómina (NP): registro en SeneSyncStore; si ya existe una
- *   nómina local para ese trabajador y periodo sin pagar, se marca PAGADA
- *   con el neto recibido. No se crea una nómina local nueva a partir de NP:
- *   el desglose (bruto, faltas, préstamos) vive en VENTAS.
+ * - Perfil de trabajador (TR): crea o actualiza el perfil en
+ *   OwnerPayrollStore (nombre, teléfono, sueldo, día de pago, días
+ *   laborales, horas, fecha de creación y puesto). Sin reactivar perfiles
+ *   dados de baja (igual que importProfile con los reportes).
+ * - Pago de nómina (NP): registro en SeneSyncStore; la nómina local para
+ *   ese trabajador y periodo se CREA si no existe (createOrGetPayroll) y
+ *   se marca PAGADA con el neto recibido. El desglose (bruto, faltas,
+ *   préstamos) se calcula en local con los datos que ya hay.
  *
  * Cada método es idempotente por ID de evento: si el efecto ya quedó
  * guardado, no lo duplica y devuelve true.
@@ -317,16 +321,68 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
             .put("date", SeneSyncProtocol.dayOf(event.tsMillis))
             .put("ts", event.tsMillis)
         if (!SeneSyncStore.appendLog(app, SeneSyncStore.LOG_PAYROLL_PAYMENTS, record)) return false
-        // Si ya existe una nómina local para ese trabajador y periodo sin
-        // pagar, se marca PAGADA con el neto recibido. Los préstamos y
-        // consumos del periodo quedan liquidados con este pago: no se
-        // vuelven a descontar (no se toca createOrGetPayroll aquí).
-        return try {
-            val payroll = OwnerPayrollStore.payrolls(app, employeeId)
-                .firstOrNull { it.period == period && it.status != "PAGADA" }
-            if (payroll != null) OwnerPayrollStore.markPaid(app, payroll.id, netCents) else true
+        // El pago queda anotado en el log. La nómina local para ese
+        // trabajador y periodo se CREA si no existe y se marca PAGADA con
+        // el neto recibido. Los préstamos y consumos del periodo quedan
+        // liquidados con este pago: no se vuelven a descontar.
+        // Si el perfil todavía no llegó (el TR viene después), el pago ya
+        // quedó anotado y la nómina se crea al abrir Nómina; si hoy no es
+        // día de pago, markPaid no marca todavía y la nómina queda
+        // PENDIENTE con el pago anotado (se marca desde Nómina).
+        try {
+            val existing = OwnerPayrollStore.payrolls(app, employeeId)
+                .firstOrNull { it.period == period }
+            if (existing?.status == "PAGADA") return true
+            val created = if (existing == null) {
+                try {
+                    OwnerPayrollStore.createOrGetPayroll(app, employeeId)
+                } catch (_: Exception) {
+                    null
+                }
+            } else null
+            val target = existing ?: created?.takeIf { it.period == period }
+            if (target != null) {
+                try {
+                    OwnerPayrollStore.markPaid(app, target.id, netCents)
+                } catch (_: Exception) {
+                }
+            }
         } catch (_: Exception) {
-            true
+        }
+        return true
+    }
+
+    override fun recordWorkerProfile(
+        event: SyncEvent, employeeId: String, name: String, phone: String?,
+        salaryCents: Long, payDay: String, workDays: String, hours: Int,
+        createdAt: String, position: String?
+    ): Boolean {
+        // Un perfil dado de baja por el dueño nunca resucita por sync
+        // (igual que importProfile con los reportes).
+        if (OwnerPayrollStore.isDeletedProfile(app, employeeId)) return true
+        val old = try {
+            OwnerPayrollStore.profile(app, employeeId)
+        } catch (_: Exception) {
+            null
+        }
+        // Los campos que el evento no trae (vacíos) conservan lo que ya
+        // había; el TR es una actualización, no un borrado.
+        val profile = OwnerPayrollStore.Profile(
+            employeeId,
+            name.ifBlank { old?.name ?: employeeId },
+            phone ?: old?.phone.orEmpty(),
+            salaryCents,
+            payDay.ifBlank { old?.payDay.orEmpty() },
+            workDays.ifBlank { old?.workDays.orEmpty() },
+            hours,
+            createdAt.ifBlank { old?.createdAt.orEmpty() },
+            old?.firstShiftAt.orEmpty(),
+            position ?: old?.puesto.orEmpty()
+        )
+        return try {
+            OwnerPayrollStore.upsertProfile(app, profile)
+        } catch (_: Exception) {
+            false
         }
     }
 }
