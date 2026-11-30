@@ -1,6 +1,7 @@
 package com.sene.admin
 
 import android.app.Activity
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.view.ViewGroup
 import android.widget.Button
@@ -28,6 +29,9 @@ import android.widget.Toast
  */
 class QrReceiveActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
+    private fun rounded(color: Int, radius: Int, stroke: Int = 0) =
+        android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat(); if (stroke != 0) setStroke(dp(1), stroke) }
+
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,11 +78,13 @@ class QrReceiveActivity : Activity() {
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(20), dp(20), dp(24))
+            setBackgroundColor(SENE_BG)
         }
         root.addView(TextView(this).apply {
             text = "DATOS RECIBIDOS DE SENE VENTAS"
             textSize = 22f
             setTypeface(null, android.graphics.Typeface.BOLD)
+            setTextColor(GREEN_DARK)
             setPadding(0, 0, 0, dp(12))
         })
         if (guardianSaved) {
@@ -101,11 +107,18 @@ class QrReceiveActivity : Activity() {
             root.addView(TextView(this).apply {
                 text = line
                 textSize = 15f
+                setTextColor(SENE_TEXT)
                 setPadding(0, dp(4), 0, dp(8))
             })
         }
         root.addView(Button(this).apply {
             text = "VOLVER"
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
+            minHeight = dp(54)
+            setTextColor(-1)
+            background = rounded(GREEN_MAIN, 14)
+            setPadding(dp(18), dp(12), dp(18), dp(12))
             setOnClickListener {
                 setResult(RESULT_OK)
                 finish()

@@ -22,7 +22,7 @@ object ReportPresentation {
             background = GradientDrawable().apply {
                 setColor(0xFFFFFFFF.toInt())
                 cornerRadius = dp(18).toFloat()
-                setStroke(dp(1), 0xFFDCE6F3.toInt())
+                setStroke(dp(1), SENE_BORDER)
             }
             elevation = dp(2).toFloat()
         }
@@ -34,7 +34,7 @@ object ReportPresentation {
             text = "RESUMEN DEL DÍA · " + report.date
             textSize = 12f
             typeface = Typeface.DEFAULT_BOLD
-            setTextColor(0xFF173C65.toInt())
+            setTextColor(GREEN_DARK)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         // No mostramos el tipo interno del evento: el patrón solo necesita el resumen diario.
         card.addView(header)
@@ -121,7 +121,7 @@ object ReportPresentation {
                 val (bg, fg) = when (item.kind) {
                     "EGRESO" -> 0xFFFFE8E5.toInt() to 0xFF9C2F25.toInt()
                     "INGRESO" -> 0xFFDDF4E5.toInt() to 0xFF176344.toInt()
-                    else -> 0xFFE8F1FB.toInt() to 0xFF285A91.toInt()
+                    else -> SENE_TINT to GREEN_DARK
                 }
                 val tile = LinearLayout(context).apply {
                     orientation = LinearLayout.VERTICAL

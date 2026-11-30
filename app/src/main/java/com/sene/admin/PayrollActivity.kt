@@ -61,20 +61,20 @@ class PayrollActivity : Activity() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(28))
-            setBackgroundColor(0xFFF1F5FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         val hero = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(21), dp(21), dp(21), dp(21))
             background = android.graphics.drawable.GradientDrawable(
                 android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                intArrayOf(0xFF173A78.toInt(), 0xFF3478D4.toInt(), 0xFF69A6F2.toInt())
+                intArrayOf(GREEN_DARK, GREEN_MID, 0xFF27875B.toInt())
             ).apply { cornerRadius = dp(24).toFloat() }
             elevation = dp(4).toFloat()
         }
         hero.addView(TextView(this).apply {
             text = "SENE / ADMIN"; textSize = 11f; letterSpacing = .14f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFFDCEBFF.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFFEAF6EF.toInt())
         })
         hero.addView(TextView(this).apply {
             text = "PERSONAL Y NÓMINA"; textSize = 25f
@@ -83,12 +83,12 @@ class PayrollActivity : Activity() {
         })
         hero.addView(TextView(this).apply {
             text = "Asistencia, sueldo, descuentos y pagos de cada trabajador."
-            textSize = 12f; setTextColor(0xFFE5EEFF.toInt())
+            textSize = 12f; setTextColor(0xFFEAF6EF.toInt())
         })
         root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(17) })
         root.addView(TextView(this).apply {
             text = "TRABAJADORES REGISTRADOS"; textSize = 12f; letterSpacing = .1f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFF60738F.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(SENE_MUTED)
             setPadding(dp(2), 0, 0, dp(10))
         })
         val profiles = OwnerPayrollStore.profiles(this).sortedBy { it.name.lowercase(Locale.ROOT) }
@@ -97,16 +97,16 @@ class PayrollActivity : Activity() {
                 orientation = LinearLayout.VERTICAL; setPadding(dp(18), dp(18), dp(18), dp(18))
                 background = android.graphics.drawable.GradientDrawable().apply {
                     setColor(-1); cornerRadius = dp(18).toFloat()
-                    setStroke(dp(1), 0xFFDCE6F3.toInt())
+                    setStroke(dp(1), SENE_BORDER)
                 }
             }
             empty.addView(TextView(this).apply {
                 text = "Aún no hay trabajadores"; textSize = 17f
-                typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFF193B68.toInt())
+                typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
             })
             empty.addView(TextView(this).apply {
                 text = "Los perfiles aparecerán al recibir reportes de inicio de turno desde SENE VENTAS."
-                textSize = 13f; setTextColor(0xFF687B96.toInt()); setPadding(0, dp(5), 0, 0)
+                textSize = 13f; setTextColor(SENE_MUTED); setPadding(0, dp(5), 0, 0)
             })
             root.addView(empty)
         }
@@ -185,29 +185,29 @@ class PayrollActivity : Activity() {
         val content=LinearLayout(this).apply {
             orientation=LinearLayout.VERTICAL
             setPadding(dp(14),dp(12),dp(14),dp(18))
-            setBackgroundColor(0xFFF1F5FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         var visibleItems = 0
         fun section(label:String) {
             content.addView(TextView(this).apply {
                 text=label; textSize=12f; typeface=android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(0xFF60738F.toInt()); setPadding(dp(3),dp(10),0,dp(8))
+                setTextColor(SENE_MUTED); setPadding(dp(3),dp(10),0,dp(8))
             })
         }
-        fun infoCard(title:String, workerId:String, detail:String, accent:Int=0xFFE8F1FB.toInt()) {
+        fun infoCard(title:String, workerId:String, detail:String, accent:Int=SENE_TINT) {
             val worker=OwnerPayrollStore.profile(this,workerId)?.name ?: workerId.ifBlank { "Trabajador" }
             val card=LinearLayout(this).apply {
                 orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13))
                 background=android.graphics.drawable.GradientDrawable().apply {
-                    setColor(-1);cornerRadius=dp(17).toFloat();setStroke(dp(1),0xFFD9E3F0.toInt())
+                    setColor(-1);cornerRadius=dp(17).toFloat();setStroke(dp(1),SENE_BORDER)
                 }
             }
             card.addView(TextView(this).apply {
                 text="$title · $worker";textSize=15f;typeface=android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(0xFF173A68.toInt())
+                setTextColor(GREEN_DARK)
             })
             card.addView(TextView(this).apply {
-                text=detail;textSize=13f;setTextColor(0xFF53657D.toInt())
+                text=detail;textSize=13f;setTextColor(SENE_MUTED)
                 background=android.graphics.drawable.GradientDrawable().apply { setColor(accent);cornerRadius=dp(10).toFloat() }
                 setPadding(dp(9),dp(8),dp(9),dp(8))
             })
@@ -229,12 +229,12 @@ class PayrollActivity : Activity() {
             val requestTint=when(request.status) {
                 "APPROVED" -> 0xFFDDF4E5.toInt()
                 "REJECTED" -> 0xFFFFE4E1.toInt()
-                else -> 0xFFDCEBFA.toInt()
+                else -> SENE_TINT
             }
             val requestText=when(request.status) {
                 "APPROVED" -> 0xFF176344.toInt()
                 "REJECTED" -> 0xFFB3261E.toInt()
-                else -> 0xFF245B9A.toInt()
+                else -> GREEN_DARK
             }
             val card=LinearLayout(this).apply {
                 orientation=LinearLayout.VERTICAL;setPadding(dp(15),dp(13),dp(15),dp(13))
@@ -244,7 +244,7 @@ class PayrollActivity : Activity() {
             }
             card.addView(TextView(this).apply {
                 text="$kind · $worker";textSize=16f;typeface=android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(0xFF173A68.toInt())
+                setTextColor(GREEN_DARK)
             })
             val details=buildString {
                 append("Fecha: ").append(request.date).append("\n")
@@ -338,7 +338,7 @@ class PayrollActivity : Activity() {
                     "No hay solicitudes de trabajadores guardadas todavía. Solo aparecerán préstamos, consumos, productos dañados y productos sin stock recibidos."
                 else
                     "Este trabajador todavía no tiene solicitudes ni registros de productos dañados o sin stock."
-                textSize=14f;setTextColor(0xFF53657D.toInt());setPadding(dp(12),dp(16),dp(12),dp(16))
+                textSize=14f;setTextColor(SENE_MUTED);setPadding(dp(12),dp(16),dp(12),dp(16))
             })
         }
         val title=if(profileId.isNullOrBlank())"SOLICITUDES DE TRABAJADORES"
@@ -354,16 +354,16 @@ class PayrollActivity : Activity() {
             gravity = android.view.Gravity.CENTER_VERTICAL
             setPadding(15, 14, 15, 14)
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(-1); cornerRadius = 19f; setStroke(1, 0xFFDCE6F3.toInt())
+                setColor(-1); cornerRadius = 19f; setStroke(1, SENE_BORDER)
             }
             elevation = 2f; isClickable = true; isFocusable = true
             setOnClickListener { action() }
         }
         val icon = TextView(this).apply {
             text = "♙"; textSize = 22f; gravity = android.view.Gravity.CENTER
-            setTextColor(0xFF285A9A.toInt())
+            setTextColor(GREEN_DARK)
             background = android.graphics.drawable.GradientDrawable().apply {
-                setColor(0xFFEAF2FD.toInt()); cornerRadius = 15f
+                setColor(SENE_TINT); cornerRadius = 15f
             }
         }
         box.addView(icon, LinearLayout.LayoutParams(48, 48))
@@ -372,7 +372,7 @@ class PayrollActivity : Activity() {
         }
         labels.addView(TextView(this).apply {
             text = title; textSize = 15f
-            typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFF173C65.toInt())
+            typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
         })
         labels.addView(TextView(this).apply {
             text = subtitle; textSize = 12f; setTextColor(0xFF64748B.toInt())
@@ -380,7 +380,7 @@ class PayrollActivity : Activity() {
         })
         box.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
         box.addView(TextView(this).apply {
-            text = "›"; textSize = 27f; setTextColor(0xFF4777B9.toInt())
+            text = "›"; textSize = 27f; setTextColor(GREEN_MAIN)
         })
         val lp = LinearLayout.LayoutParams(-1, -2)
         lp.bottomMargin = 10
@@ -426,19 +426,19 @@ class PayrollActivity : Activity() {
         val pay = try { OwnerPayrollStore.createOrGetPayroll(this, id) } catch (_: Exception) { null }
         val entries = OwnerPayrollStore.entries(this, id)
         val allPayrolls = OwnerPayrollStore.payrolls(this, id).sortedByDescending { it.createdAt }
-        val box = LinearLayout(this).apply { orientation = 1; setPadding(16, 12, 16, 12); setBackgroundColor(0xFFF4F7FB.toInt()) }
+        val box = LinearLayout(this).apply { orientation = 1; setPadding(16, 12, 16, 12); setBackgroundColor(SENE_BG) }
         fun tag(label:String,value:String,accent:Int?=null) {
             val normalized=label.uppercase(Locale.ROOT)
             val expense=listOf("FALTA","SALIDA ANTICIPADA","PRÉSTAMO","CONSUMO","DESCUENTO").any{normalized.contains(it)}
             val income=listOf("SUELDO BASE","TOTAL NETO").any{normalized.contains(it)}
-            val tint=accent ?: if(expense)0xFFFFE8E5.toInt() else if(income)0xFFDDF4E5.toInt() else 0xFFE8F1FB.toInt()
-            val foreground=if(expense)0xFF9C2F25.toInt() else if(income)0xFF176344.toInt() else 0xFF173C65.toInt()
+            val tint=accent ?: if(expense)0xFFFFE8E5.toInt() else if(income)0xFFDDF4E5.toInt() else SENE_TINT
+            val foreground=if(expense)0xFF9C2F25.toInt() else if(income)0xFF176344.toInt() else GREEN_DARK
             val chip=LinearLayout(this).apply { orientation=1; setPadding(14,10,14,10); background=android.graphics.drawable.GradientDrawable().apply { setColor(tint); cornerRadius=18f } }
-            chip.addView(TextView(this).apply { text=label.uppercase(Locale.ROOT); textSize=10f; setTextColor(0xFF54708D.toInt()); typeface=android.graphics.Typeface.DEFAULT_BOLD })
+            chip.addView(TextView(this).apply { text=label.uppercase(Locale.ROOT); textSize=10f; setTextColor(SENE_MUTED); typeface=android.graphics.Typeface.DEFAULT_BOLD })
             chip.addView(TextView(this).apply { text=value; textSize=15f; setTextColor(foreground); typeface=android.graphics.Typeface.DEFAULT_BOLD; setPadding(0,3,0,0) })
             val lp=LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=8; box.addView(chip,lp)
         }
-        tag("TRABAJADOR",p.name,0xFFDCEBFA.toInt())
+        tag("TRABAJADOR",p.name,SENE_TINT)
         if(p.createdAt.isNotBlank())tag("FECHA Y HORA DE CREACIÓN DEL PERFIL",p.createdAt)
         if(p.firstShiftAt.isNotBlank())tag("FECHA Y HORA DEL PRIMER INICIO DE TURNO",p.firstShiftAt)
         tag("TELÉFONO",p.phone.ifBlank{"No indicado"})
@@ -460,14 +460,14 @@ class PayrollActivity : Activity() {
                 orientation = LinearLayout.VERTICAL
                 setPadding(14, 10, 14, 10)
                 background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(0xFFE8F1FB.toInt())
+                    setColor(SENE_TINT)
                     cornerRadius = 18f
                 }
             }
             chip.addView(TextView(this).apply {
                 text = "DÍAS LABORALES"
                 textSize = 10f
-                setTextColor(0xFF54708D.toInt())
+                setTextColor(SENE_MUTED)
                 typeface = android.graphics.Typeface.DEFAULT_BOLD
             })
             val rawDays = p.workDays.ifBlank { "Sin configurar" }
@@ -551,17 +551,17 @@ class PayrollActivity : Activity() {
             tag("ESTADO DE NÓMINA", pay.status,
                 if (pay.status == "PAGADA") 0xFFDDF4E5.toInt() else 0xFFFFF1D6.toInt())
         } else tag("NÓMINA","Falta configurar el sueldo semanal")
-        val attendanceTitle=TextView(this).apply { text="ASISTENCIA DE LA SEMANA"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFF123B68.toInt()); setPadding(2,12,2,8) }
+        val attendanceTitle=TextView(this).apply { text="ASISTENCIA DE LA SEMANA"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK); setPadding(2,12,2,8) }
         box.addView(attendanceTitle)
         OwnerPayrollStore.weekAttendance(this,p).forEach { day ->
             val (bg,accent,statusText)=when(day.status) {
                 "WORKED" -> Triple(0xFFDDF4E5.toInt(),0xFF176344.toInt(),"Jornada completada")
                 "EARLY_EXIT" -> Triple(0xFFFFE8D6.toInt(),0xFF9C4A16.toInt(),"Cierre anticipado")
-                "ADMIN_CLOSED" -> Triple(0xFFDCEBFA.toInt(),0xFF24558A.toInt(),"Cierre administrativo")
+                "ADMIN_CLOSED" -> Triple(SENE_TINT,GREEN_DARK,"Cierre administrativo")
                 "WORKING" -> Triple(0xFFFFF1D6.toInt(),0xFF8A5A08.toInt(),"En curso")
                 "NOT_WORKED" -> Triple(0xFFFFE4E6.toInt(),0xFF9C2F35.toInt(),"No asistió")
-                "NO_RECORD" -> Triple(0xFFE8EDF3.toInt(),0xFF526579.toInt(),"Aún no tenía registro")
-                else -> Triple(0xFFE8EDF3.toInt(),0xFF526579.toInt(),"Día no iniciado")
+                "NO_RECORD" -> Triple(SENE_BORDER,SENE_MUTED,"Aún no tenía registro")
+                else -> Triple(SENE_BORDER,SENE_MUTED,"Día no iniciado")
             }
             val card=LinearLayout(this).apply {
                 orientation=LinearLayout.VERTICAL
@@ -584,7 +584,7 @@ class PayrollActivity : Activity() {
             header.addView(TextView(this).apply {
                 text=" · "+day.date
                 textSize=13f; typeface=android.graphics.Typeface.DEFAULT_BOLD
-                setTextColor(0xFF26364F.toInt())
+                setTextColor(SENE_TEXT)
             },LinearLayout.LayoutParams(0,-2,1f))
             header.addView(TextView(this).apply {
                 text=statusText.uppercase(Locale.ROOT); textSize=10f
@@ -596,21 +596,21 @@ class PayrollActivity : Activity() {
                     card.addView(TextView(this).apply {
                         text=when(shift.number){1->"PRIMER TURNO";2->"SEGUNDO TURNO";else->"TURNO "+shift.number}
                         textSize=11f;typeface=android.graphics.Typeface.DEFAULT_BOLD
-                        setTextColor(0xFF24558A.toInt());setPadding(0,8,0,1)
+                        setTextColor(GREEN_DARK);setPadding(0,8,0,1)
                     })
                     card.addView(TextView(this).apply {
                         text="Entrada: "+shift.started
-                        textSize=13f;setTextColor(0xFF26364F.toInt());setPadding(0,2,0,0)
+                        textSize=13f;setTextColor(SENE_TEXT);setPadding(0,2,0,0)
                     })
                     card.addView(TextView(this).apply {
                         text=if(shift.closedAt<=0L)"Salida: En curso" else "Salida: "+shift.closed
-                        textSize=13f;setTextColor(if(shift.closedAt<=0L)0xFF8A5A08.toInt() else 0xFF526579.toInt())
+                        textSize=13f;setTextColor(if(shift.closedAt<=0L)0xFF8A5A08.toInt() else SENE_MUTED)
                         setPadding(0,2,0,0)
                     })
                 }
             } else {
                 if(day.started.isNotBlank()) card.addView(TextView(this).apply {
-                    text="Entrada: "+day.started;textSize=13f;setTextColor(0xFF26364F.toInt());setPadding(0,6,0,0)
+                    text="Entrada: "+day.started;textSize=13f;setTextColor(SENE_TEXT);setPadding(0,6,0,0)
                 })
                 val exitText=when {
                     day.status=="WORKING" -> "Salida: En curso"
@@ -619,17 +619,17 @@ class PayrollActivity : Activity() {
                     else -> ""
                 }
                 if(exitText.isNotBlank()) card.addView(TextView(this).apply {
-                    text=exitText;textSize=13f;setTextColor(if(day.status=="WORKING")accent else 0xFF526579.toInt());setPadding(0,3,0,0)
+                    text=exitText;textSize=13f;setTextColor(if(day.status=="WORKING")accent else SENE_MUTED);setPadding(0,3,0,0)
                 })
             }
             val lp=LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=7; box.addView(card,lp)
         }
 
-        val movementTitle=TextView(this).apply { text="MOVIMIENTOS REGISTRADOS"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFF123B68.toInt()); setPadding(2,14,2,8) }
+        val movementTitle=TextView(this).apply { text="MOVIMIENTOS REGISTRADOS"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK); setPadding(2,14,2,8) }
         box.addView(movementTitle)
         if(entries.isEmpty())tag("MOVIMIENTOS","Todavía no hay movimientos.")
         entries.sortedByDescending { it.date }.forEach { tag(it.type+" · "+it.date,OwnerPayrollStore.money(it.amountCents)+" · "+it.description) }
-        val historyTitle=TextView(this).apply { text="HISTORIAL DE NÓMINA"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(0xFF123B68.toInt()); setPadding(2,14,2,8) }
+        val historyTitle=TextView(this).apply { text="HISTORIAL DE NÓMINA"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK); setPadding(2,14,2,8) }
         box.addView(historyTitle)
         if(allPayrolls.isEmpty())tag("HISTORIAL","Todavía no hay nóminas.")
         allPayrolls.forEach { tag(it.period+" · "+it.status, "Neto "+OwnerPayrollStore.money(it.netCents)) }
@@ -654,13 +654,13 @@ class PayrollActivity : Activity() {
         val content = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(14, 12, 14, 12)
-            setBackgroundColor(0xFFF4F7FB.toInt())
+            setBackgroundColor(SENE_BG)
         }
         if (reports.isEmpty()) {
             content.addView(TextView(this).apply {
                 text = "Todavía no hay reportes recibidos para este trabajador."
                 textSize = 14f
-                setTextColor(0xFF526579.toInt())
+                setTextColor(SENE_MUTED)
                 setPadding(8, 16, 8, 16)
             })
         } else {
@@ -694,8 +694,8 @@ class PayrollActivity : Activity() {
 
             fun inventoryLabel(title: String, day: String, todayLabel: Boolean) {
                 val snapshot = inventoryByDay[day]?.third
-                val bg = if (todayLabel) 0xFFDDF4E5.toInt() else 0xFFE8F1FB.toInt()
-                val fg = if (todayLabel) 0xFF176344.toInt() else 0xFF285A91.toInt()
+                val bg = if (todayLabel) 0xFFDDF4E5.toInt() else SENE_TINT
+                val fg = if (todayLabel) 0xFF176344.toInt() else GREEN_DARK
                 val card = LinearLayout(this).apply {
                     orientation = LinearLayout.VERTICAL
                     setPadding(14, 11, 14, 11)
@@ -720,7 +720,7 @@ class PayrollActivity : Activity() {
                     }
                     textSize = 13f
                     typeface = android.graphics.Typeface.DEFAULT_BOLD
-                    setTextColor(0xFF26364F.toInt())
+                    setTextColor(SENE_TEXT)
                     setPadding(0, 5, 0, 0)
                 })
                 content.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = 8 })
