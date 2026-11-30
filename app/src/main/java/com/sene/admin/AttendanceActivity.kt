@@ -67,10 +67,14 @@ class AttendanceActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val extraWorker = intent.getStringExtra("employee_id").orEmpty()
-        if (extraWorker.isNotBlank() && OwnerPayrollStore.profile(this, extraWorker) != null) {
-            detailWorkerId = extraWorker
-            mode = Mode.DETAIL
+        try {
+            val extraWorker = intent.getStringExtra("employee_id").orEmpty()
+            if (extraWorker.isNotBlank() && OwnerPayrollStore.profile(this, extraWorker) != null) {
+                detailWorkerId = extraWorker
+                mode = Mode.DETAIL
+            }
+        } catch (_: Exception) {
+            // Sin detalle: se abre el modo por defecto.
         }
         render()
     }
@@ -137,12 +141,20 @@ class AttendanceActivity : Activity() {
     // ---- Render general ----
 
     private fun render() {
+        try {
+            renderInner()
+        } catch (e: Exception) {
+            renderError(e)
+        }
+    }
+
+    private fun renderInner() {
         root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(18), dp(18), dp(28))
             setBackgroundColor(SENE_BG)
         }
-        root.addView(hero())
+        hero()
         when (mode) {
             Mode.PIN -> renderPin()
             Mode.PANEL -> renderPanel()
@@ -157,6 +169,39 @@ class AttendanceActivity : Activity() {
         setContentView(ScrollView(this).apply {
             isFillViewport = true; clipToPadding = false; addView(root)
         })
+    }
+
+    /** Pantalla de error: Asistencias nunca debe cerrar la app en silencio.
+     * Si algo falla al dibujar, se muestra el error en texto para poder
+     * reportarlo, con un botón para volver. No se llama a hero() aquí a
+     * propósito: si el fallo estuvo en el encabezado, no se puede reutilizar. */
+    private fun renderError(e: Exception) {
+        try {
+            root = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(18), dp(18), dp(18), dp(28))
+                setBackgroundColor(SENE_BG)
+            }
+            root.addView(TextView(this).apply {
+                text = "SENE / ADMIN"; textSize = 11f; letterSpacing = .14f
+                typeface = Typeface.DEFAULT_BOLD; setTextColor(SENE_MUTED)
+            })
+            root.addView(TextView(this).apply {
+                text = "ASISTENCIAS"; textSize = 25f
+                typeface = Typeface.create("sans-serif", Typeface.BOLD)
+                setTextColor(GREEN_DARK); setPadding(0, dp(7), 0, dp(5))
+            })
+            val card = card()
+            cardTitle(card, "No se pudo abrir Asistencias")
+            cardLine(card, "Error: " + (e.message ?: e.javaClass.simpleName))
+            cardLine(card, "Toma una captura de esta pantalla y mándasela al patrón.")
+            button("VOLVER") { finish() }
+            setContentView(ScrollView(this).apply {
+                isFillViewport = true; clipToPadding = false; addView(root)
+            })
+        } catch (_: Exception) {
+            finish()
+        }
     }
 
     private fun hero(): LinearLayout {
@@ -354,16 +399,21 @@ class AttendanceActivity : Activity() {
                 daysByWorker[p.id] = try { AttendanceStore.loadDay(this, p.id, panelDate) } catch (_: Exception) { null }
                 workDaysByWorker[p.id] = workDaysSet(p)
             }
-            val totals = try {
-                AttendanceStore.panelTotals(this, panelDate)
-            } catch (_: Exception) {
-                AttendanceCore.panelTotals(daysByWorker, panelDate, AttendanceStore.today(), workDaysByWorker)
-            }
             val totalsCard = card()
             cardTitle(totalsCard, "TOTALES DEL DÍA")
-            cardLine(totalsCard, "Trabajadores: ${totals.totalWorkers} · Entraron: ${totals.entered} · No entraron: ${totals.notEntered}")
-            cardLine(totalsCard, "Retardos: ${totals.late} · En curso: ${totals.inProgress} · Salieron: ${totals.exited}")
-            cardLine(totalsCard, "Faltas: ${totals.absences} · Turnos sin cerrar: ${totals.unclosedShifts} · Inconsistencias: ${totals.inconsistencies}")
+            try {
+                val totals = try {
+                    AttendanceStore.panelTotals(this, panelDate)
+                } catch (_: Exception) {
+                    AttendanceCore.panelTotals(daysByWorker, panelDate, AttendanceStore.today(), workDaysByWorker)
+                }
+                cardLine(totalsCard, "Trabajadores: ${totals.totalWorkers} · Entraron: ${totals.entered} · No entraron: ${totals.notEntered}")
+                cardLine(totalsCard, "Retardos: ${totals.late} · En curso: ${totals.inProgress} · Salieron: ${totals.exited}")
+                cardLine(totalsCard, "Faltas: ${totals.absences} · Turnos sin cerrar: ${totals.unclosedShifts} · Inconsistencias: ${totals.inconsistencies}")
+            } catch (_: Exception) {
+                cardLine(totalsCard, "Sin datos")
+                cardLine(totalsCard, "No se pudieron calcular los totales de hoy.")
+            }
 
             sectionTitle("FILTROS")
             button("Trabajador: ${if (filterWorkerId.isBlank()) "Todos" else profileName(filterWorkerId)}") {
@@ -393,16 +443,26 @@ class AttendanceActivity : Activity() {
             for (p in all) {
                 if (filterWorkerId.isNotBlank() && p.id != filterWorkerId) continue
                 val day = daysByWorker[p.id]
-                if (!passesStatusFilter(p, day)) continue
+                val passes = try { passesStatusFilter(p, day) } catch (_: Exception) { true }
+                if (!passes) continue
                 shown++
-                val card = card()
-                card.isClickable = true; card.isFocusable = true
-                card.setOnClickListener { detailWorkerId = p.id; mode = Mode.DETAIL; render() }
-                cardTitle(card, p.name)
-                cardLine(card, dayLine(p, day), bold = true)
-                val extra = dayDetailLine(day)
-                if (extra.isNotBlank()) cardLine(card, extra)
-                cardLine(card, "Toca para ver el detalle")
+                try {
+                    // Las líneas se calculan ANTES de crear la tarjeta: si algo
+                    // falla, no queda una tarjeta vacía en pantalla.
+                    val line = dayLine(p, day)
+                    val extra = dayDetailLine(day)
+                    val card = card()
+                    card.isClickable = true; card.isFocusable = true
+                    card.setOnClickListener { detailWorkerId = p.id; mode = Mode.DETAIL; render() }
+                    cardTitle(card, p.name)
+                    cardLine(card, line, bold = true)
+                    if (extra.isNotBlank()) cardLine(card, extra)
+                    cardLine(card, "Toca para ver el detalle")
+                } catch (_: Exception) {
+                    val badCard = card()
+                    cardTitle(badCard, "No se pudo cargar a ${p.name}")
+                    cardLine(badCard, "Intenta de nuevo más tarde.")
+                }
             }
             if (shown == 0) emptyCard("Sin datos", "Ningún trabajador coincide con el filtro.")
         }
