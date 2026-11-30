@@ -4,6 +4,7 @@
         android:theme="@style/Theme.AppCompat.Light.NoActionBar" android:supportsRtl="true">
         <activity android:name=".PayrollActivity" android:exported="false" />
         <activity android:name=".GuardianSettingsActivity" android:exported="false" />
+        <activity android:name=".QrReceiveActivity" android:exported="true" />
         <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
