@@ -34,7 +34,6 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private var accessGranted = false
     private var biometricFallbackShown = false
-    private var updateStatusView: TextView? = null
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SeneAdminAutoSyncScheduler.ensureScheduled(this)
@@ -681,7 +680,6 @@ class MainActivity : AppCompatActivity() {
                     setTextColor(0xFF64748B.toInt())
                     setPadding(0, dp(4), 0, 0)
                 }
-                if (label == "ACTUALIZAR") updateStatusView = detailView
                 labels.addView(detailView)
             }
             card.addView(labels, LinearLayout.LayoutParams(0, -2, 1f))
@@ -691,9 +689,6 @@ class MainActivity : AppCompatActivity() {
             root.addView(card, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
 
-        mainOption("↻", "ACTUALIZAR", autoUpdateSummary()) {
-            showAutoUpdateInfo()
-        }
         mainOption("!", "PENDIENTES") {
             showPendingReviews()
         }
@@ -710,32 +705,6 @@ class MainActivity : AppCompatActivity() {
         // Procesar lo ya recibido localmente; el Worker [SYNC] consulta
         // SERVER-SENE cada 15 minutos, sin que el dueño apriete nada.
         processServerReportEnvelopes()
-    }
-
-    private fun autoUpdateSummary(): String {
-        val reportCount = SeneAdminStore.reports(this).size
-        val pendingRequests = OwnerPayrollStore.requests(this)
-            .count { it.status == "PENDING" && it.ownerDecision.isBlank() }
-        return "Reportes recibidos: $reportCount · Solicitudes por revisar: $pendingRequests"
-    }
-
-    private fun showAutoUpdateInfo() {
-        val linked = ServerPairing.isLinked(this)
-        val lastSuccess = getSharedPreferences("sene_admin_payroll_sync", MODE_PRIVATE)
-            .getLong("last_success", 0L)
-        val nextText = if (!linked) {
-            "La conexión ahora es por QR: SENE VENTAS pasa los datos automáticamente y las actualizaciones llegan solas por esa vía."
-        } else if (lastSuccess <= 0L) {
-            "La primera revisión automática se realizará en cuanto haya conexión."
-        } else {
-            val next = lastSuccess + 15L * 60L * 1000L
-            val remaining = (next - System.currentTimeMillis()).coerceAtLeast(0L)
-            val minutes = (remaining % 3600000L) / 60000L
-            "Próxima revisión automática en $minutes min."
-        }
-        info("ACTUALIZACIÓN AUTOMÁTICA", autoUpdateSummary() + "\n\n" +
-            "SeneAdmin revisa solo las novedades de SENE VENTAS cada 15 minutos.\n" +
-            nextText + "\nNo necesitas pulsar nada para actualizar.")
     }
 
     private fun showServerReportInbox() {
@@ -859,7 +828,6 @@ class MainActivity : AppCompatActivity() {
             } finally {
                 runOnUiThread {
                     reportEnvelopeProcessing = false
-                    updateStatusView?.text = autoUpdateSummary()
                     val shouldShowResult = showReportProcessingResult
                     showReportProcessingResult = false
                     if (shouldShowResult && !isFinishing && !isDestroyed && dialogTitle != null && dialogMessage != null) {
@@ -1015,13 +983,24 @@ class MainActivity : AppCompatActivity() {
         if (ts <= 0L) "" else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
             .format(java.util.Date(ts))
 
+    /**
+     * El TUR del evento CA/CC es un id interno de VENTAS (UUID): no se
+     * muestra nunca. Solo un identificador corto y legible se muestra.
+     */
+    private fun shiftLabel(shift: String): String? {
+        val s = shift.trim()
+        if (s.isBlank() || s.length > 12) return null
+        if (s.matches(Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"))) return null
+        return s
+    }
+
     /** Detalle de una apertura (CA) para la tarjeta del tablero. */
     private fun cashOpenSub(record: org.json.JSONObject): String {
         val shift = record.optString("shift").trim()
         val whenText = cashShortDate(record.optLong("ts", 0L))
         val parts = mutableListOf<String>()
         if (whenText.isNotBlank()) parts.add("Desde $whenText")
-        if (shift.isNotBlank()) parts.add("Turno $shift")
+        shiftLabel(shift)?.let { parts.add("Turno $it") }
         parts.add("Caja inicial " + OwnerPayrollStore.money(record.optLong("initialCents", 0L)))
         return parts.joinToString(" · ")
     }
@@ -1032,7 +1011,7 @@ class MainActivity : AppCompatActivity() {
         val whenText = cashShortDate(record.optLong("ts", 0L))
         val parts = mutableListOf<String>()
         if (whenText.isNotBlank()) parts.add(whenText)
-        if (shift.isNotBlank()) parts.add("Turno $shift")
+        shiftLabel(shift)?.let { parts.add("Turno $it") }
         parts.add("Esperada " + OwnerPayrollStore.money(record.optLong("expectedCents", 0L)))
         if (record.has("countedCents")) {
             parts.add("Contada " + OwnerPayrollStore.money(record.optLong("countedCents", 0L)))
@@ -1073,7 +1052,7 @@ class MainActivity : AppCompatActivity() {
             records.forEach { record ->
                 val whenText = cashFullDate(record.optLong("ts", 0L))
                 val shift = record.optString("shift").trim()
-                val shiftText = if (shift.isBlank()) "" else "\nTurno: $shift"
+                val shiftText = shiftLabel(shift)?.let { "\nTurno: $it" } ?: ""
                 when (record.optString("kind")) {
                     "CA" -> addLabel(content, "APERTURA · $whenText",
                         "Caja inicial: " + OwnerPayrollStore.money(record.optLong("initialCents", 0L)) + shiftText,
