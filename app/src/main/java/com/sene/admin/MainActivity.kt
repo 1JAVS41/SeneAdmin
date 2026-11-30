@@ -543,6 +543,25 @@ class MainActivity : AppCompatActivity() {
                 else if (payrollPeriods.size == 1) "Periodo ${payrollPeriods.first()}"
                 else "Nómina vigente")
         )
+        // Turno actual según el log de caja [SYNC] (CA/CC): si el último
+        // movimiento es una apertura sin cierre posterior, el turno está
+        // abierto; si es un cierre, está cerrado. Sin registros no se
+        // muestra nada: nunca se inventa un turno. Toca la tarjeta para
+        // ver el historial de caja.
+        val lastCash = cashLogRecords().lastOrNull()
+        if (lastCash != null) {
+            val turnoCard = when (lastCash.optString("kind")) {
+                "CA" -> dashboardCard("TURNO", "Turno abierto", cashOpenSub(lastCash))
+                "CC" -> dashboardCard("TURNO", "Turno cerrado", cashCloseSub(lastCash))
+                else -> null
+            }
+            if (turnoCard != null) {
+                turnoCard.isClickable = true
+                turnoCard.isFocusable = true
+                turnoCard.setOnClickListener { showCashHistory() }
+                dashboard.addView(turnoCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
+            }
+        }
         dashboard.addView(TextView(this).apply {
             text = "ACCIONES RÁPIDAS"
             textSize = 14f; typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
@@ -677,6 +696,9 @@ class MainActivity : AppCompatActivity() {
         }
         mainOption("!", "PENDIENTES") {
             showPendingReviews()
+        }
+        mainOption("▤", "CAJA", cashOptionDetail()) {
+            showCashHistory()
         }
         mainOption("⚙", "AJUSTES") {
             showSettings()
@@ -973,6 +995,108 @@ class MainActivity : AppCompatActivity() {
             }
         }
         AlertDialog.Builder(this).setTitle("PRODUCTOS DAÑADOS")
+            .setView(ScrollView(this).apply { addView(content) })
+            .setPositiveButton("CERRAR", null).show()
+    }
+
+    /** Movimientos de caja [SYNC] (CA/CC) en orden de llegada, solo datos recibidos. */
+    private fun cashLogRecords(): List<org.json.JSONObject> {
+        return try {
+            val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_CASH)
+            (0 until log.length()).mapNotNull { log.optJSONObject(it) }
+        } catch (_: Exception) { emptyList() }
+    }
+
+    private fun cashShortDate(ts: Long): String =
+        if (ts <= 0L) "" else java.text.SimpleDateFormat("d MMM, HH:mm", Locale("es", "MX"))
+            .format(java.util.Date(ts))
+
+    private fun cashFullDate(ts: Long): String =
+        if (ts <= 0L) "" else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+            .format(java.util.Date(ts))
+
+    /** Detalle de una apertura (CA) para la tarjeta del tablero. */
+    private fun cashOpenSub(record: org.json.JSONObject): String {
+        val shift = record.optString("shift").trim()
+        val whenText = cashShortDate(record.optLong("ts", 0L))
+        val parts = mutableListOf<String>()
+        if (whenText.isNotBlank()) parts.add("Desde $whenText")
+        if (shift.isNotBlank()) parts.add("Turno $shift")
+        parts.add("Caja inicial " + OwnerPayrollStore.money(record.optLong("initialCents", 0L)))
+        return parts.joinToString(" · ")
+    }
+
+    /** Detalle de un cierre (CC) para la tarjeta del tablero. */
+    private fun cashCloseSub(record: org.json.JSONObject): String {
+        val shift = record.optString("shift").trim()
+        val whenText = cashShortDate(record.optLong("ts", 0L))
+        val parts = mutableListOf<String>()
+        if (whenText.isNotBlank()) parts.add(whenText)
+        if (shift.isNotBlank()) parts.add("Turno $shift")
+        parts.add("Esperada " + OwnerPayrollStore.money(record.optLong("expectedCents", 0L)))
+        if (record.has("countedCents")) {
+            parts.add("Contada " + OwnerPayrollStore.money(record.optLong("countedCents", 0L)))
+            if (record.has("differenceCents")) {
+                val diff = record.optLong("differenceCents", 0L)
+                parts.add("Diferencia " + (if (diff > 0) "+" else "") + OwnerPayrollStore.money(diff))
+            }
+        }
+        return parts.joinToString(" · ")
+    }
+
+    /** Resumen corto del turno para la opción CAJA. */
+    private fun cashOptionDetail(): String {
+        val last = cashLogRecords().lastOrNull() ?: return "Sin movimientos de caja"
+        val whenText = cashShortDate(last.optLong("ts", 0L))
+        return when (last.optString("kind")) {
+            "CA" -> "Turno abierto" + if (whenText.isBlank()) "" else " desde $whenText"
+            "CC" -> "Turno cerrado" + if (whenText.isBlank()) "" else " · $whenText"
+            else -> "Sin movimientos de caja"
+        }
+    }
+
+    /**
+     * Historial de caja [SYNC]: aperturas (CA) y cierres (CC) del log, de lo
+     * más reciente a lo más antiguo. Solo datos recibidos; sin registros se
+     * dice que no hay movimientos, no se inventa nada.
+     */
+    private fun showCashHistory() {
+        val records = cashLogRecords().reversed()
+        val content = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(14, 12, 14, 12)
+            setBackgroundColor(SENE_BG)
+        }
+        if (records.isEmpty()) {
+            addLabel(content, "ESTADO", "No hay movimientos de caja registrados.", 0xFFDDF4E5.toInt())
+        } else {
+            records.forEach { record ->
+                val whenText = cashFullDate(record.optLong("ts", 0L))
+                val shift = record.optString("shift").trim()
+                val shiftText = if (shift.isBlank()) "" else "\nTurno: $shift"
+                when (record.optString("kind")) {
+                    "CA" -> addLabel(content, "APERTURA · $whenText",
+                        "Caja inicial: " + OwnerPayrollStore.money(record.optLong("initialCents", 0L)) + shiftText,
+                        0xFFDDF4E5.toInt())
+                    "CC" -> {
+                        val detail = buildString {
+                            append("Esperada: ").append(OwnerPayrollStore.money(record.optLong("expectedCents", 0L)))
+                            if (record.has("countedCents")) {
+                                append("\nContada: ").append(OwnerPayrollStore.money(record.optLong("countedCents", 0L)))
+                                if (record.has("differenceCents")) {
+                                    val diff = record.optLong("differenceCents", 0L)
+                                    append("\nDiferencia: ").append(if (diff > 0) "+" else "").append(OwnerPayrollStore.money(diff))
+                                }
+                            }
+                            append(shiftText)
+                        }
+                        addLabel(content, "CIERRE · $whenText", detail, 0xFFFFE8E5.toInt())
+                    }
+                    else -> Unit
+                }
+            }
+        }
+        AlertDialog.Builder(this).setTitle("CAJA")
             .setView(ScrollView(this).apply { addView(content) })
             .setPositiveButton("CERRAR", null).show()
     }
