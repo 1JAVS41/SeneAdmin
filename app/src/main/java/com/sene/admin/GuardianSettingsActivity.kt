@@ -4,21 +4,24 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.text.InputType
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-/** Configuración local y envío manual con consentimiento explícito del propietario. */
+/**
+ * Configuración local y envío manual con consentimiento explícito del propietario.
+ *
+ * La conexión (identificador y token) llega sola por el QR desde SENE VENTAS
+ * ("PASAR A SENEADMIN"); aquí no se escribe nada. Solo se muestra si hay
+ * conexión y se maneja el consentimiento y el envío.
+ */
 class GuardianSettingsActivity : Activity() {
-    private lateinit var installation: EditText
-    private lateinit var token: EditText
     private lateinit var consent: CheckBox
+    private lateinit var state: TextView
     private lateinit var status: TextView
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -45,23 +48,13 @@ class GuardianSettingsActivity : Activity() {
             setTextColor(SENE_MUTED)
             setPadding(0, dp(8), 0, dp(16))
         })
-        installation = EditText(this).apply {
-            hint = "Identificador de instalación (installationId)"
-            setSingleLine(true)
+        state = TextView(this).apply {
+            textSize = 15f
+            setTypeface(null, android.graphics.Typeface.BOLD)
             setTextColor(SENE_TEXT)
-            setPadding(dp(15), dp(13), dp(15), dp(13))
-            background = rounded(-1, 14, SENE_BORDER)
+            setPadding(0, 0, 0, dp(12))
         }
-        root.addView(installation)
-        token = EditText(this).apply {
-            hint = "Token de ingestión (ingestToken)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-            setTextColor(SENE_TEXT)
-            setPadding(dp(15), dp(13), dp(15), dp(13))
-            background = rounded(-1, 14, SENE_BORDER)
-        }
-        root.addView(token)
+        root.addView(state)
         consent = CheckBox(this).apply {
             text = "Autorizo a SENE GUARDIÁN a enviar el resumen agregado de inventario de este dispositivo."
             textSize = 14f
@@ -84,13 +77,12 @@ class GuardianSettingsActivity : Activity() {
         root.addView(save)
         save.setOnClickListener {
             try {
-                val enteredToken = token.text.toString().trim()
-                if (enteredToken.isNotEmpty()) {
-                    GuardianConfigStore.save(this, installation.text.toString().trim(), enteredToken, consent.isChecked)
-                    token.text?.clear()
-                } else {
-                    GuardianConfigStore.updateConsent(this, consent.isChecked)
+                // La conexión llega por QR; aquí solo se guarda el consentimiento.
+                if (GuardianConfigStore.read(this) == null) {
+                    status.text = "Todavía no hay conexión de GUARDIÁN. Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN."
+                    return@setOnClickListener
                 }
+                GuardianConfigStore.updateConsent(this, consent.isChecked)
                 if (consent.isChecked) GuardianAutoSyncScheduler.ensureScheduled(this)
                 else GuardianAutoSyncScheduler.cancel(this)
                 status.text = if (consent.isChecked) "Configuración protegida. El envío automático cada 2 horas está autorizado." else
@@ -114,7 +106,7 @@ class GuardianSettingsActivity : Activity() {
         send.setOnClickListener {
             val config = GuardianConfigStore.read(this)
             if (config == null) {
-                status.text = "Primero guarda el identificador y el token de esta instalación."
+                status.text = "Todavía no hay conexión de GUARDIÁN. Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN."
                 return@setOnClickListener
             }
             if (!config.consent || !consent.isChecked) {
@@ -155,17 +147,19 @@ class GuardianSettingsActivity : Activity() {
                     GuardianConfigStore.clear(this)
                     GuardianSyncState.clear(this)
                     GuardianAutoSyncScheduler.cancel(this)
-                    installation.text?.clear()
-                    token.text?.clear()
                     consent.isChecked = false
+                    state.text = "Estado: Sin conectar"
                     status.text = "GUARDIÁN desactivado en este dispositivo."
                 }.show()
         }
 
         GuardianConfigStore.read(this)?.let {
-            installation.setText(it.installationId)
             consent.isChecked = it.consent
+            state.text = "Estado: Conectado"
             status.text = if (it.consent) "Configuración protegida y consentimiento activo." else "Configuración protegida; consentimiento desactivado."
+        } ?: run {
+            state.text = "Estado: Sin conectar"
+            status.text = "Sin conexión. Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN para conectar GUARDIÁN."
         }
         setContentView(ScrollView(this).apply {
             addView(root, ViewGroup.LayoutParams(-1, -2))
