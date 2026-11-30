@@ -21,11 +21,10 @@ import android.widget.Toast
  * (paquete com.sene.ventas, verificado con callingActivity, que solo
  * existe cuando se abre con startActivityForResult).
  *
- * Clave compartida: OwnerKeyStore solo guarda una clave y no la reemplaza
- * si ya hay otra distinta (hay que volver a vincular para cambiarla). Si
- * SeneAdmin ya tiene otra clave, se guarda solo la configuración de
- * GUARDIÁN y se le avisa al usuario; los reportes cifrados con la clave
- * anterior no se ven afectados.
+ * Clave compartida: si SeneAdmin ya tenía otra clave distinta, la nueva que
+ * llega por este intent verificado SÍ se guarda (OwnerKeyStore.saveFromVerifiedIntent)
+ * y la anterior se conserva en el historial, así los reportes cifrados con la
+ * clave anterior se siguen pudiendo leer.
  */
 class QrReceiveActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
@@ -55,7 +54,7 @@ class QrReceiveActivity : Activity() {
         val lines = mutableListOf<String>()
         var guardianSaved = false
         var keySaved = false
-        var keyAlreadyDifferent = false
+        var keyReplaced = false
         try {
             val existing = GuardianConfigStore.read(this)
             // Se conserva el consentimiento que ya tenía; si no había ninguno,
@@ -68,9 +67,12 @@ class QrReceiveActivity : Activity() {
             lines.add("No se pudo guardar la configuración de GUARDIÁN: " + (e.message ?: "error"))
         }
         try {
-            val hadKey = OwnerKeyStore.hasKey(this)
-            keySaved = OwnerKeyStore.save(this, sharedKey)
-            if (!keySaved && hadKey) keyAlreadyDifferent = true
+            // Este intent ya está verificado (solo lo envía SENE VENTAS), así que
+            // la clave nueva sí reemplaza a la anterior y la anterior se conserva
+            // en el historial para seguir leyendo los reportes viejos.
+            val previousKey = OwnerKeyStore.read(this)
+            keySaved = OwnerKeyStore.saveFromVerifiedIntent(this, sharedKey)
+            keyReplaced = keySaved && !previousKey.isNullOrBlank() && previousKey != sharedKey
         } catch (_: Exception) {
             keySaved = false
         }
@@ -91,12 +93,10 @@ class QrReceiveActivity : Activity() {
             lines.add(0, "✓ Conexión de GUARDIÁN guardada (identificador y token).")
         }
         if (keySaved) {
-            lines.add("✓ Clave compartida guardada.")
-        } else if (keyAlreadyDifferent) {
-            lines.add("SeneAdmin ya tenía otra clave guardada y no se cambió. " +
-                "La conexión de GUARDIÁN sí quedó guardada, pero los reportes " +
-                "nuevos no se van a poder leer hasta que vincules de nuevo " +
-                "con la misma clave en SENE VENTAS y SeneAdmin.")
+            lines.add(if (keyReplaced)
+                "✓ Clave compartida actualizada. La clave anterior se conserva para seguir leyendo los reportes históricos."
+            else
+                "✓ Clave compartida guardada.")
         } else {
             lines.add("La clave compartida no se pudo guardar.")
         }

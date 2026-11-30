@@ -4,26 +4,40 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
-import android.text.InputType
 import android.view.ViewGroup
 import android.widget.Button
 import android.widget.CheckBox
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 
-/** Configuración local y envío manual con consentimiento explícito del propietario. */
+/**
+ * Configuración local y envío manual con consentimiento explícito del propietario.
+ *
+ * La conexión (identificador y token) ya no se escribe a mano: llega sola con el
+ * QR desde SENE VENTAS ("PASAR A SENEADMIN"). Aquí solo se ve el estado y se
+ * guarda el consentimiento.
+ */
 class GuardianSettingsActivity : Activity() {
-    private lateinit var installation: EditText
-    private lateinit var token: EditText
     private lateinit var consent: CheckBox
     private lateinit var status: TextView
 
     private fun dp(v: Int) = (v * resources.displayMetrics.density + 0.5f).toInt()
     private fun rounded(color: Int, radius: Int, stroke: Int = 0) =
         android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat(); if (stroke != 0) setStroke(dp(1), stroke) }
+
+    private fun noConnectionMessage() =
+        "Aún no hay conexión. Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN."
+
+    private fun refreshStatus() {
+        val config = GuardianConfigStore.read(this)
+        status.text = when {
+            config == null -> "Sin configurar. " + noConnectionMessage()
+            !config.consent -> "Consentimiento desactivado"
+            else -> "Conectado · Consentimiento activo."
+        }
+    }
 
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -45,23 +59,6 @@ class GuardianSettingsActivity : Activity() {
             setTextColor(SENE_MUTED)
             setPadding(0, dp(8), 0, dp(16))
         })
-        installation = EditText(this).apply {
-            hint = "Identificador de instalación (installationId)"
-            setSingleLine(true)
-            setTextColor(SENE_TEXT)
-            setPadding(dp(15), dp(13), dp(15), dp(13))
-            background = rounded(-1, 14, SENE_BORDER)
-        }
-        root.addView(installation)
-        token = EditText(this).apply {
-            hint = "Token de ingestión (ingestToken)"
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setSingleLine(true)
-            setTextColor(SENE_TEXT)
-            setPadding(dp(15), dp(13), dp(15), dp(13))
-            background = rounded(-1, 14, SENE_BORDER)
-        }
-        root.addView(token)
         consent = CheckBox(this).apply {
             text = "Autorizo a SENE GUARDIÁN a enviar el resumen agregado de inventario de este dispositivo."
             textSize = 14f
@@ -84,20 +81,16 @@ class GuardianSettingsActivity : Activity() {
         root.addView(save)
         save.setOnClickListener {
             try {
-                val enteredToken = token.text.toString().trim()
-                if (enteredToken.isNotEmpty()) {
-                    GuardianConfigStore.save(this, installation.text.toString().trim(), enteredToken, consent.isChecked)
-                    token.text?.clear()
-                } else {
-                    GuardianConfigStore.updateConsent(this, consent.isChecked)
-                }
+                // La conexión ya no se escribe aquí: solo se guarda el consentimiento.
+                // Si aún no hay conexión, updateConsent lo indica con el mensaje del QR.
+                GuardianConfigStore.updateConsent(this, consent.isChecked)
                 if (consent.isChecked) GuardianAutoSyncScheduler.ensureScheduled(this)
                 else GuardianAutoSyncScheduler.cancel(this)
                 status.text = if (consent.isChecked) "Configuración protegida. El envío automático cada 2 horas está autorizado." else
                     "Configuración protegida. El envío está desactivado porque no hay consentimiento."
                 Toast.makeText(this, "Configuración guardada de forma cifrada.", Toast.LENGTH_SHORT).show()
             } catch (e: Exception) {
-                status.text = e.message ?: "No se pudo guardar la configuración."
+                status.text = e.message ?: noConnectionMessage()
             }
         }
 
@@ -114,7 +107,7 @@ class GuardianSettingsActivity : Activity() {
         send.setOnClickListener {
             val config = GuardianConfigStore.read(this)
             if (config == null) {
-                status.text = "Primero guarda el identificador y el token de esta instalación."
+                status.text = noConnectionMessage()
                 return@setOnClickListener
             }
             if (!config.consent || !consent.isChecked) {
@@ -155,18 +148,15 @@ class GuardianSettingsActivity : Activity() {
                     GuardianConfigStore.clear(this)
                     GuardianSyncState.clear(this)
                     GuardianAutoSyncScheduler.cancel(this)
-                    installation.text?.clear()
-                    token.text?.clear()
                     consent.isChecked = false
                     status.text = "GUARDIÁN desactivado en este dispositivo."
                 }.show()
         }
 
         GuardianConfigStore.read(this)?.let {
-            installation.setText(it.installationId)
             consent.isChecked = it.consent
-            status.text = if (it.consent) "Configuración protegida y consentimiento activo." else "Configuración protegida; consentimiento desactivado."
         }
+        refreshStatus()
         setContentView(ScrollView(this).apply {
             addView(root, ViewGroup.LayoutParams(-1, -2))
         })
