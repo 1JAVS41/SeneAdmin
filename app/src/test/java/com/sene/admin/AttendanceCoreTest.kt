@@ -423,6 +423,40 @@ class AttendanceCoreTest {
             AttendanceCore.legacyDayStatus(finalizedShort.shifts))
     }
 
+    // Resumen mensual (referencia del dueño): días, horas, adicionales, faltas, cierres.
+    @Test
+    fun testMonthSummaryCountsDaysHoursOvertimeAbsencesAndEarlyExits() {
+        val expectedPerDay = 9L * 3600000L
+        // Lunes 2026-11-30: 08:00–18:00 = 10 h (1 h adicional).
+        var monday = inAt(null, "2026-11-30", "08:00").day
+        monday = outAt(monday, "2026-11-30", "18:00").day
+        monday = AttendanceCore.finalizeDay(monday, schedule)!!
+        // Martes 2026-12-01: 08:00–15:00 = 7 h, cierre anticipado.
+        var tuesday = inAt(null, "2026-12-01", "08:00", "E3").day
+        tuesday = outAt(tuesday, "2026-12-01", "15:00", "E4").day
+        tuesday = AttendanceCore.finalizeDay(tuesday, schedule)!!
+        // Miércoles 2026-12-02: sin registro (falta, día laboral pasado).
+        val days = mapOf("2026-11-30" to monday, "2026-12-01" to tuesday)
+        val summary = AttendanceCore.monthSummary(
+            days, "2026-11-30", "2026-12-02", workDays, "2026-12-03", expectedPerDay
+        )
+        assertEquals(2, summary.workedDays)
+        assertEquals(2, summary.shifts)
+        assertEquals(17L * 3600000L, summary.hoursMillis)
+        assertEquals(1L * 3600000L, summary.overtimeMillis)
+        assertEquals(1, summary.absenceCount)
+        assertEquals(1, summary.earlyExitDays)
+        assertEquals(0, summary.incompleteDays)
+    }
+
+    @Test
+    fun testShiftDisplayLabel() {
+        assertEquals("ÚNICO TURNO", AttendanceCore.shiftDisplayLabel(0, 1))
+        assertEquals("PRIMER TURNO", AttendanceCore.shiftDisplayLabel(0, 2))
+        assertEquals("SEGUNDO TURNO", AttendanceCore.shiftDisplayLabel(1, 2))
+        assertEquals("TURNO 3", AttendanceCore.shiftDisplayLabel(2, 3))
+    }
+
     // Extra: la traducción de estados al JSON antiguo y de vuelta no pierde información.
     @Test
     fun testLegacyStatusRoundTrip() {

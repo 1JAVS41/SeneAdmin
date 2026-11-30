@@ -74,6 +74,18 @@ interface SeneSyncBackend {
      * quedan liquidados con este pago: no se vuelven a descontar.
      */
     fun recordPayrollPayment(event: SyncEvent, employeeId: String, period: String, netCents: Long): Boolean
+
+    /**
+     * TR: crea o actualiza el perfil del trabajador en OwnerPayrollStore.
+     * El teléfono y el puesto pueden venir vacíos (son opcionales en el
+     * formulario de VENTAS). Es idempotente: aplicar el mismo perfil dos
+     * veces deja los mismos datos.
+     */
+    fun recordWorkerProfile(
+        event: SyncEvent, employeeId: String, name: String, phone: String?,
+        salaryCents: Long, payDay: String, workDays: String, hours: Int,
+        createdAt: String, position: String?
+    ): Boolean
 }
 
 /** IDs de evento ya aplicados, guardados de forma persistente. */
@@ -169,6 +181,13 @@ object SeneSyncApplier {
                 "CO" -> applyConsumption(event, backend)
                 "NP" -> backend.recordPayrollPayment(
                     event, event.field("EMP")!!, event.field("PER")!!, event.money("NET") ?: 0L
+                )
+                "TR" -> backend.recordWorkerProfile(
+                    event, event.field("EMP")!!, event.field("NOM")!!,
+                    event.field("TEL"), event.money("SUE") ?: 0L,
+                    event.field("DIA")!!, event.field("DLAB")!!,
+                    event.intField("HOR") ?: 0, event.field("FCH")!!,
+                    event.field("PUE")
                 )
                 else -> false
             }

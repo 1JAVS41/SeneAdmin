@@ -29,7 +29,10 @@ import java.util.Locale
  *   "PIN incorrecto" (sin decir de quién era).
  * - PANEL (patrón, modo por defecto al abrir desde el tablero): totales del
  *   día, filtros y lista de trabajadores con su estado de ese día.
- * - DETAIL: historial de 30 días + resumen semanal de un trabajador.
+ * - DETAIL: historial del mes + resumen mensual de un trabajador
+ *   (referencia del dueño: encabezado con puesto y sueldo, selector de
+ *   mes, tabla por día con dos turnos y total del día, leyenda de estados
+ *   e impacto en nómina).
  *   El trabajador con su PIN solo ve SU historial ([AttendanceCore.canView]).
  * - REGISTER: estado actual del trabajador y botón ENTRADA o SALIDA según
  *   tenga turno abierto (hora real System.currentTimeMillis(), nunca a mano).
@@ -54,6 +57,7 @@ class AttendanceActivity : Activity() {
     private var filterWorkerId = "" // "" = todos
     private var filterStatus = "Todos"
     private var detailWorkerId = ""
+    private var detailMonth = "" // mes del detalle, "yyyy-MM"
     private var correctShiftId = ""
     private var correctDate = ""
     private var reportText = ""
@@ -61,7 +65,6 @@ class AttendanceActivity : Activity() {
     private var reportEnd = ""
     private var reportWorkerId = ""
     private var reportRange = "Semana"
-    private var syncRunning = false
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -227,7 +230,7 @@ class AttendanceActivity : Activity() {
             text = when (mode) {
                 Mode.PIN -> "Introduce tu PIN para registrar entrada o salida."
                 Mode.PANEL -> "Panel del patrón: quién entró, quién falta y turnos sin cerrar."
-                Mode.DETAIL -> "Historial y resumen del trabajador."
+                Mode.DETAIL -> "Historial mensual y resumen del trabajador."
                 Mode.REGISTER -> "Registra tu entrada o salida con la hora actual."
                 Mode.CONFIG -> "Horario y PIN del trabajador."
                 Mode.EXCEPTION -> "Permiso o vacaciones."
@@ -468,7 +471,6 @@ class AttendanceActivity : Activity() {
         }
 
         button("REGISTRAR ENTRADA / SALIDA", primary = true) { mode = Mode.PIN; render() }
-        button("SINCRONIZAR") { syncNow() }
         button("REPORTE") { startReport() }
     }
 
@@ -527,20 +529,52 @@ class AttendanceActivity : Activity() {
         return parts.joinToString(" · ")
     }
 
-    private fun syncNow() {
-        if (syncRunning) { toast("La sincronización ya está en curso."); return }
-        syncRunning = true
-        toast("Sincronizando…")
-        SeneSyncReceiver.syncNow(this) { result ->
-            runOnUiThread {
-                syncRunning = false
-                toast(result.message.ifBlank { "Sin datos" })
-                if (!isFinishing && !isDestroyed) render()
-            }
-        }
+    // ---- Detalle del trabajador ----
+
+    /** Estado corto de un turno para la tabla (leyenda de la referencia). */
+    private fun shortStatus(status: String): String = when (status) {
+        AttendanceCore.SHIFT_COMPLETADA -> "Completada"
+        AttendanceCore.SHIFT_EN_CURSO -> "En curso"
+        AttendanceCore.SHIFT_SALIDA_ANTICIPADA -> "Cierre anticipado"
+        AttendanceCore.SHIFT_CERRADA_POR_PATRON -> "Completada"
+        AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA -> "Sin registro"
+        else -> AttendanceCore.statusLabel(status)
     }
 
-    // ---- Detalle del trabajador ----
+    /** "2026-11" -> "Noviembre 2026". */
+    private fun monthLabel(month: String): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM", Locale.US).parse(month) ?: return month
+            SimpleDateFormat("MMMM yyyy", Locale("es", "MX")).format(parsed)
+                .replaceFirstChar { it.uppercaseChar() }
+        } catch (_: Exception) { month }
+    }
+
+    /** Mueve el mes "yyyy-MM" delta meses. */
+    private fun shiftMonth(month: String, delta: Int): String {
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM", Locale.US).parse(month) ?: return month
+            val cal = Calendar.getInstance().apply { time = parsed; add(Calendar.MONTH, delta) }
+            SimpleDateFormat("yyyy-MM", Locale.US).format(cal.time)
+        } catch (_: Exception) { month }
+    }
+
+    /** Primer y último día del mes "yyyy-MM". */
+    private fun monthRange(month: String): Pair<String, String> {
+        val start = "$month-01"
+        return start to prevDay("${shiftMonth(month, 1)}-01")
+    }
+
+    /** Fecha de ingreso legible ("2026-11-30" -> "30/11/2026"). */
+    private fun prettyIngreso(raw: String): String {
+        val value = raw.trim()
+        if (value.isBlank()) return "Sin datos"
+        return try {
+            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(value.substring(0, 10))
+                ?: return value
+            SimpleDateFormat("dd/MM/yyyy", Locale.US).format(parsed)
+        } catch (_: Exception) { value }
+    }
 
     private fun renderDetail() {
         val targetId = detailWorkerId
@@ -556,37 +590,70 @@ class AttendanceActivity : Activity() {
             backButton()
             return
         }
+        if (detailMonth.isBlank()) detailMonth = AttendanceStore.today().substring(0, 7)
+        val (monthStart, monthEnd) = monthRange(detailMonth)
+
         sectionTitle("TRABAJADOR")
         val headCard = card()
         cardTitle(headCard, profile.name)
+        val empLabel = if (profile.id.length <= 6) "#${profile.id} · " else ""
+        cardLine(headCard, empLabel + profile.puesto.ifBlank { "Sin puesto" }, bold = true)
+        cardLine(headCard, "Sueldo: ${OwnerPayrollStore.money(profile.weeklySalaryCents)} semanal · ✓ Activa")
+        cardLine(headCard, "Ingreso: ${prettyIngreso(profile.createdAt)} · Días: ${profile.workDays.ifBlank { "Sin datos" }} · Jornada: ${if (profile.hours > 0) "${profile.hours} h" else "Sin datos"}")
         val schedule = try { AttendanceStore.schedule(this, targetId, profile.hours.coerceIn(1, 24)) } catch (_: Exception) { null }
         cardLine(headCard, "Horario: ${schedule?.entryHour ?: "Sin datos"} – ${schedule?.exitHour ?: "Sin datos"}" +
             if (schedule != null && schedule.toleranceMin > 0) " · Tolerancia ${schedule.toleranceMin} min" else "")
-        cardLine(headCard, "Días: ${profile.workDays.ifBlank { "Sin datos" }} · Jornada: ${if (profile.hours > 0) "${profile.hours} h" else "Sin datos"}")
 
-        // Resumen de la semana actual (lunes a domingo de hoy).
-        val today = AttendanceStore.today()
-        val weekStart = weekMonday(today)
-        val weekEnd = addDays(weekStart, 6)
-        val summary = try { AttendanceStore.periodSummary(this, targetId, weekStart, weekEnd) } catch (_: Exception) { null }
-        sectionTitle("RESUMEN DE LA SEMANA ($weekStart A $weekEnd)")
+        // Selector de mes (referencia del dueño).
+        sectionTitle("MES: ${monthLabel(detailMonth)}")
+        val monthRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun monthNavButton(label: String, action: () -> Unit) {
+            monthRow.addView(Button(this).apply {
+                text = label; setTextColor(GREEN_DARK)
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(-1); cornerRadius = dp(12).toFloat()
+                    setStroke(dp(1), SENE_BORDER)
+                }
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
+        }
+        monthNavButton("‹") { detailMonth = shiftMonth(detailMonth, -1); render() }
+        monthNavButton("ESTE MES") { detailMonth = AttendanceStore.today().substring(0, 7); render() }
+        monthNavButton("›") { detailMonth = shiftMonth(detailMonth, 1); render() }
+        root.addView(monthRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+        button("ACTUALIZAR") { render() }
+        button("VER HISTORIAL") { startReport(targetId) }
+        button("NÓMINA") {
+            startActivity(Intent(this, PayrollActivity::class.java).apply {
+                putExtra("profile_id", targetId)
+            })
+        }
+
+        // Resumen del mes (referencia del dueño).
+        val summary = try { AttendanceStore.monthSummary(this, targetId, monthStart, monthEnd) } catch (_: Exception) { null }
+        sectionTitle("RESUMEN DEL MES")
         val sumCard = card()
         if (summary == null) {
             cardLine(sumCard, "Sin datos")
         } else {
-            cardLine(sumCard, "Días trabajados: ${summary.workedDays} · Turnos: ${summary.shifts} · Horas: ${hoursText(summary.hoursMillis)}")
-            cardLine(sumCard, "Retardos: ${summary.lateCount} · Faltas: ${summary.absenceCount} · Días incompletos: ${summary.incompleteDays}")
+            cardLine(sumCard, "Días asistidos: ${summary.workedDays}")
+            cardLine(sumCard, "Horas trabajadas: ${hoursText(summary.hoursMillis)}")
+            cardLine(sumCard, "Horas adicionales: ${hoursText(summary.overtimeMillis)}")
+            cardLine(sumCard, "Faltas: ${summary.absenceCount}")
+            cardLine(sumCard, "Cierres anticipados: ${summary.earlyExitDays}")
+            if (summary.lateCount > 0) cardLine(sumCard, "Retardos: ${summary.lateCount}")
             if (summary.permissionDays > 0 || summary.vacationDays > 0) {
                 cardLine(sumCard, "Permisos: ${summary.permissionDays} · Vacaciones: ${summary.vacationDays}")
             }
         }
 
-        // Historial de los últimos 30 días.
-        sectionTitle("HISTORIAL · ÚLTIMOS 30 DÍAS")
+        // Tabla por día con dos turnos y total del día (referencia del dueño).
+        sectionTitle("ASISTENCIAS · ${monthLabel(detailMonth).uppercase(Locale.ROOT)}")
         val days = try { AttendanceStore.loadDays(this, targetId) } catch (_: Exception) { emptyMap<String, AttendanceCore.DayRecord>() }
         var shown = 0
-        var date = today
-        repeat(30) {
+        var date = monthEnd
+        while (date >= monthStart && date.isNotBlank()) {
             val day = days[date]
             if (day != null && (day.shifts.isNotEmpty() || day.exception.isNotBlank())) {
                 shown++
@@ -594,10 +661,12 @@ class AttendanceActivity : Activity() {
                 cardTitle(card, prettyDate(date), size = 14f)
                 if (day.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(card, "Permiso" + motiveSuffix(day.exceptionMotive), bold = true)
                 if (day.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(card, "Vacaciones" + motiveSuffix(day.exceptionMotive), bold = true)
-                for (shift in day.shifts) {
+                val shifts = day.shifts
+                for ((index, shift) in shifts.withIndex()) {
                     val inHour = AttendanceCore.displayInHour(shift)
                     val outHour = AttendanceCore.displayOutHour(shift)
-                    var line = "$inHour – $outHour · ${AttendanceCore.statusLabel(shift.status)}"
+                    val time = if (shift.inTs > 0L && shift.outTs > 0L) hoursText(shift.outTs - shift.inTs) else "—"
+                    var line = "${AttendanceCore.shiftDisplayLabel(index, shifts.size)} · $inHour – $outHour · $time · ${shortStatus(shift.status)}"
                     if (shift.late) line += " · Retardo ${shift.lateMinutes} min"
                     if (shift.corrected) line += " · Corregido"
                     if (shift.inconsistent) line += " · Inconsistencia"
@@ -609,10 +678,29 @@ class AttendanceActivity : Activity() {
                         }
                     }
                 }
+                val total = AttendanceCore.workedMillis(day)
+                val partial = shifts.any { it.status == AttendanceCore.SHIFT_EN_CURSO }
+                cardLine(card, "Total del día: ${hoursText(total)}" + if (partial) " (parcial)" else "", bold = true)
             }
             date = prevDay(date)
         }
-        if (shown == 0) emptyCard("Sin datos", "Sin registros en los últimos 30 días.")
+        if (shown == 0) emptyCard("Sin datos", "Sin registros en ${monthLabel(detailMonth)}.")
+
+        // Leyenda de estados (referencia del dueño).
+        sectionTitle("LEYENDA DE ESTADOS")
+        val legendCard = card()
+        cardLine(legendCard, "✓ Completada")
+        cardLine(legendCard, "◷ En curso")
+        cardLine(legendCard, "! Cierre anticipado")
+        cardLine(legendCard, "– Sin registro")
+
+        // Impacto en nómina (reglas de la referencia del dueño).
+        sectionTitle("IMPACTO EN NÓMINA")
+        val impactCard = card()
+        cardLine(impactCard, "✓ Horas adicionales se pagan al mismo valor por hora.")
+        cardLine(impactCard, "✓ Un cierre anticipado genera solo una deducción diaria.")
+        cardLine(impactCard, "✓ Un segundo turno puede compensar horas faltantes.")
+        cardLine(impactCard, "✓ Una nómina ya pagada no se recalcula.")
 
         if (isPatron) {
             button("CONFIGURAR HORARIO Y PIN") { mode = Mode.CONFIG; render() }
@@ -928,12 +1016,12 @@ class AttendanceActivity : Activity() {
 
     // ---- Reporte ----
 
-    private fun startReport() {
+    private fun startReport(workerId: String = "") {
         reportRange = "Semana"
         val today = AttendanceStore.today()
         reportStart = weekMonday(today)
         reportEnd = addDays(reportStart, 6)
-        reportWorkerId = ""
+        reportWorkerId = workerId
         refreshReportText()
         mode = Mode.REPORT
         render()

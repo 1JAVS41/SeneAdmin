@@ -20,20 +20,14 @@ import android.content.Context
  * o para el ACK. Las pantallas normales (inventario, ventas, reportes,
  * búsquedas) siguen leyendo solo los almacenes locales y no llaman aquí.
  *
- * Disparo automático: NO se crea un Worker nuevo. SeneAdmin ya tiene
- * SeneAdminAutoSyncWorker (cada 2 h, para solicitudes de nómina) y el
- * tablero se abre a diario; la revisión [SYNC] se hace al abrir el tablero
- * si pasaron más de 3 h desde el último sync con éxito
- * ([syncIfDue]). Un segundo Worker periódico añadiría otra llamada
- * programada al servidor aunque la app no se use, contra la regla del dueño
- * de mantener el tráfico mínimo. Si el dueño quiere revisión en segundo
- * plano sin abrir la app, el siguiente paso es enganchar [syncBlocking] al
- * Worker que ya existe, no crear otro.
+ * Disparo automático: SeneSyncAutoWorker (WorkManager, cada 15 min, solo
+ * con red) ejecuta [syncBlocking] sin que el dueño apriete nada: es el
+ * único mecanismo de recepción desde 2026-11-30 (orden del dueño; se
+ * quitaron el botón "SINCRONIZAR AHORA" y la revisión al abrir el tablero).
+ * Las pantallas normales (inventario, ventas, reportes, búsquedas) siguen
+ * leyendo solo los almacenes locales y no llaman aquí.
  */
 object SeneSyncReceiver {
-
-    /** Revisión automática cada 3 horas (diccionario §8: paquete cada 3 h). */
-    const val AUTO_SYNC_INTERVAL_MS = 3L * 60L * 60L * 1000L
 
     const val SYNC_LIMIT = 100
 
@@ -62,27 +56,10 @@ object SeneSyncReceiver {
     fun lastSuccessMillis(context: Context): Long =
         SeneSyncStore.lastSuccess(context.applicationContext)
 
-    /** ¿Pasaron más de 3 h desde el último sync con éxito? */
-    fun isDue(context: Context): Boolean {
-        val last = lastSuccessMillis(context)
-        return last <= 0L || System.currentTimeMillis() - last >= AUTO_SYNC_INTERVAL_MS
-    }
-
     /**
-     * Revisión automática al abrir el tablero: solo llama al servidor si
-     * pasaron más de 3 h y hay vínculo con SENE VENTAS. Sin llamada si no
-     * toca. El resultado llega por [onResult] en hilo de fondo.
-     */
-    fun syncIfDue(context: Context, onResult: ((SyncResult) -> Unit)? = null) {
-        if (!isDue(context)) return
-        if (installationId(context).isNullOrBlank()) return
-        syncNow(context, onResult)
-    }
-
-    /**
-     * Sincronización manual ("SINCRONIZAR AHORA"). Siempre intenta pedir
-     * pendientes. Corre en hilo de fondo; [onResult] se invoca en ese hilo
-     * (el llamador lo pasa a la interfaz con runOnUiThread).
+     * Un ciclo en hilo de fondo. Siempre intenta pedir pendientes.
+     * [onResult] se invoca en ese hilo (el llamador lo pasa a la interfaz
+     * con runOnUiThread). El Worker periódico usa [syncBlocking] directo.
      */
     fun syncNow(context: Context, onResult: ((SyncResult) -> Unit)? = null) {
         val app = context.applicationContext
@@ -126,14 +103,14 @@ object SeneSyncReceiver {
         }
         val packageText = pending.packageText
         if (packageText.isNullOrBlank()) {
-            // Sin pendientes: el ciclo fue exitoso y la hora se actualiza.
-            val now = System.currentTimeMillis()
-            SeneSyncStore.recordSuccess(app, now, pending.batch.orEmpty(), 0, 0)
+            // Sin pendientes: el ciclo fue exitoso, pero NO llegó nada nuevo,
+            // así que la hora de "Última sincronización" NO se mueve (el
+            // tablero no debe parecer actualizado cuando no llegó nada).
             return SyncResult(
                 success = true, batch = pending.batch,
                 okIds = emptyList(), errorIds = emptyList(),
                 applied = 0, skipped = 0, ackSent = true,
-                message = "Sin pendientes. Sincronizado."
+                message = "Sin pendientes."
             )
         }
         val parsed = SeneSyncProtocol.parsePackage(packageText)
@@ -157,11 +134,12 @@ object SeneSyncReceiver {
         val ackText = SeneSyncProtocol.buildAckText(pkg.batch, outcome.ok, outcome.errors)
         val ack = SeneSyncApi.sendAck(installation, pkg.batch, outcome.ok, outcome.errors)
         val appliedCount = outcome.ok.size - outcome.skipped.size
-        // La hora se actualiza solo si algo quedó guardado: si todos los
-        // eventos fallaron, nada se sincronizó y la línea del tablero no
-        // debe decir que sí.
+        // La hora se actualiza solo si llegó al menos un evento NUEVO: si
+        // todos los eventos fallaron o ya estaban guardados, nada nuevo
+        // llegó y la línea del tablero no debe decir que se sincronizó.
         val somethingSaved = outcome.ok.isNotEmpty()
-        if (somethingSaved) {
+        val somethingNew = appliedCount > 0
+        if (somethingNew) {
             SeneSyncStore.recordSuccess(
                 app, System.currentTimeMillis(), pkg.batch,
                 outcome.ok.size, outcome.errors.size
