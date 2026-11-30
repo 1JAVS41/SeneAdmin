@@ -159,6 +159,35 @@ class SeneSyncParserTest {
     }
 
     @Test
+    fun validateWorkerProfileFull() {
+        val event = SeneSyncProtocol.parseEventLine(
+            "[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|NOM=Maria Torres|TEL=523321234567|SUE=4800.00|DIA=lunes|HOR=9|DLAB=lunes,martes,miercoles,jueves,viernes|FCH=2026-11-30|PUE=Auxiliar de Tienda"
+        )!!
+        assertNull(SeneSyncProtocol.validate(event))
+        assertEquals(480000L, event.money("SUE"))
+        assertEquals("Auxiliar de Tienda", event.field("PUE"))
+    }
+
+    @Test
+    fun validateWorkerProfileWithoutOptionalFields() {
+        // TEL y PUE son opcionales: el perfil llega igual.
+        val event = SeneSyncProtocol.parseEventLine(
+            "[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|NOM=Maria Torres|SUE=4800.00|DIA=lunes|HOR=9|DLAB=lunes,martes,miercoles,jueves,viernes|FCH=2026-11-30"
+        )!!
+        assertNull(SeneSyncProtocol.validate(event))
+    }
+
+    @Test
+    fun validateWorkerProfileRequiresNameSalaryAndSchedule() {
+        val noName = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|SUE=4800.00|DIA=lunes|HOR=9|DLAB=lunes|FCH=2026-11-30")!!
+        assertNotNull(SeneSyncProtocol.validate(noName))
+        val noSalary = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|NOM=Maria Torres|DIA=lunes|HOR=9|DLAB=lunes|FCH=2026-11-30")!!
+        assertNotNull(SeneSyncProtocol.validate(noSalary))
+        val badHours = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|NOM=Maria Torres|SUE=4800.00|DIA=lunes|HOR=25|DLAB=lunes|FCH=2026-11-30")!!
+        assertNotNull(SeneSyncProtocol.validate(badHours))
+    }
+
+    @Test
     fun countMismatchIsWarningNotError() {
         val result = SeneSyncProtocol.parsePackage(
             "[SYNC]\nV=1\nBATCH=000128\nN=5\n" +

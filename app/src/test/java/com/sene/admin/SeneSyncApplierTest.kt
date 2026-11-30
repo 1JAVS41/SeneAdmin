@@ -26,6 +26,7 @@ class SeneSyncApplierTest {
         val loanPayments = mutableListOf<SyncEvent>()
         val consumptions = mutableListOf<SyncEvent>()
         val payrollPayments = mutableListOf<SyncEvent>()
+        val profiles = mutableListOf<SyncEvent>()
         private val stockEffects = mutableSetOf<String>()
         private val payrollMoves = mutableSetOf<String>()
 
@@ -144,6 +145,16 @@ class SeneSyncApplierTest {
         ): Boolean {
             if (payrollPayments.any { it.id == event.id }) return true
             payrollPayments.add(event)
+            return true
+        }
+
+        override fun recordWorkerProfile(
+            event: SyncEvent, employeeId: String, name: String, phone: String?,
+            salaryCents: Long, payDay: String, workDays: String, hours: Int,
+            createdAt: String, position: String?
+        ): Boolean {
+            if (profiles.any { it.id == event.id }) return true
+            profiles.add(event)
             return true
         }
     }
@@ -340,6 +351,33 @@ class SeneSyncApplierTest {
         assertEquals(1, backend.loans.size)
         assertEquals(1, backend.consumptions.size)
         assertEquals(9, backend.stock["12"])
+    }
+
+    @Test
+    fun workerProfileAppliesOnce() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|NOM=Maria Torres|SUE=4800.00|DIA=lunes|HOR=9|DLAB=lunes,martes,miercoles,jueves,viernes|FCH=2026-11-30|PUE=Auxiliar de Tienda"
+        )
+        val first = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(first.errors.isEmpty())
+        assertEquals(1, backend.profiles.size)
+        val second = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), second.skipped)
+        assertEquals(1, backend.profiles.size)
+    }
+
+    @Test
+    fun workerProfileWithoutNameIsNotSaved() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=TR|TS=1732958400000|EMP=15|SUE=4800.00|DIA=lunes|HOR=9|DLAB=lunes|FCH=2026-11-30"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.profiles.isEmpty())
     }
 
     @Test
