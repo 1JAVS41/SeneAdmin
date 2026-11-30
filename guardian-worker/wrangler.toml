@@ -1,14 +1,1 @@
-name = "sene-guardian-api"
-main = "src/index.ts"
-compatibility_date = "2026-11-26"
-
-[[kv_namespaces]]
-binding = "GUARDIAN_DATA"
-id = "REPLACE_WITH_KV_NAMESPACE_ID"
-
-# Optional secrets for owner notifications (push email via Brevo, see
-# src/owner-notify.ts). Set with `wrangler secret put` only; never commit values:
-#   GUARDIAN_NOTIFY_BREVO_KEY - Brevo API v3 key (xkeysib-...) used to send the email.
-#   GUARDIAN_NOTIFY_FROM - verified Brevo sender address for the notification emails.
-#   GUARDIAN_NOTIFY_TO - owner Muse mailbox (<handle>@muse.ai) that receives the notifications.
-# If any of the three is missing, license events are still stored; no email is sent.
+bmFtZSA9ICJzZW5lLWd1YXJkaWFuLWFwaSIKbWFpbiA9ICJzcmMvaW5kZXgudHMiCmNvbXBhdGliaWxpdHlfZGF0ZSA9ICIyMDI2LTExLTI2IgoKW1trdl9uYW1lc3BhY2VzXV0KYmluZGluZyA9ICJHVUFSRElBTl9EQVRBIgppZCA9ICJSRVBMQUNFX1dJVEhfS1ZfTkFNRVNQQUNFX0lEIgoKIyBPcHRpb25hbCBzZWNyZXRzIGZvciBvd25lciBub3RpZmljYXRpb25zIChwdXNoIGVtYWlsIHZpYSB0aGUgR21haWwgQVBJLAojIHNlZSBzcmMvb3duZXItbm90aWZ5LnRzKS4gU2V0IHdpdGggYHdyYW5nbGVyIHNlY3JldCBwdXRgIG9ubHk7IG5ldmVyIGNvbW1pdCB2YWx1ZXM6CiMgICBHVUFSRElBTl9OT1RJRllfR01BSUxfQ0xJRU5UX0lEIC0gT0F1dGggY2xpZW50IGlkIG9mIHRoZSAiU0VORSBHVUFSREnDgU4gV29ya2VyIiBhcHAuCiMgICBHVUFSRElBTl9OT1RJRllfR01BSUxfQ0xJRU5UX1NFQ1JFVCAtIE9BdXRoIGNsaWVudCBzZWNyZXQgb2YgdGhlIHNhbWUgYXBwLgojICAgR1VBUkRJQU5fTk9USUZZX0dNQUlMX1JFRlJFU0hfVE9LRU4gLSBPQXV0aCByZWZyZXNoIHRva2VuIChzY29wZSBnbWFpbC5zZW5kIG9ubHkpLgojICAgR1VBUkRJQU5fTk9USUZZX0ZST00gLSBvd25lciBHbWFpbCBhZGRyZXNzIHRoZSBub3RpZmljYXRpb24gZW1haWxzIGFyZSBzZW50IGZyb20uCiMgICBHVUFSRElBTl9OT1RJRllfVE8gLSBvd25lciBNdXNlIG1haWxib3ggKDxoYW5kbGU+QG11c2UuYWkpIHRoYXQgcmVjZWl2ZXMgdGhlIG5vdGlmaWNhdGlvbnMuCiMgSWYgYW55IG9mIHRoZSBmaXZlIGlzIG1pc3NpbmcsIGxpY2Vuc2UgZXZlbnRzIGFyZSBzdGlsbCBzdG9yZWQ7IG5vIGVtYWlsIGlzIHNlbnQuCg==
