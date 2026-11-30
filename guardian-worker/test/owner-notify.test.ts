@@ -1,1 +1,362 @@
-aW1wb3J0IHsgc3RyaWN0IGFzIGFzc2VydCB9IGZyb20gIm5vZGU6YXNzZXJ0IjsKaW1wb3J0IHsgdGVzdCB9IGZyb20gIm5vZGU6dGVzdCI7CmltcG9ydCB7IG5vdGlmeU93bmVyTXVzZSwgdHlwZSBPd25lck5vdGlmeUV2ZW50IH0gZnJvbSAiLi4vc3JjL293bmVyLW5vdGlmeSI7CgpjbGFzcyBNZW1vcnlLViB7CiAgdmFsdWVzID0gbmV3IE1hcDxzdHJpbmcsIHN0cmluZz4oKTsKICBhc3luYyBnZXQoa2V5OiBzdHJpbmcsIHR5cGU/OiBzdHJpbmcpIHsKICAgIGNvbnN0IHZhbHVlID0gdGhpcy52YWx1ZXMuZ2V0KGtleSk7CiAgICBpZiAodmFsdWUgPT09IHVuZGVmaW5lZCkgcmV0dXJuIG51bGw7CiAgICByZXR1cm4gdHlwZSA9PT0gImpzb24iID8gSlNPTi5wYXJzZSh2YWx1ZSkgOiB2YWx1ZTsKICB9CiAgYXN5bmMgcHV0KGtleTogc3RyaW5nLCB2YWx1ZTogc3RyaW5nKSB7IHRoaXMudmFsdWVzLnNldChrZXksIHZhbHVlKTsgfQogIGFzeW5jIGRlbGV0ZShrZXk6IHN0cmluZykgeyB0aGlzLnZhbHVlcy5kZWxldGUoa2V5KTsgfQogIGFzeW5jIGxpc3Qob3B0aW9uczogeyBwcmVmaXg/OiBzdHJpbmc7IGxpbWl0PzogbnVtYmVyOyBjdXJzb3I/OiBzdHJpbmcgfSA9IHt9KSB7CiAgICBjb25zdCBuYW1lcyA9IFsuLi50aGlzLnZhbHVlcy5rZXlzKCldLmZpbHRlcihrID0+IGsuc3RhcnRzV2l0aChvcHRpb25zLnByZWZpeCA/PyAiIikpOwogICAgcmV0dXJuIHsga2V5czogbmFtZXMubWFwKG5hbWUgPT4gKHsgbmFtZSB9KSksIGxpc3RfY29tcGxldGU6IHRydWUsIGN1cnNvcjogIiIgfTsKICB9Cn0KCmNvbnN0IEdNQUlMX1RPS0VOX1VSTCA9ICJodHRwczovL29hdXRoMi5nb29nbGVhcGlzLmNvbS90b2tlbiI7CmNvbnN0IEdNQUlMX1NFTkRfVVJMID0gImh0dHBzOi8vZ21haWwuZ29vZ2xlYXBpcy5jb20vZ21haWwvdjEvdXNlcnMvbWUvbWVzc2FnZXMvc2VuZCI7Cgp0eXBlIEZldGNoQ2FsbCA9IHsgdXJsOiBzdHJpbmc7IGhlYWRlcnM6IFJlY29yZDxzdHJpbmcsIHN0cmluZz47IGJvZHk6IHN0cmluZyB9OwpmdW5jdGlvbiBtb2NrRmV0Y2goc2VuZFN0YXR1czogbnVtYmVyLCBjYWxsczogRmV0Y2hDYWxsW10sIHRva2VuU3RhdHVzID0gMjAwKSB7CiAgcmV0dXJuIChhc3luYyAodXJsOiBhbnksIGluaXQ/OiBhbnkpID0+IHsKICAgIGNvbnN0IHRhcmdldCA9IFN0cmluZyh1cmwpOwogICAgY29uc3QgaGVhZGVycyA9IChpbml0Py5oZWFkZXJzID8/IHt9KSBhcyBSZWNvcmQ8c3RyaW5nLCBzdHJpbmc+OwogICAgY29uc3QgYm9keSA9IFN0cmluZyhpbml0Py5ib2R5ID8/ICIiKTsKICAgIGNhbGxzLnB1c2goeyB1cmw6IHRhcmdldCwgaGVhZGVycywgYm9keSB9KTsKICAgIGlmICh0YXJnZXQgPT09IEdNQUlMX1RPS0VOX1VSTCkgewogICAgICByZXR1cm4gbmV3IFJlc3BvbnNlKEpTT04uc3RyaW5naWZ5KHsKICAgICAgICBhY2Nlc3NfdG9rZW46ICJ5YTI5LnRlc3QtYWNjZXNzLXRva2VuIiwKICAgICAgICB0b2tlbl90eXBlOiAiQmVhcmVyIiwKICAgICAgICBleHBpcmVzX2luOiAzNjAwLAogICAgICB9KSwgeyBzdGF0dXM6IHRva2VuU3RhdHVzIH0pOwogICAgfQogICAgcmV0dXJuIG5ldyBSZXNwb25zZShKU09OLnN0cmluZ2lmeSh7IGlkOiAibXNnLXRlc3QtMSIgfSksIHsgc3RhdHVzOiBzZW5kU3RhdHVzIH0pOwogIH0pIGFzIHVua25vd24gYXMgdHlwZW9mIGZldGNoOwp9CmZ1bmN0aW9uIHRocm93aW5nRmV0Y2goKSB7CiAgcmV0dXJuIChhc3luYyAoKSA9PiB7IHRocm93IG5ldyBFcnJvcigibmV0d29yayBkb3duIik7IH0pIGFzIHVua25vd24gYXMgdHlwZW9mIGZldGNoOwp9CgovKiogRGVjb2RlIGEgR21haWwgcmF3IG1lc3NhZ2UgKGJhc2U2NHVybCkgYmFjayB0byBpdHMgUkZDODIyIHRleHQuICovCmZ1bmN0aW9uIGRlY29kZVJhdyhyYXc6IHN0cmluZyk6IHN0cmluZyB7CiAgY29uc3QgYjY0ID0gcmF3LnJlcGxhY2UoLy0vZywgIisiKS5yZXBsYWNlKC9fL2csICIvIik7CiAgY29uc3QgYmluYXJ5ID0gYXRvYihiNjQpOwogIGNvbnN0IGJ5dGVzID0gVWludDhBcnJheS5mcm9tKGJpbmFyeSwgYyA9PiBjLmNoYXJDb2RlQXQoMCkpOwogIHJldHVybiBuZXcgVGV4dERlY29kZXIoKS5kZWNvZGUoYnl0ZXMpOwp9CgovKiogRGVjb2RlIHRoZSBTdWJqZWN0IGVuY29kZWQgd29yZCAoPT9VVEYtOD9CPy4uLj89KSBmcm9tIHRoZSByYXcgbWVzc2FnZS4gKi8KZnVuY3Rpb24gZGVjb2RlZFN1YmplY3QocmF3TWVzc2FnZTogc3RyaW5nKTogc3RyaW5nIHsKICBjb25zdCBtYXRjaCA9IHJhd01lc3NhZ2UubWF0Y2goL1N1YmplY3Q6ID1cP1VURi04XD9CXD8oW14/XSspXD89Lyk7CiAgYXNzZXJ0Lm9rKG1hdGNoLCAicmF3IG1lc3NhZ2UgaGFzIGFuIGVuY29kZWQtd29yZCBTdWJqZWN0Iik7CiAgY29uc3QgYmluYXJ5ID0gYXRvYihtYXRjaFsxXSk7CiAgY29uc3QgYnl0ZXMgPSBVaW50OEFycmF5LmZyb20oYmluYXJ5LCBjID0+IGMuY2hhckNvZGVBdCgwKSk7CiAgcmV0dXJuIG5ldyBUZXh0RGVjb2RlcigpLmRlY29kZShieXRlcyk7Cn0KCmZ1bmN0aW9uIHNlbmRDYWxsKGNhbGxzOiBGZXRjaENhbGxbXSk6IEZldGNoQ2FsbCB7CiAgY29uc3QgY2FsbCA9IGNhbGxzLmZpbmQoYyA9PiBjLnVybCA9PT0gR01BSUxfU0VORF9VUkwpOwogIGFzc2VydC5vayhjYWxsLCAiR21haWwgc2VuZCB3YXMgY2FsbGVkIik7CiAgcmV0dXJuIGNhbGw7Cn0KCmZ1bmN0aW9uIHRva2VuQ2FsbChjYWxsczogRmV0Y2hDYWxsW10pOiBGZXRjaENhbGwgewogIGNvbnN0IGNhbGwgPSBjYWxscy5maW5kKGMgPT4gYy51cmwgPT09IEdNQUlMX1RPS0VOX1VSTCk7CiAgYXNzZXJ0Lm9rKGNhbGwsICJHbWFpbCB0b2tlbiBleGNoYW5nZSB3YXMgY2FsbGVkIik7CiAgcmV0dXJuIGNhbGw7Cn0KCmNvbnN0IG5vdGlmeUVudiA9IChrdjogTWVtb3J5S1YsIG92ZXJyaWRlczogUmVjb3JkPHN0cmluZywgdW5rbm93bj4gPSB7fSkgPT4gKHsKICBHVUFSRElBTl9EQVRBOiBrdiBhcyB1bmtub3duIGFzIEtWTmFtZXNwYWNlLAogIEdVQVJESUFOX05PVElGWV9HTUFJTF9DTElFTlRfSUQ6ICJ0ZXN0LWNsaWVudC1pZC5hcHBzLmdvb2dsZXVzZXJjb250ZW50LmNvbSIsCiAgR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9TRUNSRVQ6ICJ0ZXN0LWNsaWVudC1zZWNyZXQiLAogIEdVQVJESUFOX05PVElGWV9HTUFJTF9SRUZSRVNIX1RPS0VOOiAidGVzdC1yZWZyZXNoLXRva2VuIiwKICBHVUFSRElBTl9OT1RJRllfRlJPTTogImF2aXNvcy1ndWFyZGlhbkBleGFtcGxlLmNvbSIsCiAgR1VBUkRJQU5fTk9USUZZX1RPOiAib3duZXJAbXVzZS5haSIsCiAgLi4ub3ZlcnJpZGVzLAp9KTsKCmNvbnN0IHJlcXVlc3RlZEV2ZW50ID0gKG92ZXJyaWRlczogUmVjb3JkPHN0cmluZywgdW5rbm93bj4gPSB7fSk6IE93bmVyTm90aWZ5RXZlbnQgPT4gKHsKICBldmVudF9pZDogIjEyM2U0NTY3LWU4OWItNDJkMy1hNDU2LTQyNjYxNDE3NDIwMCIsCiAgZXZlbnRfdHlwZTogInJlbmV3YWwucmVxdWVzdGVkIiwKICBmb2xpbzogIlNFTkUtMjAyNjExMjctQUJDMjAwIiwKICBidXNpbmVzc19uYW1lOiAiTmVnb2NpbyBkZSBwcnVlYmEiLAogIHJlcXVlc3RfdHlwZTogInJlbmV3YWwiLAogIGFtb3VudF9jZW50czogMjk5MDAsCiAgY3VycmVuY3k6ICJNWE4iLAogIGNyZWF0ZWRfYXQ6IG5ldyBEYXRlKCkudG9JU09TdHJpbmcoKSwKICBleHBpcmVzX2F0OiBuZXcgRGF0ZShEYXRlLm5vdygpICsgMzYwMDAwMCkudG9JU09TdHJpbmcoKSwKICAuLi5vdmVycmlkZXMsCn0pOwoKY29uc3QgY29tcGxldGVkRXZlbnQgPSAob3ZlcnJpZGVzOiBSZWNvcmQ8c3RyaW5nLCB1bmtub3duPiA9IHt9KTogT3duZXJOb3RpZnlFdmVudCA9PiAoewogIGV2ZW50X2lkOiAiMTIzZTQ1NjctZTg5Yi00MmQzLWE0NTYtNDI2NjE0MTc0MjAxIiwKICBldmVudF90eXBlOiAiYWN0aXZhdGlvbi5jb21wbGV0ZWQiLAogIGZvbGlvOiAiU0VORS0yMDI2MTEyNy1BQkMyMDEiLAogIGJ1c2luZXNzX25hbWU6ICJOZWdvY2lvIGRlIHBydWViYSIsCiAgcmVxdWVzdF90eXBlOiAiYWN0aXZhdGlvbiIsCiAgYW1vdW50X2NlbnRzOiAyOTkwMCwKICBjdXJyZW5jeTogIk1YTiIsCiAgY3JlYXRlZF9hdDogbmV3IERhdGUoKS50b0lTT1N0cmluZygpLAogIHZhbGlkX2Zyb206IG5ldyBEYXRlKCkudG9JU09TdHJpbmcoKSwKICB2YWxpZF91bnRpbDogbmV3IERhdGUoRGF0ZS5ub3coKSArIDMwICogODY0MDAwMDApLnRvSVNPU3RyaW5nKCksCiAgLi4ub3ZlcnJpZGVzLAp9KTsKCnRlc3QoInJlcXVlc3RlZCBldmVudCBzZW5kcyBhIEdtYWlsIGVtYWlsIHdpdGggZm9saW8sIGJ1c2luZXNzLCB0eXBlIGFuZCBhbW91bnQsIGFuZCBuZXZlciB0aGUgY29kZSIsIGFzeW5jICgpID0+IHsKICBjb25zdCBrdiA9IG5ldyBNZW1vcnlLVigpOwogIGNvbnN0IGNhbGxzOiBGZXRjaENhbGxbXSA9IFtdOwogIGNvbnN0IG9yaWdpbmFsRmV0Y2ggPSBnbG9iYWxUaGlzLmZldGNoOwogIChnbG9iYWxUaGlzIGFzIGFueSkuZmV0Y2ggPSBtb2NrRmV0Y2goMjAwLCBjYWxscyk7CiAgLy8gVGhlIHN0b3JlZCBldmVudCBjYXJyaWVzIGNvZGUvd2hhdHNhcHAvaG9sZGVyX25hbWUsIGJ1dCB0aGUgZW1haWwgbXVzdAogIC8vIG5ldmVyIGluY2x1ZGUgdGhlbTogdGhleSBhcmUgbm90IHBhcnQgb2YgT3duZXJOb3RpZnlFdmVudC4KICBjb25zdCBldmVudCA9IHsKICAgIC4uLnJlcXVlc3RlZEV2ZW50KCksCiAgICBjb2RlOiAiQUJDREVGRzIzNCIsCiAgICB3aGF0c2FwcDogIjMzMTIzNDU2NzgiLAogICAgaG9sZGVyX25hbWU6ICJUaXR1bGFyIGRlIHBydWViYSIsCiAgfSBhcyB1bmtub3duIGFzIE93bmVyTm90aWZ5RXZlbnQ7CiAgbGV0IHNlbnQ6IGJvb2xlYW47CiAgdHJ5IHsKICAgIHNlbnQgPSBhd2FpdCBub3RpZnlPd25lck11c2Uobm90aWZ5RW52KGt2KSwgZXZlbnQpOwogIH0gZmluYWxseSB7CiAgICBnbG9iYWxUaGlzLmZldGNoID0gb3JpZ2luYWxGZXRjaDsKICB9CiAgYXNzZXJ0LmVxdWFsKHNlbnQsIHRydWUpOwogIGFzc2VydC5lcXVhbChjYWxscy5sZW5ndGgsIDIpOwogIGNvbnN0IHRva2VuID0gdG9rZW5DYWxsKGNhbGxzKTsKICBjb25zdCB0b2tlbkJvZHkgPSBuZXcgVVJMU2VhcmNoUGFyYW1zKHRva2VuLmJvZHkpOwogIGFzc2VydC5lcXVhbCh0b2tlbkJvZHkuZ2V0KCJncmFudF90eXBlIiksICJyZWZyZXNoX3Rva2VuIik7CiAgYXNzZXJ0LmVxdWFsKHRva2VuQm9keS5nZXQoImNsaWVudF9pZCIpLCAidGVzdC1jbGllbnQtaWQuYXBwcy5nb29nbGV1c2VyY29udGVudC5jb20iKTsKICBhc3NlcnQuZXF1YWwodG9rZW5Cb2R5LmdldCgiY2xpZW50X3NlY3JldCIpLCAidGVzdC1jbGllbnQtc2VjcmV0Iik7CiAgYXNzZXJ0LmVxdWFsKHRva2VuQm9keS5nZXQoInJlZnJlc2hfdG9rZW4iKSwgInRlc3QtcmVmcmVzaC10b2tlbiIpOwogIGNvbnN0IHNlbmQgPSBzZW5kQ2FsbChjYWxscyk7CiAgYXNzZXJ0LmVxdWFsKHNlbmQuaGVhZGVycy5hdXRob3JpemF0aW9uLCAiQmVhcmVyIHlhMjkudGVzdC1hY2Nlc3MtdG9rZW4iKTsKICBjb25zdCByYXcgPSBkZWNvZGVSYXcoSlNPTi5wYXJzZShzZW5kLmJvZHkpLnJhdyk7CiAgYXNzZXJ0Lm1hdGNoKHJhdywgL0Zyb206IGF2aXNvcy1ndWFyZGlhbkBleGFtcGxlLmNvbS8pOwogIGFzc2VydC5tYXRjaChyYXcsIC9Ubzogb3duZXJAbXVzZVwuYWkvKTsKICBhc3NlcnQuZXF1YWwoZGVjb2RlZFN1YmplY3QocmF3KSwgIltTRU5FIEdVQVJEScOBTl0gU29saWNpdHVkIG51ZXZhIGRlIGxpY2VuY2lhIChTRU5FLTIwMjYxMTI3LUFCQzIwMCkiKTsKICBhc3NlcnQubWF0Y2gocmF3LCAvU0VORS0yMDI2MTEyNy1BQkMyMDAvKTsKICBhc3NlcnQubWF0Y2gocmF3LCAvTmVnb2NpbyBkZSBwcnVlYmEvKTsKICBhc3NlcnQubWF0Y2gocmF3LCAvcmVub3ZhY2nDs24vKTsKICBhc3NlcnQubWF0Y2gocmF3LCAvXCQyOTlcLjAwIE1YTi8pOwogIGFzc2VydC5lcXVhbChyYXcuaW5jbHVkZXMoIkFCQ0RFRkcyMzQiKSwgZmFsc2UpOwogIGFzc2VydC5lcXVhbChyYXcuaW5jbHVkZXMoIjMzMTIzNDU2NzgiKSwgZmFsc2UpOwogIGFzc2VydC5lcXVhbChyYXcuaW5jbHVkZXMoIlRpdHVsYXIgZGUgcHJ1ZWJhIiksIGZhbHNlKTsKfSk7Cgp0ZXN0KCJjb21wbGV0ZWQgZXZlbnQgc2VuZHMgYW4gZW1haWwgd2l0aCBmb2xpbywgYnVzaW5lc3MsIHR5cGUgYW5kIHZhbGlkaXR5IGRhdGVzIiwgYXN5bmMgKCkgPT4gewogIGNvbnN0IGt2ID0gbmV3IE1lbW9yeUtWKCk7CiAgY29uc3QgY2FsbHM6IEZldGNoQ2FsbFtdID0gW107CiAgY29uc3Qgb3JpZ2luYWxGZXRjaCA9IGdsb2JhbFRoaXMuZmV0Y2g7CiAgKGdsb2JhbFRoaXMgYXMgYW55KS5mZXRjaCA9IG1vY2tGZXRjaCgyMDAsIGNhbGxzKTsKICBjb25zdCBldmVudCA9IHsKICAgIC4uLmNvbXBsZXRlZEV2ZW50KCksCiAgICBjb2RlOiAiQUJDREVGRzIzNCIsCiAgICB3aGF0c2FwcDogIjMzMTIzNDU2NzgiLAogICAgaG9sZGVyX25hbWU6ICJUaXR1bGFyIGRlIHBydWViYSIsCiAgfSBhcyB1bmtub3duIGFzIE93bmVyTm90aWZ5RXZlbnQ7CiAgbGV0IHNlbnQ6IGJvb2xlYW47CiAgdHJ5IHsKICAgIHNlbnQgPSBhd2FpdCBub3RpZnlPd25lck11c2Uobm90aWZ5RW52KGt2KSwgZXZlbnQpOwogIH0gZmluYWxseSB7CiAgICBnbG9iYWxUaGlzLmZldGNoID0gb3JpZ2luYWxGZXRjaDsKICB9CiAgYXNzZXJ0LmVxdWFsKHNlbnQsIHRydWUpOwogIGFzc2VydC5lcXVhbChjYWxscy5sZW5ndGgsIDIpOwogIGNvbnN0IHJhdyA9IGRlY29kZVJhdyhKU09OLnBhcnNlKHNlbmRDYWxsKGNhbGxzKS5ib2R5KS5yYXcpOwogIGFzc2VydC5lcXVhbChkZWNvZGVkU3ViamVjdChyYXcpLCAiW1NFTkUgR1VBUkRJw4FOXSBMaWNlbmNpYSBhY3RpdmEgKFNFTkUtMjAyNjExMjctQUJDMjAxKSIpOwogIGFzc2VydC5tYXRjaChyYXcsIC9TRU5FLTIwMjYxMTI3LUFCQzIwMS8pOwogIGFzc2VydC5tYXRjaChyYXcsIC9OZWdvY2lvIGRlIHBydWViYS8pOwogIGFzc2VydC5tYXRjaChyYXcsIC9udWV2YS8pOwogIGFzc2VydC5tYXRjaChyYXcsIG5ldyBSZWdFeHAoZXZlbnQudmFsaWRfZnJvbSEucmVwbGFjZSgvWy4qKz9eJHt9KCl8W1xdXFxdL2csICJcXCQmIikpKTsKICBhc3NlcnQubWF0Y2gocmF3LCBuZXcgUmVnRXhwKGV2ZW50LnZhbGlkX3VudGlsIS5yZXBsYWNlKC9bLiorP14ke30oKXxbXF1cXF0vZywgIlxcJCYiKSkpOwogIGFzc2VydC5lcXVhbChyYXcuaW5jbHVkZXMoIkFCQ0RFRkcyMzQiKSwgZmFsc2UpOwp9KTsKCnRlc3QoImxpY2Vuc2Uuc3luY2VkIGV2ZW50cyBhcmUgc2lsZW50IiwgYXN5bmMgKCkgPT4gewogIGNvbnN0IGt2ID0gbmV3IE1lbW9yeUtWKCk7CiAgY29uc3QgY2FsbHM6IEZldGNoQ2FsbFtdID0gW107CiAgY29uc3Qgb3JpZ2luYWxGZXRjaCA9IGdsb2JhbFRoaXMuZmV0Y2g7CiAgKGdsb2JhbFRoaXMgYXMgYW55KS5mZXRjaCA9IG1vY2tGZXRjaCgyMDAsIGNhbGxzKTsKICBsZXQgc2VudDogYm9vbGVhbjsKICB0cnkgewogICAgc2VudCA9IGF3YWl0IG5vdGlmeU93bmVyTXVzZShub3RpZnlFbnYoa3YpLCBjb21wbGV0ZWRFdmVudCh7IGV2ZW50X3R5cGU6ICJsaWNlbnNlLnN5bmNlZCIgfSkpOwogIH0gZmluYWxseSB7CiAgICBnbG9iYWxUaGlzLmZldGNoID0gb3JpZ2luYWxGZXRjaDsKICB9CiAgYXNzZXJ0LmVxdWFsKHNlbnQsIGZhbHNlKTsKICBhc3NlcnQuZXF1YWwoY2FsbHMubGVuZ3RoLCAwKTsKfSk7Cgp0ZXN0KCJzZWNvbmQgY2FsbCB3aXRoIHRoZSBzYW1lIGV2ZW50X2lkIGRvZXMgbm90IHNlbmQgYWdhaW4iLCBhc3luYyAoKSA9PiB7CiAgY29uc3Qga3YgPSBuZXcgTWVtb3J5S1YoKTsKICBjb25zdCBjYWxsczogRmV0Y2hDYWxsW10gPSBbXTsKICBjb25zdCBvcmlnaW5hbEZldGNoID0gZ2xvYmFsVGhpcy5mZXRjaDsKICAoZ2xvYmFsVGhpcyBhcyBhbnkpLmZldGNoID0gbW9ja0ZldGNoKDIwMCwgY2FsbHMpOwogIHRyeSB7CiAgICBhc3NlcnQuZXF1YWwoYXdhaXQgbm90aWZ5T3duZXJNdXNlKG5vdGlmeUVudihrdiksIHJlcXVlc3RlZEV2ZW50KCkpLCB0cnVlKTsKICAgIGFzc2VydC5lcXVhbChhd2FpdCBub3RpZnlPd25lck11c2Uobm90aWZ5RW52KGt2KSwgcmVxdWVzdGVkRXZlbnQoKSksIGZhbHNlKTsKICB9IGZpbmFsbHkgewogICAgZ2xvYmFsVGhpcy5mZXRjaCA9IG9yaWdpbmFsRmV0Y2g7CiAgfQogIGFzc2VydC5lcXVhbChjYWxscy5sZW5ndGgsIDIpOwogIGFzc2VydC5lcXVhbChhd2FpdCBrdi5nZXQoIm5vdGlmeTp2MToxMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQyMDAiKSwgInNlbnQiKTsKfSk7Cgp0ZXN0KCJtaXNzaW5nIG5vdGlmaWNhdGlvbiBzZWNyZXRzIHNlbmQgbm90aGluZyBhbmQgZG8gbm90IHRocm93IiwgYXN5bmMgKCkgPT4gewogIGNvbnN0IGt2ID0gbmV3IE1lbW9yeUtWKCk7CiAgY29uc3QgY2FsbHM6IEZldGNoQ2FsbFtdID0gW107CiAgY29uc3Qgb3JpZ2luYWxGZXRjaCA9IGdsb2JhbFRoaXMuZmV0Y2g7CiAgKGdsb2JhbFRoaXMgYXMgYW55KS5mZXRjaCA9IG1vY2tGZXRjaCgyMDAsIGNhbGxzKTsKICB0cnkgewogICAgY29uc3QgZW52ID0gbm90aWZ5RW52KGt2KSBhcyBSZWNvcmQ8c3RyaW5nLCB1bmtub3duPjsKICAgIGRlbGV0ZSBlbnYuR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9JRDsKICAgIGRlbGV0ZSBlbnYuR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9TRUNSRVQ7CiAgICBkZWxldGUgZW52LkdVQVJESUFOX05PVElGWV9HTUFJTF9SRUZSRVNIX1RPS0VOOwogICAgZGVsZXRlIGVudi5HVUFSRElBTl9OT1RJRllfRlJPTTsKICAgIGRlbGV0ZSBlbnYuR1VBUkRJQU5fTk9USUZZX1RPOwogICAgYXNzZXJ0LmVxdWFsKGF3YWl0IG5vdGlmeU93bmVyTXVzZShlbnYgYXMgYW55LCByZXF1ZXN0ZWRFdmVudCgpKSwgZmFsc2UpOwogICAgYXNzZXJ0LmVxdWFsKGF3YWl0IG5vdGlmeU93bmVyTXVzZShub3RpZnlFbnYoa3YsIHsKICAgICAgR1VBUkRJQU5fTk9USUZZX0dNQUlMX0NMSUVOVF9JRDogIiIsCiAgICAgIEdVQVJESUFOX05PVElGWV9HTUFJTF9DTElFTlRfU0VDUkVUOiAiIiwKICAgICAgR1VBUkRJQU5fTk9USUZZX0dNQUlMX1JFRlJFU0hfVE9LRU46ICIiLAogICAgICBHVUFSRElBTl9OT1RJRllfRlJPTTogIiIsCiAgICAgIEdVQVJESUFOX05PVElGWV9UTzogIiIsCiAgICB9KSwgcmVxdWVzdGVkRXZlbnQoKSksIGZhbHNlKTsKICB9IGZpbmFsbHkgewogICAgZ2xvYmFsVGhpcy5mZXRjaCA9IG9yaWdpbmFsRmV0Y2g7CiAgfQogIGFzc2VydC5lcXVhbChjYWxscy5sZW5ndGgsIDApOwp9KTsKCnRlc3QoIkdtYWlsIHRva2VuIGV4Y2hhbmdlIGZhaWx1cmUgcmV0dXJucyBmYWxzZSwgZG9lcyBub3Qgc2VuZCwgYW5kIGxlYXZlcyBubyBpZGVtcG90ZW5jeSBrZXkiLCBhc3luYyAoKSA9PiB7CiAgY29uc3Qga3YgPSBuZXcgTWVtb3J5S1YoKTsKICBjb25zdCBjYWxsczogRmV0Y2hDYWxsW10gPSBbXTsKICBjb25zdCBvcmlnaW5hbEZldGNoID0gZ2xvYmFsVGhpcy5mZXRjaDsKICAoZ2xvYmFsVGhpcyBhcyBhbnkpLmZldGNoID0gbW9ja0ZldGNoKDIwMCwgY2FsbHMsIDQwMCk7CiAgbGV0IHNlbnQ6IGJvb2xlYW47CiAgdHJ5IHsKICAgIHNlbnQgPSBhd2FpdCBub3RpZnlPd25lck11c2Uobm90aWZ5RW52KGt2KSwgcmVxdWVzdGVkRXZlbnQoKSk7CiAgfSBmaW5hbGx5IHsKICAgIGdsb2JhbFRoaXMuZmV0Y2ggPSBvcmlnaW5hbEZldGNoOwogIH0KICBhc3NlcnQuZXF1YWwoc2VudCwgZmFsc2UpOwogIGFzc2VydC5lcXVhbChjYWxscy5sZW5ndGgsIDEpOwogIGFzc2VydC5lcXVhbChjYWxsc1swXS51cmwsIEdNQUlMX1RPS0VOX1VSTCk7CiAgLy8gTm8ga2V5IHdhcyB3cml0dGVuLCBzbyBhIGxhdGVyIHJldHJ5IG1heSBzdGlsbCBzZW5kLgogIGFzc2VydC5lcXVhbChhd2FpdCBrdi5nZXQoIm5vdGlmeTp2MToxMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQyMDAiKSwgbnVsbCk7Cn0pOwoKdGVzdCgiR21haWwgc2VuZCA1MDAgcmV0dXJucyBmYWxzZSwgZG9lcyBub3QgdGhyb3csIGFuZCBsZWF2ZXMgbm8gaWRlbXBvdGVuY3kga2V5IiwgYXN5bmMgKCkgPT4gewogIGNvbnN0IGt2ID0gbmV3IE1lbW9yeUtWKCk7CiAgY29uc3QgY2FsbHM6IEZldGNoQ2FsbFtdID0gW107CiAgY29uc3Qgb3JpZ2luYWxGZXRjaCA9IGdsb2JhbFRoaXMuZmV0Y2g7CiAgKGdsb2JhbFRoaXMgYXMgYW55KS5mZXRjaCA9IG1vY2tGZXRjaCg1MDAsIGNhbGxzKTsKICBsZXQgc2VudDogYm9vbGVhbjsKICB0cnkgewogICAgc2VudCA9IGF3YWl0IG5vdGlmeU93bmVyTXVzZShub3RpZnlFbnYoa3YpLCByZXF1ZXN0ZWRFdmVudCgpKTsKICB9IGZpbmFsbHkgewogICAgZ2xvYmFsVGhpcy5mZXRjaCA9IG9yaWdpbmFsRmV0Y2g7CiAgfQogIGFzc2VydC5lcXVhbChzZW50LCBmYWxzZSk7CiAgYXNzZXJ0LmVxdWFsKGNhbGxzLmxlbmd0aCwgMik7CiAgLy8gTm8ga2V5IHdhcyB3cml0dGVuLCBzbyBhIGxhdGVyIHJldHJ5IG1heSBzdGlsbCBzZW5kLgogIGFzc2VydC5lcXVhbChhd2FpdCBrdi5nZXQoIm5vdGlmeTp2MToxMjNlNDU2Ny1lODliLTQyZDMtYTQ1Ni00MjY2MTQxNzQyMDAiKSwgbnVsbCk7Cn0pOwoKdGVzdCgiYSBuZXR3b3JrIGZhaWx1cmUgcmV0dXJucyBmYWxzZSBhbmQgZG9lcyBub3QgdGhyb3ciLCBhc3luYyAoKSA9PiB7CiAgY29uc3Qga3YgPSBuZXcgTWVtb3J5S1YoKTsKICBjb25zdCBvcmlnaW5hbEZldGNoID0gZ2xvYmFsVGhpcy5mZXRjaDsKICAoZ2xvYmFsVGhpcyBhcyBhbnkpLmZldGNoID0gdGhyb3dpbmdGZXRjaCgpOwogIGxldCBzZW50OiBib29sZWFuOwogIHRyeSB7CiAgICBzZW50ID0gYXdhaXQgbm90aWZ5T3duZXJNdXNlKG5vdGlmeUVudihrdiksIHJlcXVlc3RlZEV2ZW50KCkpOwogIH0gZmluYWxseSB7CiAgICBnbG9iYWxUaGlzLmZldGNoID0gb3JpZ2luYWxGZXRjaDsKICB9CiAgYXNzZXJ0LmVxdWFsKHNlbnQsIGZhbHNlKTsKfSk7Cgpjb25zdCB0cmFuc2ZlckV2ZW50ID0gKG92ZXJyaWRlczogUmVjb3JkPHN0cmluZywgdW5rbm93bj4gPSB7fSk6IE93bmVyTm90aWZ5RXZlbnQgPT4gKHsKICBldmVudF9pZDogIjEyM2U0NTY3LWU4OWItNDJkMy1hNDU2LTQyNjYxNDE3NDIwMiIsCiAgZXZlbnRfdHlwZTogInRyYW5zZmVyLmNvbXBsZXRlZCIsCiAgZm9saW86ICJTRU5FLTIwMjYxMTI3LUFCQzIwMiIsCiAgYnVzaW5lc3NfbmFtZTogIk5lZ29jaW8gZGUgcHJ1ZWJhIiwKICBjcmVhdGVkX2F0OiBuZXcgRGF0ZSgpLnRvSVNPU3RyaW5nKCksCiAgdmFsaWRfdW50aWw6IG5ldyBEYXRlKERhdGUubm93KCkgKyAzMCAqIDg2NDAwMDAwKS50b0lTT1N0cmluZygpLAogIC4uLm92ZXJyaWRlcywKfSk7Cgp0ZXN0KCJ0cmFuc2ZlciBldmVudCBzZW5kcyBvbmUgZW1haWwgd2l0aCBmb2xpbywgYnVzaW5lc3MgYW5kIGV4cGlyeSwgYW5kIG5ldmVyIGNvZGUsIHBob25lLCBob2xkZXIgb3IgZGV2aWNlIGlkcyIsIGFzeW5jICgpID0+IHsKICBjb25zdCBrdiA9IG5ldyBNZW1vcnlLVigpOwogIGNvbnN0IGNhbGxzOiBGZXRjaENhbGxbXSA9IFtdOwogIGNvbnN0IG9yaWdpbmFsRmV0Y2ggPSBnbG9iYWxUaGlzLmZldGNoOwogIChnbG9iYWxUaGlzIGFzIGFueSkuZmV0Y2ggPSBtb2NrRmV0Y2goMjAwLCBjYWxscyk7CiAgLy8gVGhlIHN0b3JlZCBldmVudCBjYXJyaWVzIGNvZGUvd2hhdHNhcHAvaG9sZGVyX25hbWUvZGV2aWNlIGlkcywgYnV0IHRoZQogIC8vIGVtYWlsIG11c3QgbmV2ZXIgaW5jbHVkZSB0aGVtLgogIGNvbnN0IGV2ZW50ID0gewogICAgLi4udHJhbnNmZXJFdmVudCgpLAogICAgY29kZTogIkFCQ0RFRkcyMzQiLAogICAgd2hhdHNhcHA6ICIzMzEyMzQ1Njc4IiwKICAgIGhvbGRlcl9uYW1lOiAiVGl0dWxhciBkZSBwcnVlYmEiLAogICAgb2xkX2luc3RhbGxhdGlvbl9pZDogImFiY2RlZjEyLTM0NTYtNzg5MC1hYmNkLWVmMTIzNDU2Nzg5MCIsCiAgICBpbnN0YWxsYXRpb25faWQ6ICJiYmJiYmJiYi0yMjIyLTQyMjItOTIyMi0yMjIyMjIyMjIyMjIiLAogIH0gYXMgdW5rbm93biBhcyBPd25lck5vdGlmeUV2ZW50OwogIGxldCBzZW50OiBib29sZWFuOwogIHRyeSB7CiAgICBzZW50ID0gYXdhaXQgbm90aWZ5T3duZXJNdXNlKG5vdGlmeUVudihrdiksIGV2ZW50KTsKICB9IGZpbmFsbHkgewogICAgZ2xvYmFsVGhpcy5mZXRjaCA9IG9yaWdpbmFsRmV0Y2g7CiAgfQogIGFzc2VydC5lcXVhbChzZW50LCB0cnVlKTsKICBhc3NlcnQuZXF1YWwoY2FsbHMubGVuZ3RoLCAyKTsKICBjb25zdCByYXcgPSBkZWNvZGVSYXcoSlNPTi5wYXJzZShzZW5kQ2FsbChjYWxscykuYm9keSkucmF3KTsKICBhc3NlcnQuZXF1YWwoZGVjb2RlZFN1YmplY3QocmF3KSwgIltTRU5FIEdVQVJEScOBTl0gQ2FtYmlvIGRlIGRpc3Bvc2l0aXZvIChTRU5FLTIwMjYxMTI3LUFCQzIwMikiKTsKICBhc3NlcnQubWF0Y2gocmF3LCAvU2UgY2FtYmnDsyBlbCBkaXNwb3NpdGl2byB2aW5jdWxhZG8gYSBsYSBsaWNlbmNpYVwuLyk7CiAgYXNzZXJ0Lm1hdGNoKHJhdywgL1NFTkUtMjAyNjExMjctQUJDMjAyLyk7CiAgYXNzZXJ0Lm1hdGNoKHJhdywgL05lZ29jaW8gZGUgcHJ1ZWJhLyk7CiAgYXNzZXJ0Lm1hdGNoKHJhdywgbmV3IFJlZ0V4cChgVmVuY2U6ICR7U3RyaW5nKGV2ZW50LnZhbGlkX3VudGlsKS5yZXBsYWNlKC9bLiorP14ke30oKXxbXF1cXF0vZywgIlxcJCYiKX1gKSk7CiAgYXNzZXJ0Lm1hdGNoKHJhdywgL1ZlcmlmaWNhIGNvbiB0dXMgaGVycmFtaWVudGFzIGRlIHByb3BpZXRhcmlvIGFudGVzIGRlIGF2aXNhclwuLyk7CiAgYXNzZXJ0LmVxdWFsKHJhdy5pbmNsdWRlcygiQUJDREVGRzIzNCIpLCBmYWxzZSk7CiAgYXNzZXJ0LmVxdWFsKHJhdy5pbmNsdWRlcygiMzMxMjM0NTY3OCIpLCBmYWxzZSk7CiAgYXNzZXJ0LmVxdWFsKHJhdy5pbmNsdWRlcygiVGl0dWxhciBkZSBwcnVlYmEiKSwgZmFsc2UpOwogIGFzc2VydC5lcXVhbChyYXcuaW5jbHVkZXMoImFiY2RlZjEyLTM0NTYtNzg5MC1hYmNkLWVmMTIzNDU2Nzg5MCIpLCBmYWxzZSk7CiAgYXNzZXJ0LmVxdWFsKHJhdy5pbmNsdWRlcygiYmJiYmJiYmItMjIyMi00MjIyLTkyMjItMjIyMjIyMjIyMjIyIiksIGZhbHNlKTsKfSk7Cgp0ZXN0KCJ0cmFuc2ZlciBldmVudCB3aXRob3V0IGEgdmFsaWRpdHkgZGF0ZSBzYXlzICdzaW4gZmVjaGEnIiwgYXN5bmMgKCkgPT4gewogIGNvbnN0IGt2ID0gbmV3IE1lbW9yeUtWKCk7CiAgY29uc3QgY2FsbHM6IEZldGNoQ2FsbFtdID0gW107CiAgY29uc3Qgb3JpZ2luYWxGZXRjaCA9IGdsb2JhbFRoaXMuZmV0Y2g7CiAgKGdsb2JhbFRoaXMgYXMgYW55KS5mZXRjaCA9IG1vY2tGZXRjaCgyMDAsIGNhbGxzKTsKICBsZXQgc2VudDogYm9vbGVhbjsKICB0cnkgewogICAgc2VudCA9IGF3YWl0IG5vdGlmeU93bmVyTXVzZShub3RpZnlFbnYoa3YpLCB0cmFuc2ZlckV2ZW50KHsgdmFsaWRfdW50aWw6IG51bGwgfSkpOwogIH0gZmluYWxseSB7CiAgICBnbG9iYWxUaGlzLmZldGNoID0gb3JpZ2luYWxGZXRjaDsKICB9CiAgYXNzZXJ0LmVxdWFsKHNlbnQsIHRydWUpOwogIGFzc2VydC5lcXVhbChjYWxscy5sZW5ndGgsIDIpOwogIGNvbnN0IHJhdyA9IGRlY29kZVJhdyhKU09OLnBhcnNlKHNlbmRDYWxsKGNhbGxzKS5ib2R5KS5yYXcpOwogIGFzc2VydC5tYXRjaChyYXcsIC9WZW5jZTogc2luIGZlY2hhLyk7Cn0pOwoKdGVzdCgic2Vjb25kIHRyYW5zZmVyIGNhbGwgd2l0aCB0aGUgc2FtZSBldmVudF9pZCBkb2VzIG5vdCBzZW5kIGFnYWluIiwgYXN5bmMgKCkgPT4gewogIGNvbnN0IGt2ID0gbmV3IE1lbW9yeUtWKCk7CiAgY29uc3QgY2FsbHM6IEZldGNoQ2FsbFtdID0gW107CiAgY29uc3Qgb3JpZ2luYWxGZXRjaCA9IGdsb2JhbFRoaXMuZmV0Y2g7CiAgKGdsb2JhbFRoaXMgYXMgYW55KS5mZXRjaCA9IG1vY2tGZXRjaCgyMDAsIGNhbGxzKTsKICB0cnkgewogICAgYXNzZXJ0LmVxdWFsKGF3YWl0IG5vdGlmeU93bmVyTXVzZShub3RpZnlFbnYoa3YpLCB0cmFuc2ZlckV2ZW50KCkpLCB0cnVlKTsKICAgIGFzc2VydC5lcXVhbChhd2FpdCBub3RpZnlPd25lck11c2Uobm90aWZ5RW52KGt2KSwgdHJhbnNmZXJFdmVudCgpKSwgZmFsc2UpOwogIH0gZmluYWxseSB7CiAgICBnbG9iYWxUaGlzLmZldGNoID0gb3JpZ2luYWxGZXRjaDsKICB9CiAgYXNzZXJ0LmVxdWFsKGNhbGxzLmxlbmd0aCwgMik7CiAgYXNzZXJ0LmVxdWFsKGF3YWl0IGt2LmdldCgibm90aWZ5OnYxOjEyM2U0NTY3LWU4OWItNDJkMy1hNDU2LTQyNjYxNDE3NDIwMiIpLCAic2VudCIpOwp9KTsK
+import { strict as assert } from "node:assert";
+import { test } from "node:test";
+import { notifyOwnerMuse, type OwnerNotifyEvent } from "../src/owner-notify";
+
+class MemoryKV {
+  values = new Map<string, string>();
+  async get(key: string, type?: string) {
+    const value = this.values.get(key);
+    if (value === undefined) return null;
+    return type === "json" ? JSON.parse(value) : value;
+  }
+  async put(key: string, value: string) { this.values.set(key, value); }
+  async delete(key: string) { this.values.delete(key); }
+  async list(options: { prefix?: string; limit?: number; cursor?: string } = {}) {
+    const names = [...this.values.keys()].filter(k => k.startsWith(options.prefix ?? ""));
+    return { keys: names.map(name => ({ name })), list_complete: true, cursor: "" };
+  }
+}
+
+const GMAIL_TOKEN_URL = "https://oauth2.googleapis.com/token";
+const GMAIL_SEND_URL = "https://gmail.googleapis.com/gmail/v1/users/me/messages/send";
+
+type FetchCall = { url: string; headers: Record<string, string>; body: string };
+function mockFetch(sendStatus: number, calls: FetchCall[], tokenStatus = 200) {
+  return (async (url: any, init?: any) => {
+    const target = String(url);
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    const body = String(init?.body ?? "");
+    calls.push({ url: target, headers, body });
+    if (target === GMAIL_TOKEN_URL) {
+      return new Response(JSON.stringify({
+        access_token: "ya29.test-access-token",
+        token_type: "Bearer",
+        expires_in: 3600,
+      }), { status: tokenStatus });
+    }
+    return new Response(JSON.stringify({ id: "msg-test-1" }), { status: sendStatus });
+  }) as unknown as typeof fetch;
+}
+function throwingFetch() {
+  return (async () => { throw new Error("network down"); }) as unknown as typeof fetch;
+}
+
+/** Decode a Gmail raw message (base64url) back to its RFC822 text. */
+function decodeRaw(raw: string): string {
+  const b64 = raw.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(b64);
+  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+/** Decode the Subject encoded word (=?UTF-8?B?...?=) from the raw message. */
+function decodedSubject(rawMessage: string): string {
+  const match = rawMessage.match(/Subject: =\?UTF-8\?B\?([^?]+)\?=/);
+  assert.ok(match, "raw message has an encoded-word Subject");
+  const binary = atob(match[1]);
+  const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+  return new TextDecoder().decode(bytes);
+}
+
+function sendCall(calls: FetchCall[]): FetchCall {
+  const call = calls.find(c => c.url === GMAIL_SEND_URL);
+  assert.ok(call, "Gmail send was called");
+  return call;
+}
+
+function tokenCall(calls: FetchCall[]): FetchCall {
+  const call = calls.find(c => c.url === GMAIL_TOKEN_URL);
+  assert.ok(call, "Gmail token exchange was called");
+  return call;
+}
+
+const notifyEnv = (kv: MemoryKV, overrides: Record<string, unknown> = {}) => ({
+  GUARDIAN_DATA: kv as unknown as KVNamespace,
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_ID: "test-client-id.apps.googleusercontent.com",
+  GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET: "test-client-secret",
+  GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN: "test-refresh-token",
+  GUARDIAN_NOTIFY_FROM: "avisos-guardian@example.com",
+  GUARDIAN_NOTIFY_TO: "owner@muse.ai",
+  ...overrides,
+});
+
+const requestedEvent = (overrides: Record<string, unknown> = {}): OwnerNotifyEvent => ({
+  event_id: "123e4567-e89b-42d3-a456-426614174200",
+  event_type: "renewal.requested",
+  folio: "SENE-20261127-ABC200",
+  business_name: "Negocio de prueba",
+  request_type: "renewal",
+  amount_cents: 29900,
+  currency: "MXN",
+  created_at: new Date().toISOString(),
+  expires_at: new Date(Date.now() + 3600000).toISOString(),
+  ...overrides,
+});
+
+const completedEvent = (overrides: Record<string, unknown> = {}): OwnerNotifyEvent => ({
+  event_id: "123e4567-e89b-42d3-a456-426614174201",
+  event_type: "activation.completed",
+  folio: "SENE-20261127-ABC201",
+  business_name: "Negocio de prueba",
+  request_type: "activation",
+  amount_cents: 29900,
+  currency: "MXN",
+  created_at: new Date().toISOString(),
+  valid_from: new Date().toISOString(),
+  valid_until: new Date(Date.now() + 30 * 86400000).toISOString(),
+  ...overrides,
+});
+
+test("requested event sends a Gmail email with folio, business, type and amount, and never the code", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  // The stored event carries code/whatsapp/holder_name, but the email must
+  // never include them: they are not part of OwnerNotifyEvent.
+  const event = {
+    ...requestedEvent(),
+    code: "ABCDEFG234",
+    whatsapp: "3312345678",
+    holder_name: "Titular de prueba",
+  } as unknown as OwnerNotifyEvent;
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), event);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, true);
+  assert.equal(calls.length, 2);
+  const token = tokenCall(calls);
+  const tokenBody = new URLSearchParams(token.body);
+  assert.equal(tokenBody.get("grant_type"), "refresh_token");
+  assert.equal(tokenBody.get("client_id"), "test-client-id.apps.googleusercontent.com");
+  assert.equal(tokenBody.get("client_secret"), "test-client-secret");
+  assert.equal(tokenBody.get("refresh_token"), "test-refresh-token");
+  const send = sendCall(calls);
+  assert.equal(send.headers.authorization, "Bearer ya29.test-access-token");
+  const raw = decodeRaw(JSON.parse(send.body).raw);
+  assert.match(raw, /From: avisos-guardian@example.com/);
+  assert.match(raw, /To: owner@muse\.ai/);
+  assert.equal(decodedSubject(raw), "[SENE GUARDIÁN] Solicitud nueva de licencia (SENE-20261127-ABC200)");
+  assert.match(raw, /SENE-20261127-ABC200/);
+  assert.match(raw, /Negocio de prueba/);
+  assert.match(raw, /renovación/);
+  assert.match(raw, /\$299\.00 MXN/);
+  assert.equal(raw.includes("ABCDEFG234"), false);
+  assert.equal(raw.includes("3312345678"), false);
+  assert.equal(raw.includes("Titular de prueba"), false);
+});
+
+test("completed event sends an email with folio, business, type and validity dates", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  const event = {
+    ...completedEvent(),
+    code: "ABCDEFG234",
+    whatsapp: "3312345678",
+    holder_name: "Titular de prueba",
+  } as unknown as OwnerNotifyEvent;
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), event);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, true);
+  assert.equal(calls.length, 2);
+  const raw = decodeRaw(JSON.parse(sendCall(calls).body).raw);
+  assert.equal(decodedSubject(raw), "[SENE GUARDIÁN] Licencia activa (SENE-20261127-ABC201)");
+  assert.match(raw, /SENE-20261127-ABC201/);
+  assert.match(raw, /Negocio de prueba/);
+  assert.match(raw, /nueva/);
+  assert.match(raw, new RegExp(event.valid_from!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.match(raw, new RegExp(event.valid_until!.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  assert.equal(raw.includes("ABCDEFG234"), false);
+});
+
+test("license.synced events are silent", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), completedEvent({ event_type: "license.synced" }));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, false);
+  assert.equal(calls.length, 0);
+});
+
+test("second call with the same event_id does not send again", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  try {
+    assert.equal(await notifyOwnerMuse(notifyEnv(kv), requestedEvent()), true);
+    assert.equal(await notifyOwnerMuse(notifyEnv(kv), requestedEvent()), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(await kv.get("notify:v1:123e4567-e89b-42d3-a456-426614174200"), "sent");
+});
+
+test("missing notification secrets send nothing and do not throw", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  try {
+    const env = notifyEnv(kv) as Record<string, unknown>;
+    delete env.GUARDIAN_NOTIFY_GMAIL_CLIENT_ID;
+    delete env.GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET;
+    delete env.GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN;
+    delete env.GUARDIAN_NOTIFY_FROM;
+    delete env.GUARDIAN_NOTIFY_TO;
+    assert.equal(await notifyOwnerMuse(env as any, requestedEvent()), false);
+    assert.equal(await notifyOwnerMuse(notifyEnv(kv, {
+      GUARDIAN_NOTIFY_GMAIL_CLIENT_ID: "",
+      GUARDIAN_NOTIFY_GMAIL_CLIENT_SECRET: "",
+      GUARDIAN_NOTIFY_GMAIL_REFRESH_TOKEN: "",
+      GUARDIAN_NOTIFY_FROM: "",
+      GUARDIAN_NOTIFY_TO: "",
+    }), requestedEvent()), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(calls.length, 0);
+});
+
+test("Gmail token exchange failure returns false, does not send, and leaves no idempotency key", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls, 400);
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), requestedEvent());
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, false);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].url, GMAIL_TOKEN_URL);
+  // No key was written, so a later retry may still send.
+  assert.equal(await kv.get("notify:v1:123e4567-e89b-42d3-a456-426614174200"), null);
+});
+
+test("Gmail send 500 returns false, does not throw, and leaves no idempotency key", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(500, calls);
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), requestedEvent());
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, false);
+  assert.equal(calls.length, 2);
+  // No key was written, so a later retry may still send.
+  assert.equal(await kv.get("notify:v1:123e4567-e89b-42d3-a456-426614174200"), null);
+});
+
+test("a network failure returns false and does not throw", async () => {
+  const kv = new MemoryKV();
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = throwingFetch();
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), requestedEvent());
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, false);
+});
+
+const transferEvent = (overrides: Record<string, unknown> = {}): OwnerNotifyEvent => ({
+  event_id: "123e4567-e89b-42d3-a456-426614174202",
+  event_type: "transfer.completed",
+  folio: "SENE-20261127-ABC202",
+  business_name: "Negocio de prueba",
+  created_at: new Date().toISOString(),
+  valid_until: new Date(Date.now() + 30 * 86400000).toISOString(),
+  ...overrides,
+});
+
+test("transfer event sends one email with folio, business and expiry, and never code, phone, holder or device ids", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  // The stored event carries code/whatsapp/holder_name/device ids, but the
+  // email must never include them.
+  const event = {
+    ...transferEvent(),
+    code: "ABCDEFG234",
+    whatsapp: "3312345678",
+    holder_name: "Titular de prueba",
+    old_installation_id: "abcdef12-3456-7890-abcd-ef1234567890",
+    installation_id: "bbbbbbbb-2222-4222-9222-222222222222",
+  } as unknown as OwnerNotifyEvent;
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), event);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, true);
+  assert.equal(calls.length, 2);
+  const raw = decodeRaw(JSON.parse(sendCall(calls).body).raw);
+  assert.equal(decodedSubject(raw), "[SENE GUARDIÁN] Cambio de dispositivo (SENE-20261127-ABC202)");
+  assert.match(raw, /Se cambió el dispositivo vinculado a la licencia\./);
+  assert.match(raw, /SENE-20261127-ABC202/);
+  assert.match(raw, /Negocio de prueba/);
+  assert.match(raw, new RegExp(`Vence: ${String(event.valid_until).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`));
+  assert.match(raw, /Verifica con tus herramientas de propietario antes de avisar\./);
+  assert.equal(raw.includes("ABCDEFG234"), false);
+  assert.equal(raw.includes("3312345678"), false);
+  assert.equal(raw.includes("Titular de prueba"), false);
+  assert.equal(raw.includes("abcdef12-3456-7890-abcd-ef1234567890"), false);
+  assert.equal(raw.includes("bbbbbbbb-2222-4222-9222-222222222222"), false);
+});
+
+test("transfer event without a validity date says 'sin fecha'", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  let sent: boolean;
+  try {
+    sent = await notifyOwnerMuse(notifyEnv(kv), transferEvent({ valid_until: null }));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(sent, true);
+  assert.equal(calls.length, 2);
+  const raw = decodeRaw(JSON.parse(sendCall(calls).body).raw);
+  assert.match(raw, /Vence: sin fecha/);
+});
+
+test("second transfer call with the same event_id does not send again", async () => {
+  const kv = new MemoryKV();
+  const calls: FetchCall[] = [];
+  const originalFetch = globalThis.fetch;
+  (globalThis as any).fetch = mockFetch(200, calls);
+  try {
+    assert.equal(await notifyOwnerMuse(notifyEnv(kv), transferEvent()), true);
+    assert.equal(await notifyOwnerMuse(notifyEnv(kv), transferEvent()), false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(calls.length, 2);
+  assert.equal(await kv.get("notify:v1:123e4567-e89b-42d3-a456-426614174202"), "sent");
+});
