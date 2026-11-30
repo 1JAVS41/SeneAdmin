@@ -1,0 +1,357 @@
+package com.sene.admin
+
+import com.sene.admin.SeneSyncProtocol.SyncEvent
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Pruebas del aplicador idempotente (protocolo §7–§8).
+ *
+ * El backend falso guarda en memoria y reproduce la regla que cumple el
+ * backend real de Android: cada efecto es idempotente por ID de evento.
+ * Así se comprueba la lógica del aplicador sin teléfono ni servidor.
+ */
+class SeneSyncApplierTest {
+
+    private class FakeBackend : SeneSyncBackend {
+        val stock = mutableMapOf("12" to 10, "18" to 5)
+        val prices = mutableMapOf("12" to 2500L, "18" to 3500L)
+        val sales = mutableListOf<SyncEvent>()
+        val damaged = mutableListOf<SyncEvent>()
+        val cash = mutableListOf<SyncEvent>()
+        val attendance = mutableListOf<JSONObjectRecord>()
+        val loans = mutableListOf<SyncEvent>()
+        val loanPayments = mutableListOf<SyncEvent>()
+        val consumptions = mutableListOf<SyncEvent>()
+        val payrollPayments = mutableListOf<SyncEvent>()
+        private val stockEffects = mutableSetOf<String>()
+        private val payrollMoves = mutableSetOf<String>()
+
+        data class JSONObjectRecord(
+            val eventId: String, val employeeId: String, val date: String,
+            var inHour: String, var outHour: String, var status: String
+        )
+
+        override fun productExists(code: String) = code in stock
+
+        override fun adjustStock(code: String, delta: Int, eventId: String): Boolean {
+            val mark = "$eventId|$code"
+            if (mark in stockEffects) return true
+            val current = stock[code] ?: return false
+            stock[code] = maxOf(0, current + delta)
+            stockEffects.add(mark)
+            return true
+        }
+
+        override fun setStock(
+            code: String, name: String, priceCents: Long, category: String, stock: Int, eventId: String
+        ): Boolean {
+            this.stock[code] = stock
+            prices[code] = priceCents
+            return true
+        }
+
+        override fun updateCatalog(
+            code: String, priceCents: Long?, category: String?, eventId: String
+        ): Boolean {
+            if (priceCents != null) prices[code] = priceCents
+            stock.putIfAbsent(code, 0)
+            return true
+        }
+
+        override fun recordSale(event: SyncEvent, items: List<Pair<String, Int>>, totalCents: Long): Boolean {
+            if (sales.any { it.id == event.id }) return true
+            sales.add(event)
+            return true
+        }
+
+        override fun recordDamaged(
+            event: SyncEvent, code: String, qty: Int, motive: String?, doc: String?
+        ): Boolean {
+            if (damaged.any { it.id == event.id }) return true
+            damaged.add(event)
+            return true
+        }
+
+        override fun recordCashOpen(event: SyncEvent, shift: String, initialCents: Long): Boolean {
+            if (cash.any { it.id == event.id }) return true
+            cash.add(event)
+            return true
+        }
+
+        override fun recordCashClose(
+            event: SyncEvent, shift: String, expectedCents: Long, countedCents: Long?
+        ): Boolean {
+            if (cash.any { it.id == event.id }) return true
+            cash.add(event)
+            return true
+        }
+
+        override fun recordAttendanceIn(
+            event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?
+        ): Boolean {
+            if (attendance.any { it.eventId == event.id }) return true
+            attendance.add(JSONObjectRecord(event.id, employeeId, date, hour, "", "EN_CURSO"))
+            return true
+        }
+
+        override fun recordAttendanceOut(
+            event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, motive: String?
+        ): Boolean {
+            if (attendance.any { it.eventId == event.id }) return true
+            val open = attendance.firstOrNull {
+                it.employeeId == employeeId && it.date == date && it.status == "EN_CURSO"
+            }
+            if (open != null) {
+                open.outHour = hour
+                open.status = "COMPLETADA"
+                return true
+            }
+            attendance.add(JSONObjectRecord(event.id, employeeId, date, "", hour, "SALIDA_SIN_ENTRADA"))
+            return true
+        }
+
+        override fun recordLoan(
+            event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?
+        ): Boolean {
+            if (event.id in payrollMoves) return true
+            loans.add(event)
+            payrollMoves.add(event.id)
+            return true
+        }
+
+        override fun recordLoanPayment(
+            event: SyncEvent, employeeId: String, doc: String?, amountCents: Long
+        ): Boolean {
+            if (loanPayments.any { it.id == event.id }) return true
+            loanPayments.add(event)
+            return true
+        }
+
+        override fun recordConsumption(
+            event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long
+        ): Boolean {
+            if (event.id in payrollMoves) return true
+            consumptions.add(event)
+            payrollMoves.add(event.id)
+            return true
+        }
+
+        override fun recordPayrollPayment(
+            event: SyncEvent, employeeId: String, period: String, netCents: Long
+        ): Boolean {
+            if (payrollPayments.any { it.id == event.id }) return true
+            payrollPayments.add(event)
+            return true
+        }
+    }
+
+    private class FakeIds : SeneSyncAppliedIds {
+        private val ids = mutableSetOf<String>()
+        override fun hasApplied(eventId: String) = eventId in ids
+        override fun markApplied(eventId: String): Boolean {
+            ids.add(eventId)
+            return true
+        }
+    }
+
+    private fun event(line: String): SyncEvent = SeneSyncProtocol.parseEventLine(line)!!
+
+    private fun packageOf(vararg lines: String): SeneSyncProtocol.SyncPackage {
+        val text = buildString {
+            append("[SYNC]\nV=1\nFROM=VENTAS\nTO=SENEADMIN\nBATCH=000125\nN=${lines.size}\n")
+            lines.forEach { append(it).append("\n") }
+            append("[/SYNC]")
+        }
+        val parsed = SeneSyncProtocol.parsePackage(text)
+        assertEquals(null, parsed.error)
+        return parsed.pkg!!
+    }
+
+    @Test
+    fun saleAppliesOnceAndLowersStock() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:2,18:1|TOT=350.00|EMP=15|TUR=08"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.ok)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.sales.size)
+        assertEquals(8, backend.stock["12"])
+        assertEquals(4, backend.stock["18"])
+    }
+
+    @Test
+    fun sameEventTwiceDoesNotDuplicate() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:2|TOT=100.00|EMP=15|TUR=08"
+        )
+        val first = SeneSyncApplier.apply(pkg, backend, ids)
+        val second = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), first.ok)
+        assertEquals(listOf("E1"), second.ok)
+        assertEquals(listOf("E1"), second.skipped)
+        assertEquals(1, backend.sales.size)
+        assertEquals(8, backend.stock["12"])
+    }
+
+    @Test
+    fun failedEventIsNotConfirmedAndStaysPending() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        // Producto 99 no existe en el inventario local: la venta no se guarda.
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=99:1|TOT=10.00|EMP=15|TUR=08",
+            "[EC] ID=E2|T=IE|TS=1732958400000|P=12|Q=5|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E2"), out.ok)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.sales.isEmpty())
+        assertEquals(15, backend.stock["12"])
+        assertFalse(ids.hasApplied("E1"))
+        assertTrue(ids.hasApplied("E2"))
+        // El ACK solo lleva lo guardado.
+        val ack = SeneSyncProtocol.buildAckText("000125", out.ok, out.errors)
+        assertEquals("ACK\nBATCH=000125\nOK=E2\nERROR=E1", ack)
+        // Reintento del evento fallido: sigue sin confirmarse.
+        val retry = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), retry.errors)
+        assertEquals(listOf("E2"), retry.skipped)
+    }
+
+    @Test
+    fun invalidEventIsNotSaved() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:2"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.sales.isEmpty())
+        assertEquals(10, backend.stock["12"])
+    }
+
+    @Test
+    fun stockInAndOutAdjust() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=20|EMP=15",
+            "[EC] ID=E2|T=IS|TS=1732958400000|P=12|Q=3|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(27, backend.stock["12"])
+    }
+
+    @Test
+    fun stockInitialSetsAbsoluteValue() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=SI|TS=1732958400000|P=12|NOM=Coca-Cola 600ml|PRC=25.00|CAT=Bebidas|STOCK=48"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(48, backend.stock["12"])
+        assertEquals(2500L, backend.prices["12"])
+    }
+
+    @Test
+    fun damagedLowersStockAndIsRecorded() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PD|TS=1732958400000|P=18|Q=2|M=roto por golpe|D=T1|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(3, backend.stock["18"])
+        assertEquals(1, backend.damaged.size)
+    }
+
+    @Test
+    fun attendanceOutClosesSameRecord() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=AE|TS=1732958400000|EMP=15|H=08:02|TUR=08",
+            "[EC] ID=E2|T=AS|TS=1732958400000|EMP=15|H=17:05|TUR=08|MOT=fin de jornada"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.attendance.size)
+        val record = backend.attendance[0]
+        assertEquals("08:02", record.inHour)
+        assertEquals("17:05", record.outHour)
+        assertEquals("COMPLETADA", record.status)
+    }
+
+    @Test
+    fun attendanceOutWithoutInIsKeptUnresolved() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=AS|TS=1732958400000|EMP=15|H=17:05|TUR=08"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.attendance.size)
+        assertEquals("SALIDA_SIN_ENTRADA", backend.attendance[0].status)
+        assertEquals("", backend.attendance[0].inHour)
+        assertEquals("17:05", backend.attendance[0].outHour)
+    }
+
+    @Test
+    fun payrollPaymentTwiceIsRecordedOnce() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=NP|TS=1732958400000|EMP=15|PER=2026-11-01|NET=4200.00"
+        )
+        SeneSyncApplier.apply(pkg, backend, ids)
+        val second = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(1, backend.payrollPayments.size)
+        assertEquals(listOf("E1"), second.skipped)
+    }
+
+    @Test
+    fun loanAndConsumptionAreRecordedOnce() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=500.00|M=emergencia",
+            "[EC] ID=E2|T=CO|TS=1732958400000|D=doc-2|EMP=15|P=12|Q=1|IMP=35.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.loans.size)
+        assertEquals(1, backend.consumptions.size)
+        assertEquals(9, backend.stock["12"])
+        SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(1, backend.loans.size)
+        assertEquals(1, backend.consumptions.size)
+        assertEquals(9, backend.stock["12"])
+    }
+
+    @Test
+    fun cashOpenAndCloseAreRecorded() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=CA|TS=1732958400000|TUR=08|INI=500.00",
+            "[EC] ID=E2|T=CC|TS=1732958400000|TUR=08|ESP=2350.00|CON=2300.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(2, backend.cash.size)
+    }
+}
