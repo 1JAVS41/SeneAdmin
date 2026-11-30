@@ -68,7 +68,7 @@ object GuardianConfigStore {
     }
 
     @Synchronized fun updateConsent(context: Context, consent: Boolean) {
-        val current = read(context) ?: throw IllegalStateException("Primero configura la instalación de GUARDIÁN.")
+        val current = read(context) ?: throw IllegalStateException("Todavía no hay conexión de GUARDIÁN. Escanea el QR en SENE VENTAS para conectar.")
         save(context, current.installationId, current.ingestToken, consent)
     }
 
