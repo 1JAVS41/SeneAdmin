@@ -19,8 +19,7 @@ class PayrollActivity : Activity() {
     private lateinit var root: LinearLayout
     private var profileDialog: AlertDialog? = null
     // F-24: el diálogo de perfil se abre una sola vez. Al entrar con profile_id,
-    // onCreate lo abre y el callback del sync lo vuelve a pedir al terminar; y
-    // al guardar un movimiento se vuelve a abrir para ver los datos nuevos. Si
+    // onCreate lo abre y el callback del sync lo vuelve a pedir al terminar. Si
     // ya hay uno abierto, se cierra antes de abrir el nuevo: nunca quedan dos
     // apilados y al cerrar el de arriba no aparece otro detrás.
     // Ahorro (A2): juntar decisiones. Cada autorizacion o rechazo ya no dispara
@@ -828,19 +827,6 @@ class PayrollActivity : Activity() {
         return 0L
     }
 
-    private fun addEntry(p:OwnerPayrollStore.Profile,type:String){
-        val amount=field("Importe a descontar",true);val desc=field("Motivo o descripción")
-        val box=LinearLayout(this).apply{orientation=1;setPadding(20,8,20,4);addView(amount);addView(desc)}
-        AlertDialog.Builder(this).setTitle("REGISTRAR "+type).setView(box).setPositiveButton("GUARDAR",null).setNegativeButton("CANCELAR",null).create().also{d->
-            d.setOnShowListener{d.getButton(-1).setOnClickListener{
-                val cents=moneyToCents(amount.text.toString())
-                if(cents==null||cents<=0){amount.error="Importe inválido";return@setOnClickListener}
-                if(!OwnerPayrollStore.addEntry(this,p.id,type,cents,desc.text.toString().trim())){amount.error="No se pudo guardar";return@setOnClickListener}
-                d.dismiss();Toast.makeText(this,"Movimiento guardado",Toast.LENGTH_LONG).show();showProfile(p.id)
-            }}
-            d.show()
-        }
-    }
     private fun payroll(p:OwnerPayrollStore.Profile){
         try{
             val pay=OwnerPayrollStore.createOrGetPayroll(this,p.id)
