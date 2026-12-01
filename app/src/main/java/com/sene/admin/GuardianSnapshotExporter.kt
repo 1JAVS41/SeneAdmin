@@ -265,7 +265,7 @@ object GuardianSnapshotExporter {
                         val label = line.substring(0, separator).trim().uppercase(Locale.ROOT)
                         val rawValue = line.substring(separator + 1).trim()
                         val cents = rawValue.replace(",", "").replace("$", "").replace(" ", "").toDoubleOrNull()
-                            ?.let { (it * 100.0).toLong() }
+                            ?.let { Math.round(it * 100.0) }
                         if (cents != null) when {
                             label.startsWith("VENTAS NETAS") -> values["salesNetCents"] = cents
                             label == "PAGOS A PROVEEDORES" -> values["providerPaymentsCents"] = cents

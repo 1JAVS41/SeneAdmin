@@ -1302,7 +1302,7 @@ class MainActivity : AppCompatActivity() {
             addLabel(card, "CÓDIGO", item.code)
             val category = categoryFor(item.code)
             if (category.isNotBlank()) addLabel(card, "CATEGORÍA", category)
-            addLabel(card, "PRECIO", OwnerPayrollStore.money((item.price * 100.0).toLong()))
+            addLabel(card, "PRECIO", OwnerPayrollStore.money(Math.round(item.price * 100.0)))
             addLabel(card, "EXISTENCIA", item.stock.toString(),
                 if (item.stock > 0) 0xFFDDF4E5.toInt() else 0xFFFFE8E5.toInt())
             if (item.aisle.isNotBlank()) addLabel(card, "PASILLO", item.aisle)
@@ -1445,7 +1445,7 @@ class MainActivity : AppCompatActivity() {
             addLabel(card, "Código", item.code)
             val category = categoryFor(item.code)
             if (category.isNotBlank()) addLabel(card, "Categoría", category)
-            addLabel(card, "Precio", OwnerPayrollStore.money((item.price * 100.0).toLong()))
+            addLabel(card, "Precio", OwnerPayrollStore.money(Math.round(item.price * 100.0)))
             addLabel(card, "Existencia", item.stock.toString(),
                 if (item.stock > 0) 0xFFDDF4E5.toInt() else 0xFFFFE8E5.toInt())
             if (item.aisle.isNotBlank()) addLabel(card, "Pasillo", item.aisle)

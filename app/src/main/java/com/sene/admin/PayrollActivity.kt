@@ -894,6 +894,6 @@ class PayrollActivity : Activity() {
             dot>=0 -> if(value.length-dot-1>2)return null else value
             else -> value
         }
-        return value.toDoubleOrNull()?.takeIf{it>=0}?.let{(it*100.0).toLong()}
+        return value.toDoubleOrNull()?.takeIf{it>=0}?.let{Math.round(it*100.0)}
     }
 }
