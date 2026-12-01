@@ -41,6 +41,10 @@ class MainActivity : AppCompatActivity() {
         // Recepción automática [SYNC]: el Worker revisa las novedades de
         // SENE VENTAS cada 15 minutos, sin que el dueño apriete nada.
         SeneSyncAutoScheduler.ensureScheduled(this)
+        // Push FCM: registra el token de este teléfono para que el servidor
+        // avise al instante cuando llegue algo nuevo. Solo se manda si el
+        // token cambió; el Worker de 15 min queda de respaldo.
+        SeneFcmTokenRegistrar.registerIfChanged(this)
         // No mostrar la pantalla principal hasta crear el PIN o autenticar al dueño.
         // La limpieza de archivos no debe retrasar el acceso inicial a SeneAdmin.
         val cleanupContext = applicationContext

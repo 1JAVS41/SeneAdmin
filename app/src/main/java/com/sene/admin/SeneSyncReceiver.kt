@@ -20,10 +20,12 @@ import android.content.Context
  * o para el ACK. Las pantallas normales (inventario, ventas, reportes,
  * búsquedas) siguen leyendo solo los almacenes locales y no llaman aquí.
  *
- * Disparo automático: SeneSyncAutoWorker (WorkManager, cada 15 min, solo
- * con red) ejecuta [syncBlocking] sin que el dueño apriete nada: es el
- * único mecanismo de recepción desde 2026-11-30 (orden del dueño; se
- * quitaron el botón "SINCRONIZAR AHORA" y la revisión al abrir el tablero).
+ * Disparo automático: al llegar un aviso push FCM (type="sync"),
+ * SeneFcmService ejecuta [syncBlocking] al instante, sin que el dueño
+ * apriete nada (orden del dueño 2026-11-30). SeneSyncAutoWorker
+ * (WorkManager, cada 15 min, solo con red) queda SOLO de respaldo por si
+ * algún aviso push no llega. El botón "SINCRONIZAR AHORA" y la revisión
+ * al abrir el tablero siguen quitados.
  * Las pantallas normales (inventario, ventas, reportes, búsquedas) siguen
  * leyendo solo los almacenes locales y no llaman aquí.
  */
