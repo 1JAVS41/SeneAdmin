@@ -132,7 +132,9 @@ object OwnerPayrollStore {
         value=when {
             comma>=0 && dot>=0 && comma>dot -> value.replace(".","").replace(',','.')
             comma>=0 && dot>=0 -> value.replace(",","")
-            comma>=0 -> if(value.length-comma-1 in 1..2)value.replace(',','.') else value.replace(",","")
+            // Coma sin punto después y con más de 2 cifras detrás: se rechaza,
+            // igual que moneyToCents y que VENTAS. "100,500" no es $100,500.
+            comma>=0 -> if(value.length-comma-1 in 1..2)value.replace(',','.') else return null
             else -> value
         }
         // Más de 2 decimales o un monto negativo se rechazan: no se recortan
