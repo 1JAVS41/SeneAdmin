@@ -13,6 +13,17 @@ object OwnerPayrollStore {
     data class Profile(val id:String,val name:String,val phone:String,val weeklySalaryCents:Long,val payDay:String,val workDays:String,val hours:Int,val createdAt:String="",val firstShiftAt:String="",val puesto:String="")
     data class Entry(val id:String,val profileId:String,val type:String,val date:String,val description:String,val amountCents:Long,val payrollId:String)
     data class Payroll(val id:String,val profileId:String,val period:String,val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,val loanCents:Long,val consumptionCents:Long,val netCents:Long,val status:String,val createdAt:String,val paidAt:String,val deliveredCents:Long)
+    /**
+     * Milisegundos trabajados de un turno. Solo un turno cerrado CON entrada
+     * suma horas: una salida sin entrada (startedAt=0, la salida de un turno
+     * que cruzó la medianoche quedó como turno huérfano) aporta 0. Antes su
+     * closedAt — una marca de tiempo, no horas — se contaba como trabajado
+     * y el neto salía en cientos de millones (2026-12-01: $179,610,012.00).
+     * No se usa en importEarlyExit: ahí se calcula un faltante y un turno
+     * huérfano ya lo deja en 0 por sí solo; cambiarlo crearía descuentos falsos.
+     */
+    fun workedMillisOfShift(startedAt: Long, closedAt: Long): Long =
+        if (startedAt > 0L && closedAt > startedAt) closedAt - startedAt else 0L
     private const val PREFS="sene_admin_payroll_v1"
     private const val PROFILES="profiles"
     private const val ENTRIES="entries"
@@ -212,7 +223,7 @@ object OwnerPayrollStore {
         ordered.forEachIndexed{index,item->item.put("number",index+1);normalized.put(item)}
         record.put("shifts",normalized)
         val open=ordered.any{it.optLong("closedAt",0L)<=0L}
-        val total=ordered.sumOf{(it.optLong("closedAt",0L)-it.optLong("startedAt",0L)).coerceAtLeast(0L)}
+        val total=ordered.sumOf{workedMillisOfShift(it.optLong("startedAt",0L),it.optLong("closedAt",0L))}
         val latest=ordered.lastOrNull()
         val aggregate=when{
             open->"WORKING"
@@ -276,10 +287,11 @@ object OwnerPayrollStore {
             val todayKey=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(today.time)
             val status=when{
                 shifts.any{it.closedAt<=0L}->"WORKING"
-                shifts.isNotEmpty()&&shifts.sumOf{(it.closedAt-it.startedAt).coerceAtLeast(0L)}>=p.hours*3600000L->"WORKED"
+                shifts.isNotEmpty()&&shifts.sumOf{workedMillisOfShift(it.startedAt,it.closedAt)}>=p.hours*3600000L->"WORKED"
                 shifts.any{it.status=="EARLY_EXIT"}||stored=="EARLY_EXIT"->"EARLY_EXIT"
                 stored=="WORKED"->"WORKED";stored=="ADMIN_CLOSED"->"ADMIN_CLOSED";stored=="WORKING"->"WORKING"
-                key>=todayKey||!isScheduled->"FUTURE"
+                !isScheduled->"FUTURE"
+                key>=todayKey->"NO_RECORD"
                 else->if(createdDate.isNotBlank()&&key<createdDate)"NO_RECORD" else "NOT_WORKED"
             }
             DayAttendance(dayName.uppercase(Locale("es","MX")),SimpleDateFormat("dd/MM",Locale("es","MX")).format(date.time),
@@ -756,7 +768,7 @@ object OwnerPayrollStore {
                 val record=attendance.optJSONObject(SimpleDateFormat("yyyy-MM-dd",Locale.US).format(cal.time))
                 if(record!=null){
                     val shifts=shiftArray(record)
-                    val worked=(0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{(it.optLong("closedAt",0L)-it.optLong("startedAt",0L)).coerceAtLeast(0L)}?:0L}
+                    val worked=(0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{workedMillisOfShift(it.optLong("startedAt",0L),it.optLong("closedAt",0L))}?:0L}
                     overtimeMillis+=(worked-p.hours*3600000L).coerceAtLeast(0L)
                 }
                 cal.add(Calendar.DAY_OF_YEAR,1)
@@ -768,8 +780,7 @@ object OwnerPayrollStore {
         val partialTodayMillis=if(todayStatus=="WORKING"&&todayKey>=payableStart&&todayKey<=week){
             val record=attendance.optJSONObject(todayKey)
             val shifts=if(record!=null)shiftArray(record) else JSONArray()
-            (0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{if(it.optLong("closedAt",0L)>0L)
-                (it.optLong("closedAt")-it.optLong("startedAt")).coerceAtLeast(0L) else 0L}?:0L}
+            (0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{workedMillisOfShift(it.optLong("startedAt",0L),it.optLong("closedAt",0L))}?:0L}
         }else 0L
         val partialTodayCents=(hourlyRate.toDouble()*partialTodayMillis/3600000.0).toLong()
         val accruedGross=baseGross+overtimeCents+partialTodayCents
