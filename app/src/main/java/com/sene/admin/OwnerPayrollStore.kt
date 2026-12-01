@@ -19,8 +19,12 @@ object OwnerPayrollStore {
      * que cruzó la medianoche quedó como turno huérfano) aporta 0. Antes su
      * closedAt — una marca de tiempo, no horas — se contaba como trabajado
      * y el neto salía en cientos de millones (2026-12-01: $179,610,012.00).
-     * No se usa en importEarlyExit: ahí se calcula un faltante y un turno
-     * huérfano ya lo deja en 0 por sí solo; cambiarlo crearía descuentos falsos.
+     * No se usa en importEarlyExit: ahí se calcula un faltante y el
+     * huérfano se excluye de la suma y de hasEarlyExit — si se sumara,
+     * taparía la salida anticipada real del mismo día (F-25); si él solo
+     * marcara la salida anticipada, se descontaría la jornada completa
+     * por horas que se trabajaron el día anterior (su status guardado
+     * es EARLY_EXIT).
      */
     fun workedMillisOfShift(startedAt: Long, closedAt: Long): Long =
         if (startedAt > 0L && closedAt > startedAt) closedAt - startedAt else 0L
@@ -375,8 +379,17 @@ object OwnerPayrollStore {
         val record=all.optJSONObject(r.workerId)?.optJSONObject(day)?:return true
         val shifts=shiftArray(record)
         val hasOpen=(0 until shifts.length()).any{shifts.optJSONObject(it)?.optLong("closedAt",0L)?.let{it<=0L}?:false}
-        val hasEarlyExit=(0 until shifts.length()).any{shifts.optJSONObject(it)?.optString("status")=="EARLY_EXIT"}
-        val worked=(0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{(it.optLong("closedAt",0L)-it.optLong("startedAt",0L)).coerceAtLeast(0L)}?:0L}
+        // Solo turnos CON entrada: un huérfano (startedAt=0, salida sin
+        // entrada) guarda su closedAt como marca de tiempo (~1.7 billones
+        // de ms) y al sumarlo crudo tapaba la salida anticipada real del
+        // mismo día (F-25). Y tampoco puede ser él quien marque la salida
+        // anticipada: en el JSON antiguo el huérfano se guarda con status
+        // EARLY_EXIT, y si fuera el único turno del día, descontar la
+        // jornada completa sería falso — esas horas se trabajaron el día
+        // anterior. Por eso hasEarlyExit también mira solo turnos reales.
+        val isRealShift={o:JSONObject?->(o?.optLong("startedAt",0L)?:0L)>0L}
+        val hasEarlyExit=(0 until shifts.length()).any{val o=shifts.optJSONObject(it);isRealShift(o)&&o?.optString("status")=="EARLY_EXIT"}
+        val worked=(0 until shifts.length()).sumOf{i->val o=shifts.optJSONObject(i);if(o==null||!isRealShift(o))0L else (o.optLong("closedAt",0L)-o.optLong("startedAt",0L)).coerceAtLeast(0L)}
         val missing=if(hasOpen||!hasEarlyExit)0L else(p.hours*3600000L-worked).coerceAtLeast(0L)
         val days=p.workDays.split(Regex("[,;|]")).map{it.trim()}.filter{it.isNotBlank()}.distinct().size
         if(days<=0)return true
