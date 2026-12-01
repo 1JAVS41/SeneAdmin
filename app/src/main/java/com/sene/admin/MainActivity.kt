@@ -51,6 +51,13 @@ class MainActivity : AppCompatActivity() {
         Thread {
             try { SeneAdminStore.cleanupIfDue(cleanupContext) } catch (_: Exception) { }
             try { InventoryLocalStore.cleanupIfDue(cleanupContext) } catch (_: Exception) { }
+            // F-17: la migración del log provisional y el arreglo de los
+            // días ya guardados con cierre cruzado (lunes "En curso" +
+            // huérfano 00:12 del martes) corren al abrir la app: antes solo
+            // se llamaban desde asistencias/sync, que hoy están parados,
+            // así que sin esto el arreglo no se vería. Una sola vez por
+            // bandera; después solo son dos lecturas de bandera.
+            try { AttendanceStore.migrateProvisionalAttendance(cleanupContext) } catch (_: Exception) { }
         }.start()
         if (!AccessPinStore.hasPin(this)) {
             askCreatePin {

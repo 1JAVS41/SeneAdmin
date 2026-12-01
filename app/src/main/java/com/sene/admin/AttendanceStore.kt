@@ -43,6 +43,7 @@ object AttendanceStore {
     private const val KEY_WORKER_PINS = "worker_pins"
     private const val KEY_CORRECTIONS = "corrections"
     private const val KEY_MIGRATED = "migrated_v1"
+    private const val KEY_REPAIRED_CROSS_MIDNIGHT = "repaired_cross_midnight_v1"
 
     private fun payrollPrefs(c: Context) =
         c.applicationContext.getSharedPreferences(PAYROLL_PREFS, Context.MODE_PRIVATE)
@@ -411,6 +412,42 @@ object AttendanceStore {
         }
     }
 
+    /** Día anterior `yyyy-MM-dd` ("" si la fecha no es válida). */
+    private fun previousDay(date: String): String {
+        return try {
+            val cal = Calendar.getInstance().apply {
+                time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return ""
+                add(Calendar.DAY_OF_YEAR, -1)
+            }
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+        } catch (_: Exception) {
+            ""
+        }
+    }
+
+    /**
+     * Día al que pertenece una salida: el día del evento si tiene un turno
+     * abierto; si no, el día anterior si tiene uno abierto (cruce de
+     * medianoche); si no, el día del evento y la salida queda huérfana,
+     * como antes. Devuelve null si el evento ya estaba aplicado en alguno
+     * de los dos días (idempotencia por eventId).
+     */
+    private fun resolveOutTarget(
+        c: Context,
+        employeeId: String,
+        date: String,
+        eventId: String,
+        day: DayRecord?
+    ): Pair<DayRecord?, String>? {
+        if (day != null && AttendanceCore.hasEventId(day, eventId)) return null
+        if (day?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) return day to date
+        val yesterday = previousDay(date)
+        val prev = if (yesterday.isNotBlank()) loadDay(c, employeeId, yesterday) else null
+        if (prev != null && AttendanceCore.hasEventId(prev, eventId)) return null
+        return if (prev?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) prev to yesterday
+        else day to date
+    }
+
     /** Aplica un evento AS. Igual que [applySyncIn]: nunca rechaza por perfil desconocido. */
     @Synchronized
     fun applySyncOut(
@@ -436,27 +473,75 @@ object AttendanceStore {
             // Sin turno abierto en ninguno de los dos días, queda como salida
             // sin entrada, como antes. La idempotencia por eventId se revisa
             // en los dos días para no aplicar el mismo evento dos veces.
-            if (day != null && AttendanceCore.hasEventId(day, eventId)) return true
-            val targetDay = if (day?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) {
-                day
-            } else {
-                val yesterday = try {
-                    val cal = Calendar.getInstance().apply {
-                        time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return false
-                        add(Calendar.DAY_OF_YEAR, -1)
-                    }
-                    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
-                } catch (_: Exception) { "" }
-                val prev = if (yesterday.isNotBlank()) loadDay(c, employeeId, yesterday) else null
-                if (prev != null && AttendanceCore.hasEventId(prev, eventId)) return true
-                if (prev?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) prev else day
-            }
-            val targetDate = targetDay?.date ?: date
+            val target = resolveOutTarget(c, employeeId, date, eventId, day) ?: return true
+            val (targetDay, targetDate) = target
             val next = AttendanceCore.applySyncOut(targetDay, employeeId, targetDate, ts, shiftLabel, eventId, motive, sched)
             val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
             saveDay(c, finalized)
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * Repara los días ya guardados con un cierre que cruzó la medianoche
+     * (F-17): si un día tiene una salida huérfana (sin entrada) y el día
+     * anterior tiene un turno abierto, la salida cierra ese turno y la
+     * huérfana se quita del día. Corre una sola vez (bandera propia): la
+     * migración del log provisional ya corrió en el teléfono y no vuelve a
+     * correr, así que sin este paso el lunes seguiría "En curso" y el
+     * martes seguiría mostrando el segundo turno fantasma. No inventa
+     * entradas: si el día anterior no tiene turno abierto, la huérfana se
+     * deja como está para resolverla a mano. Tampoco toca la nómina: el
+     * dinero ya estaba bien gracias a workedMillisOfShift; solo el registro
+     * queda como debió quedar. Si algo falla a mitad, no se pone la
+     * bandera y se reintenta en la próxima llamada (lo ya reparado no se
+     * vuelve a tocar: la huérfana ya no está y el cierre ya lleva el
+     * eventId de la salida).
+     */
+    private fun repairStoredCrossMidnightOrphans(c: Context) {
+        if (prefs(c).getBoolean(KEY_REPAIRED_CROSS_MIDNIGHT, false)) return
+        try {
+            for (employeeId in attendanceWorkerIds(c)) {
+                val days = loadDays(c, employeeId).toSortedMap()
+                for ((date, day) in days) {
+                    val orphans = day.shifts.filter {
+                        it.status == AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA && it.inTs <= 0L && it.outTs > 0L
+                    }
+                    if (orphans.isEmpty()) continue
+                    val yesterday = previousDay(date)
+                    if (yesterday.isBlank()) continue
+                    var prev = loadDay(c, employeeId, yesterday) ?: continue
+                    var changedPrev = false
+                    var changedDay = false
+                    var current = day
+                    for (orphan in orphans) {
+                        val open = prev.shifts.firstOrNull {
+                            it.status == AttendanceCore.SHIFT_EN_CURSO && it.inTs > 0L
+                        } ?: continue
+                        // La salida tiene que ser después de la entrada del
+                        // turno abierto; si no, no es su cierre y se deja.
+                        if (orphan.outTs <= open.inTs) continue
+                        val sched = schedule(c, employeeId)
+                        val closed = AttendanceCore.applySyncOut(
+                            prev, employeeId, yesterday, orphan.outTs,
+                            orphan.shiftLabel, orphan.outEventId, orphan.motive.ifBlank { null }, sched
+                        )
+                        prev = AttendanceCore.finalizeDay(closed, sched) ?: closed
+                        changedPrev = true
+                        current = current.copy(shifts = current.shifts.filter { it.id != orphan.id })
+                        changedDay = true
+                    }
+                    if (changedPrev) saveDay(c, prev)
+                    if (changedDay) {
+                        val finalized = AttendanceCore.finalizeDay(current, schedule(c, employeeId)) ?: current
+                        saveDay(c, finalized)
+                    }
+                }
+            }
+            prefs(c).edit().putBoolean(KEY_REPAIRED_CROSS_MIDNIGHT, true).commit()
+        } catch (_: Exception) {
+            // Sin bandera: se reintenta en la próxima llamada.
         }
     }
 
@@ -472,6 +557,11 @@ object AttendanceStore {
      */
     @Synchronized
     fun migrateProvisionalAttendance(c: Context): Boolean {
+        // Primero se reparan los días ya guardados con un cierre que cruzó
+        // la medianoche (F-17). La migración ya corrió una vez en el
+        // teléfono y no vuelve a correr, así que este arreglo lleva su
+        // propia bandera y corre aunque la migración ya esté hecha.
+        repairStoredCrossMidnightOrphans(c)
         if (prefs(c).getBoolean(KEY_MIGRATED, false)) return true
         return try {
             val rows = SeneSyncStore.readLog(c, SeneSyncStore.LOG_ATTENDANCE)
@@ -508,10 +598,28 @@ object AttendanceStore {
                         val outEventId = row.optString("outEventId").ifBlank {
                             if (inHour.isNotBlank()) "$eventId|OUT" else eventId
                         }
-                        day = AttendanceCore.applySyncOut(
-                            day, employeeId, date, outTs, shift, outEventId,
-                            row.optString("motive").ifBlank { null }, sched
-                        )
+                        // La salida puede pertenecer al turno del día
+                        // anterior (cruce de medianoche): misma búsqueda
+                        // que applySyncOut (F-17). Sin ella, un cierre que
+                        // aún esté en el log provisional volvería a quedar
+                        // como salida huérfana en el día del evento.
+                        val target = resolveOutTarget(c, employeeId, date, outEventId, day)
+                        if (target != null) {
+                            val (targetDay, targetDate) = target
+                            val applied = AttendanceCore.applySyncOut(
+                                targetDay, employeeId, targetDate, outTs, shift, outEventId,
+                                row.optString("motive").ifBlank { null }, sched
+                            )
+                            if (targetDate == date) {
+                                day = applied
+                            } else {
+                                // La salida cerró el turno del día anterior:
+                                // se guarda ese día ahora; `day` sigue siendo
+                                // el día del evento y se guarda abajo.
+                                val fin = AttendanceCore.finalizeDay(applied, sched) ?: applied
+                                if (!saveDay(c, fin)) allOk = false
+                            }
+                        }
                     }
                 }
                 val current = day ?: continue
