@@ -135,6 +135,14 @@ object SeneSyncReceiver {
         @Suppress("UNUSED_VARIABLE")
         val ackText = SeneSyncProtocol.buildAckText(pkg.batch, outcome.ok, outcome.errors)
         val ack = SeneSyncApi.sendAck(installation, pkg.batch, outcome.ok, outcome.errors)
+        // F-19: el servidor confirmó el ACK: esos eventos quedan 'acked' y
+        // nunca se reenvían, así que sus ids y marcas de stock se pueden
+        // olvidar. Si el ACK no llegó, no se olvida nada: el servidor puede
+        // reenviarlos y las marcas siguen protegiendo contra el doble
+        // aplicado. Las marcas de nómina no se tocan (cruce exacto F-18).
+        if (ack.ok) {
+            SeneSyncStore.forgetAckedEvents(app, outcome.ok)
+        }
         val appliedCount = outcome.ok.size - outcome.skipped.size
         // La hora se actualiza solo si llegó al menos un evento NUEVO: si
         // todos los eventos fallaron o ya estaban guardados, nada nuevo

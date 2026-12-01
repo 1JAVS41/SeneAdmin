@@ -8,10 +8,15 @@ import org.json.JSONObject
  * Receptor [SYNC] — almacén local persistente.
  *
  * Guarda, solo en este teléfono (SharedPreferences):
- * - Los IDs de evento ya aplicados (idempotencia; los 1000 más recientes).
+ * - Los IDs de evento ya aplicados cuyo ACK aún no confirma el servidor
+ *   (idempotencia; F-19). El servidor solo vuelve a entregar eventos
+ *   pendientes, así que al confirmar el ACK el id se olvida
+ *   (forgetAckedEvents); el tope de 1000 queda solo como resguardo.
  * - Las marcas de efectos ya aplicados por evento (stock y movimientos de
  *   nómina), para que un reintento tras un fallo a mitad de evento no
- *   duplique nada.
+ *   duplique nada. Las de stock se olvidan con el ACK como los ids; las
+ *   de nómina NO (la F-18 las usa de cruce exacto y una solicitud del
+ *   servidor puede seguir pendiente semanas).
  * - Los registros [EC] que aún no tienen pantalla propia en SeneAdmin:
  *   ventas, dañados, caja, abonos de préstamo y pagos de nómina.
  *   Las asistencias ya no son provisionales: viven en attendance_days
@@ -52,6 +57,14 @@ object SeneSyncStore {
 
     private const val KEEP_IDS = 1000
     private const val KEEP_LOG = 500
+    /**
+     * Tope propio de las marcas de movimientos de nómina (F-19): no se
+     * olvidan con el ACK como los ids (la F-18 las usa de cruce exacto y
+     * una solicitud del servidor puede seguir PENDIENTE semanas hasta que
+     * el dueño la autorice o rechace). Los eventos PR/CO son pocos, así
+     * que 5000 cubre años y la lista sigue acotada.
+     */
+    private const val KEEP_PAYROLL_MOVES = 5000
 
     private fun prefs(c: Context) =
         c.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -104,7 +117,38 @@ object SeneSyncStore {
         val moves = readList(c, KEY_PAYROLL_MOVES)
         if (eventId in moves) return true
         moves.add(eventId)
-        return writeList(c, KEY_PAYROLL_MOVES, moves.takeLast(KEEP_IDS))
+        return writeList(c, KEY_PAYROLL_MOVES, moves.takeLast(KEEP_PAYROLL_MOVES))
+    }
+
+    /**
+     * Olvida los eventos que el servidor ya confirmó con el ACK (F-19).
+     *
+     * El servidor solo vuelve a entregar eventos con status 'pending'
+     * (POST /sync/pending); los que el ACK confirmó quedan 'acked' y
+     * nunca se reenvían. Por eso basta con recordar un evento aplicado
+     * hasta que su ACK llega al servidor: al confirmarse, su id y sus
+     * marcas de efecto de stock se pueden borrar sin riesgo de que el
+     * evento se aplique dos veces. Si el ACK no llegó (ack.ok == false),
+     * NO se olvida nada: el servidor puede reenviar el evento y la marca
+     * sigue protegiendo.
+     *
+     * NO se borran las marcas de movimientos de nómina
+     * (payroll_entry_events): la F-18 las usa como cruce exacto (el id
+     * de la solicitud del servidor es el id del evento sync) y una
+     * solicitud puede seguir PENDIENTE semanas hasta que el dueño la
+     * autorice o rechace. Esas marcas se quedan con su propio tope
+     * (KEEP_PAYROLL_MOVES).
+     */
+    @Synchronized fun forgetAckedEvents(c: Context, eventIds: Collection<String>): Boolean {
+        if (eventIds.isEmpty()) return true
+        val ids = eventIds.toSet()
+        val applied = readList(c, KEY_APPLIED_IDS).filterNot { it in ids }
+        val effects = readList(c, KEY_STOCK_EFFECTS).filterNot { key ->
+            ids.any { id -> key.startsWith("$id|") }
+        }
+        val okApplied = writeList(c, KEY_APPLIED_IDS, applied)
+        val okEffects = writeList(c, KEY_STOCK_EFFECTS, effects)
+        return okApplied && okEffects
     }
 
     /** Añade un registro a un log ([EC] sin almacén propio todavía). */
