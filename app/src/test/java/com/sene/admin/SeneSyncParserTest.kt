@@ -114,6 +114,9 @@ class SeneSyncParserTest {
         assertNull(SeneSyncProtocol.parseProductList("12"))
         assertNull(SeneSyncProtocol.parseProductList("12:x"))
         assertNull(SeneSyncProtocol.parseProductList(""))
+        // F-06: cantidad negativa (corrección de venta: devuelve unidades).
+        assertEquals(listOf("12" to -1), SeneSyncProtocol.parseProductList("12:-1"))
+        assertEquals(listOf("12" to -1, "18" to 1), SeneSyncProtocol.parseProductList("12:-1,18:1"))
     }
 
     @Test
@@ -130,6 +133,18 @@ class SeneSyncParserTest {
                 SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:2")!!
             )
         )
+    }
+
+    @Test
+    fun validateCorrectionSaleAllowsNegativeTotal() {
+        // F-06: devolución (TOT negativo), cambio (TOT = diferencia) y
+        // cambio sin diferencia (TOT cero) son V válidas.
+        val ret = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:-1|TOT=-100.00")!!
+        assertNull(SeneSyncProtocol.validate(ret))
+        val exch = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:-1,18:1|TOT=25.00")!!
+        assertNull(SeneSyncProtocol.validate(exch))
+        val zero = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:-1,18:1|TOT=0.00")!!
+        assertNull(SeneSyncProtocol.validate(zero))
     }
 
     @Test

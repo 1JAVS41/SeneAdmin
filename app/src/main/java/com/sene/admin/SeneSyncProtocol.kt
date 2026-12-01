@@ -106,7 +106,9 @@ object SeneSyncProtocol {
             if (kv.size != 2) return null
             val code = kv[0].trim()
             val qty = kv[1].trim().toIntOrNull() ?: return null
-            if (code.isBlank() || qty <= 0) return null
+            // F-06: la cantidad puede ser negativa (corrección de venta:
+            // devuelve unidades). El 0 sigue sin valer.
+            if (code.isBlank() || qty == 0) return null
             out.add(code to qty)
         }
         return out.ifEmpty { null }
@@ -246,7 +248,10 @@ object SeneSyncProtocol {
             return null
         }
         return when (event.type) {
-            "V" -> need("D") ?: needMoney("TOT")
+            // F-06: TOT puede ser negativo (corrección de venta: devolución
+            // o cambio). Como el ESP del CC tras la F-05: el total es
+            // aritmética, no un importe que deba ser >= 0.
+            "V" -> need("D") ?: needMoney("TOT", Long.MIN_VALUE)
                 ?: if (event.products() == null) "P no es lista de productos válida." else null
             "IE", "IS" -> needSingleProduct() ?: needQty("Q")
             "SI" -> needSingleProduct() ?: needIntMin("STOCK", 0)

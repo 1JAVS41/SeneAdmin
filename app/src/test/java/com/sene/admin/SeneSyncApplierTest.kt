@@ -197,6 +197,61 @@ class SeneSyncApplierTest {
     }
 
     @Test
+    fun returnCorrectionRestoresStockAndSubtractsTotal() {
+        // F-06: venta de 2 unidades del 12 ($200.00) y devolución de 1 ($100.00).
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:2|TOT=200.00|EMP=15|TUR=08",
+            "[EC] ID=E2|T=V|TS=1732958401000|D=T1|P=12:-1|TOT=-100.00|EMP=15|TUR=08"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(2, backend.sales.size)
+        // Venta 8 unidades, devolución 1: quedan 9.
+        assertEquals(9, backend.stock["12"])
+        // El total neto es 200 - 100 = 100 (lo que suma el tablero).
+        val net = backend.sales.sumOf { it.money("TOT") ?: 0L }
+        assertEquals(10000L, net)
+    }
+
+    @Test
+    fun exchangeCorrectionSwapsStockAndAdjustsTotal() {
+        // F-06: cambio del 12 ($100.00) por el 18 ($125.00): diferencia +$25.00.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:1|TOT=100.00|EMP=15|TUR=08",
+            "[EC] ID=E2|T=V|TS=1732958401000|D=T1|P=12:-1,18:1|TOT=25.00|EMP=15|TUR=08"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(10, backend.stock["12"])
+        assertEquals(4, backend.stock["18"])
+        val net = backend.sales.sumOf { it.money("TOT") ?: 0L }
+        assertEquals(12500L, net)
+    }
+
+    @Test
+    fun damagedReturnCorrectionPlusDamagedKeepsStock() {
+        // F-06: devolución dañada: la V devuelve la unidad (+1) y el PD la
+        // baja a dañados (-1). El neto en existencia es cero y queda registrada.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:1|TOT=100.00|EMP=15|TUR=08",
+            "[EC] ID=E2|T=V|TS=1732958401000|D=T1|P=12:-1|TOT=-100.00|EMP=15|TUR=08",
+            "[EC] ID=E3|T=PD|TS=1732958401000|P=12|Q=1|M=roto|D=T1|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(9, backend.stock["12"])
+        assertEquals(1, backend.damaged.size)
+        val net = backend.sales.sumOf { it.money("TOT") ?: 0L }
+        assertEquals(0L, net)
+    }
+
+    @Test
     fun sameEventTwiceDoesNotDuplicate() {
         val backend = FakeBackend()
         val ids = FakeIds()
