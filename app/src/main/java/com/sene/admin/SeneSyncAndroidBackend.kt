@@ -265,8 +265,10 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
     ): Boolean {
         if (SeneSyncStore.hasPayrollMove(app, event.id)) return true
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
-        val description = "Préstamo SYNC ${event.id}" +
-            (if (!doc.isNullOrBlank()) " · Doc $doc" else "") +
+        // La descripción visible no lleva códigos internos (auditoría,
+        // hallazgo 14): el código del evento se guarda aparte, en
+        // SeneSyncStore (markPayrollMove), no en el texto que ve el dueño.
+        val description = "Préstamo · " + OwnerPayrollStore.money(amountCents) +
             (if (!motive.isNullOrBlank()) " · $motive" else "")
         val saved = try {
             OwnerPayrollStore.addEntry(app, employeeId, "PRESTAMO", amountCents, description, date)
@@ -298,8 +300,7 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
     ): Boolean {
         if (SeneSyncStore.hasPayrollMove(app, event.id)) return true
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
-        val description = "Consumo SYNC ${event.id} · $code x$qty" +
-            (if (!doc.isNullOrBlank()) " · Doc $doc" else "")
+        val description = "Consumo · $code x$qty · " + OwnerPayrollStore.money(amountCents)
         val saved = try {
             OwnerPayrollStore.addEntry(app, employeeId, "CONSUMO", amountCents, description, date)
         } catch (_: Exception) {
