@@ -1053,5 +1053,8 @@ object OwnerPayrollStore {
         }
         return Calendar.getInstance().get(Calendar.DAY_OF_WEEK)==expected
     }
-    fun money(cents:Long)="$" + String.format(Locale.US,"%,.2f",cents/100.0)
+    // F-34 (resto): el texto se forma desde centavos enteros, sin Double;
+    // se conserva el separador de miles y el negativo como "$-5.00" (la
+    // diferencia de caja puede ser negativa y sí se muestra).
+    fun money(cents:Long):String{val neg=cents<0;val a=if(neg)-cents else cents;return "$"+(if(neg)"-" else "")+String.format(Locale.US,"%,d",a/100)+"."+String.format(Locale.US,"%02d",a%100)}
 }
