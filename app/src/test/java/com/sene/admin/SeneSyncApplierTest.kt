@@ -21,6 +21,7 @@ class SeneSyncApplierTest {
         val sales = mutableListOf<SyncEvent>()
         val damaged = mutableListOf<SyncEvent>()
         val cash = mutableListOf<SyncEvent>()
+        val providerPayments = mutableListOf<SyncEvent>()
         val attendance = mutableListOf<JSONObjectRecord>()
         val loans = mutableListOf<SyncEvent>()
         val loanPayments = mutableListOf<SyncEvent>()
@@ -87,6 +88,14 @@ class SeneSyncApplierTest {
         ): Boolean {
             if (cash.any { it.id == event.id }) return true
             cash.add(event)
+            return true
+        }
+
+        override fun recordProviderPayment(
+            event: SyncEvent, code: String, qty: Int, amountCents: Long
+        ): Boolean {
+            if (providerPayments.any { it.id == event.id }) return true
+            providerPayments.add(event)
             return true
         }
 
@@ -446,5 +455,52 @@ class SeneSyncApplierTest {
         val out = SeneSyncApplier.apply(pkg, backend, ids)
         assertTrue(out.errors.isEmpty())
         assertEquals(2, backend.cash.size)
+    }
+
+    @Test
+    fun inventoryInWithProviderPaymentRecordsIt() {
+        // F-29: pago de $500 por 10 piezas: llegan las 10 piezas Y los $500.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15|PAG=500.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(20, backend.stock["12"])
+        assertEquals(1, backend.providerPayments.size)
+        assertEquals(50000L, backend.providerPayments[0].money("PAG"))
+        // Reintento: no se duplica el pago ni el stock.
+        SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(1, backend.providerPayments.size)
+        assertEquals(20, backend.stock["12"])
+    }
+
+    @Test
+    fun inventoryInWithoutPaymentRecordsNothing() {
+        // Entrada sin pago (solo mercancía): igual que antes, no se inventa pago.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(20, backend.stock["12"])
+        assertTrue(backend.providerPayments.isEmpty())
+    }
+
+    @Test
+    fun inventoryInWithZeroPaymentRecordsNothing() {
+        // Pago de $0: no se anota ningún pago, no se rompe nada.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15|PAG=0.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(20, backend.stock["12"])
+        assertTrue(backend.providerPayments.isEmpty())
     }
 }

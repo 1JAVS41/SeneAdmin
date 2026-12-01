@@ -50,6 +50,14 @@ interface SeneSyncBackend {
     /** CC: guarda el cierre de caja del turno (CON puede ser null). */
     fun recordCashClose(event: SyncEvent, shift: String, expectedCents: Long, countedCents: Long?): Boolean
 
+    /**
+     * IE con PAG (F-29): anota el pago al proveedor en el historial de
+     * caja. Implementación por defecto: sin efecto (los backends de
+     * pruebas no lo guardan); el backend real de Android lo sobrescribe.
+     * Es idempotente por ID de evento, como los demás registros.
+     */
+    fun recordProviderPayment(event: SyncEvent, code: String, qty: Int, amountCents: Long): Boolean = true
+
     /** AE: abre un registro de asistencia (estado EN CURSO). */
     fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?): Boolean
 
@@ -170,7 +178,7 @@ object SeneSyncApplier {
         return try {
             when (event.type) {
                 "V" -> applySale(event, backend)
-                "IE" -> applyStockMove(event, backend, +1)
+                "IE" -> applyInventoryIn(event, backend)
                 "IS" -> applyStockMove(event, backend, -1)
                 "SI" -> backend.setStock(
                     code = event.field("P")!!,
@@ -244,6 +252,21 @@ object SeneSyncApplier {
         val code = event.field("P") ?: return false
         val qty = event.intField("Q") ?: return false
         return backend.adjustStock(code, sign * qty, event.id)
+    }
+
+    /**
+     * IE: suma la existencia y, si trae PAG (pago al proveedor, F-29),
+     * anota el pago en el historial de caja. Sin PAG no se inventa
+     * ningún pago. Si el pago no se pudo anotar, el evento queda en
+     * ERROR y se reintenta (el ajuste de stock es idempotente por ID).
+     */
+    private fun applyInventoryIn(event: SyncEvent, backend: SeneSyncBackend): Boolean {
+        if (!applyStockMove(event, backend, +1)) return false
+        val paid = event.money("PAG") ?: return true
+        if (paid <= 0L) return true
+        val code = event.field("P") ?: return false
+        val qty = event.intField("Q") ?: return false
+        return backend.recordProviderPayment(event, code, qty, paid)
     }
 
     /** PD: baja la existencia y lo anota en el historial de dañados. */

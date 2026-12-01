@@ -229,6 +229,22 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_CASH, record)
     }
 
+    /** IE con PAG (F-29): anota el pago al proveedor en el historial de caja. */
+    override fun recordProviderPayment(
+        event: SyncEvent, code: String, qty: Int, amountCents: Long
+    ): Boolean {
+        if (SeneSyncStore.hasInLog(app, SeneSyncStore.LOG_CASH, event.id)) return true
+        val record = JSONObject()
+            .put("eventId", event.id)
+            .put("kind", "PAG")
+            .put("code", code)
+            .put("qty", qty)
+            .put("amountCents", amountCents)
+            .put("employeeId", event.field("EMP").orEmpty())
+            .put("ts", event.tsMillis)
+        return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_CASH, record)
+    }
+
     // ---- Asistencias (AttendanceStore: attendance_days) ----
 
     override fun recordAttendanceIn(

@@ -1149,6 +1149,7 @@ class MainActivity : AppCompatActivity() {
         return when (last.optString("kind")) {
             "CA" -> "Turno abierto" + if (whenText.isBlank()) "" else " desde $whenText"
             "CC" -> "Turno cerrado" + if (whenText.isBlank()) "" else " · $whenText"
+            "PAG" -> "Pago a proveedor" + if (whenText.isBlank()) "" else " · $whenText"
             else -> "Sin movimientos de caja"
         }
     }
@@ -1190,6 +1191,9 @@ class MainActivity : AppCompatActivity() {
                         }
                         addLabel(content, "CIERRE · $whenText", detail, 0xFFFFE8E5.toInt())
                     }
+                    "PAG" -> addLabel(content, "PAGO A PROVEEDOR · $whenText",
+                        "Producto: " + record.optString("code") + " · Cantidad: " + record.optInt("qty", 0) + " piezas\nPagado: " + OwnerPayrollStore.money(record.optLong("amountCents", 0L)),
+                        0xFFFFE8E5.toInt())
                     else -> Unit
                 }
             }

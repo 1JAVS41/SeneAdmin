@@ -154,6 +154,33 @@ class SeneSyncParserTest {
     }
 
     @Test
+    fun validateInventoryInWithProviderPayment() {
+        // F-29: el IE con PAG válido pasa; sin PAG también pasa.
+        val withPayment = SeneSyncProtocol.parseEventLine(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15|PAG=500.00"
+        )!!
+        assertNull(SeneSyncProtocol.validate(withPayment))
+        assertEquals(50000L, withPayment.money("PAG"))
+        val withoutPayment = SeneSyncProtocol.parseEventLine(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15"
+        )!!
+        assertNull(SeneSyncProtocol.validate(withoutPayment))
+    }
+
+    @Test
+    fun validateInventoryInRejectsBadProviderPayment() {
+        // PAG negativo o con texto no es dinero válido: el evento va a ERROR.
+        val negative = SeneSyncProtocol.parseEventLine(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15|PAG=-5.00"
+        )!!
+        assertNotNull(SeneSyncProtocol.validate(negative))
+        val text = SeneSyncProtocol.parseEventLine(
+            "[EC] ID=E1|T=IE|TS=1732958400000|P=12|Q=10|EMP=15|PAG=abc"
+        )!!
+        assertNotNull(SeneSyncProtocol.validate(text))
+    }
+
+    @Test
     fun validateAttendanceRequiresEmployeeAndHour() {
         val ok = SeneSyncProtocol.parseEventLine("[EC] ID=E1|T=AE|TS=1732958400000|EMP=15|H=08:02|TUR=08")!!
         assertNull(SeneSyncProtocol.validate(ok))

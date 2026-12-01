@@ -253,7 +253,11 @@ object SeneSyncProtocol {
             // aritmética, no un importe que deba ser >= 0.
             "V" -> need("D") ?: needMoney("TOT", Long.MIN_VALUE)
                 ?: if (event.products() == null) "P no es lista de productos válida." else null
-            "IE", "IS" -> needSingleProduct() ?: needQty("Q")
+            // F-29: PAG es opcional (solo el ingreso con pago lo trae); si
+            // viene debe ser dinero válido >= 0. Sin PAG no se inventa pago.
+            "IE" -> needSingleProduct() ?: needQty("Q")
+                ?: (f["PAG"]?.let { needMoney("PAG") })
+            "IS" -> needSingleProduct() ?: needQty("Q")
             "SI" -> needSingleProduct() ?: needIntMin("STOCK", 0)
                 ?: (f["PRC"]?.let { needMoney("PRC") })
             "MC" -> needSingleProduct()
