@@ -302,7 +302,11 @@ object OwnerPayrollStore {
                 stored=="WORKED"->"WORKED";stored=="ADMIN_CLOSED"->"ADMIN_CLOSED";stored=="WORKING"->"WORKING"
                 !isScheduled->"FUTURE"
                 key>=todayKey->"NO_RECORD"
-                else->if(createdDate.isNotBlank()&&key<createdDate)"NO_RECORD" else "NOT_WORKED"
+                // F-27: sin días laborales configurados no hay día que faltar;
+                // los días pasados sin registro quedan como "Aún no tenía registro",
+                // no como "No asistió" (antes scheduled.isEmpty() los marcaba a
+                // todos como laborables y caían en NOT_WORKED).
+                else->if(scheduled.isEmpty()||(createdDate.isNotBlank()&&key<createdDate))"NO_RECORD" else "NOT_WORKED"
             }
             DayAttendance(dayName.uppercase(Locale("es","MX")),SimpleDateFormat("dd/MM",Locale("es","MX")).format(date.time),
                 status,record.optString("started"),record.optString("closed"),shifts)
