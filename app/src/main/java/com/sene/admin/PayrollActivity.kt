@@ -17,6 +17,12 @@ import java.util.Locale
 
 class PayrollActivity : Activity() {
     private lateinit var root: LinearLayout
+    private var profileDialog: AlertDialog? = null
+    // F-24: el diálogo de perfil se abre una sola vez. Al entrar con profile_id,
+    // onCreate lo abre y el callback del sync lo vuelve a pedir al terminar; y
+    // al guardar un movimiento se vuelve a abrir para ver los datos nuevos. Si
+    // ya hay uno abierto, se cierra antes de abrir el nuevo: nunca quedan dos
+    // apilados y al cerrar el de arriba no aparece otro detrás.
     // Ahorro (A2): juntar decisiones. Cada autorizacion o rechazo ya no dispara
     // su propia sincronizacion: se espera 30 s desde la ultima decision y se
     // mandan todas las pendientes en una sola llamada. La decision ya quedo
@@ -465,6 +471,12 @@ class PayrollActivity : Activity() {
     }
     private fun showProfile(id: String) {
         val p = OwnerPayrollStore.profile(this, id) ?: return
+        // F-24: si el diálogo de perfil ya está abierto, se cierra antes de
+        // abrir el nuevo. Así el segundo llamado (callback del sync, o guardar
+        // un movimiento) no apila otro encima: siempre hay uno solo, con los
+        // datos recién leídos.
+        profileDialog?.takeIf { it.isShowing }?.dismiss()
+        profileDialog = null
         // Si la nómina no se pudo armar, se guarda el motivo real para
         // mostrarlo en vez del letrero engañoso "Falta configurar el sueldo
         // semanal" (auditoría, hallazgo 1).
@@ -699,6 +711,8 @@ class PayrollActivity : Activity() {
         dialog = AlertDialog.Builder(this).setTitle("TRABAJADOR · " + p.name)
             .setView(ScrollView(this).apply { addView(box) })
             .setPositiveButton("CERRAR", null).create()
+        dialog.setOnDismissListener { if (profileDialog === dialog) profileDialog = null }
+        profileDialog = dialog
         dialog.show()
     }
 
