@@ -44,6 +44,9 @@ class QrReceiveActivity : Activity() {
         val installationId = intent.getStringExtra("installation_id").orEmpty().trim()
         val ingestToken = intent.getStringExtra("ingest_token").orEmpty().trim()
         val sharedKey = intent.getStringExtra("shared_key").orEmpty().trim()
+        // Nombre del negocio, si SENE VENTAS lo manda (clave "businessName"):
+        // se muestra en el encabezado del tablero en vez de "SENE ADMIN".
+        val businessName = intent.getStringExtra("businessName").orEmpty().trim()
         if (installationId.isBlank() || ingestToken.isBlank() || sharedKey.isBlank()) {
             Toast.makeText(this, "Faltan datos de SENE VENTAS. Inténtalo de nuevo.", Toast.LENGTH_LONG).show()
             setResult(RESULT_CANCELED)
@@ -60,7 +63,10 @@ class QrReceiveActivity : Activity() {
             // Se conserva el consentimiento que ya tenía; si no había ninguno,
             // el usuario lo dio al tocar "PASAR A SENEADMIN" en SENE VENTAS.
             val consent = existing?.consent ?: true
-            GuardianConfigStore.save(this, installationId, ingestToken, consent)
+            // El nombre del negocio se guarda si viene en el pase; si no
+            // viene, se conserva el que ya estaba guardado.
+            val nameToSave = businessName.ifBlank { existing?.businessName.orEmpty() }
+            GuardianConfigStore.save(this, installationId, ingestToken, consent, nameToSave)
             guardianSaved = true
             if (consent) GuardianAutoSyncScheduler.ensureScheduled(this)
         } catch (e: Exception) {

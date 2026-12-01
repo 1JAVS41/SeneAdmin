@@ -214,22 +214,20 @@ object AttendanceStore {
 
     // ---- Horarios ----
 
-    /** Horario del trabajador; si no hay uno guardado, el de por defecto con las horas del perfil. */
-    fun schedule(c: Context, employeeId: String, dailyHours: Int = 9): Schedule {
-        val stored = try {
+    /**
+     * Horario del trabajador, o null si el patrón aún no configuró uno.
+     * Sin horario no se inventa ninguno (antes se inventaba 08:00–17:00 y
+     * marcaba retardos falsos; auditoría, hallazgo 8): con null no se
+     * calcula retardo y la pantalla muestra "Sin horario configurado".
+     */
+    fun schedule(c: Context, employeeId: String): Schedule? {
+        return try {
             val all = JSONObject(prefs(c).getString(KEY_SCHEDULES, "{}") ?: "{}")
             val raw = all.optJSONObject(employeeId) ?: JSONObject()
             AttendanceCore.scheduleFromMap(jsonToMap(raw))
         } catch (_: Exception) {
             null
         }
-        if (stored != null) return stored
-        val profileHours = try {
-            OwnerPayrollStore.profile(c, employeeId)?.hours?.takeIf { it in 1..24 }
-        } catch (_: Exception) {
-            null
-        }
-        return AttendanceCore.defaultSchedule(employeeId, profileHours ?: dailyHours)
     }
 
     fun saveSchedule(c: Context, schedule: Schedule): Boolean {
@@ -655,11 +653,18 @@ object AttendanceStore {
         }.filter { it.isNotBlank() }.toSet()
     }
 
-    private fun expectedMillisPerDay(sched: Schedule): Long {
-        val entry = AttendanceCore.hourToMinutes(sched.entryHour)
-        val exit = AttendanceCore.hourToMinutes(sched.exitHour)
-        if (entry < 0 || exit <= entry) return 0L
-        return (exit - entry).toLong() * 60_000L
+    /**
+     * Jornada esperada del día: la del horario configurado, o la del perfil
+     * (horas por día) cuando no hay horario. Nunca se inventa un horario:
+     * sin horario, la medida es la jornada del perfil, no las 08:00.
+     */
+    private fun expectedMillisPerDay(sched: Schedule?, hours: Int): Long {
+        if (sched != null) {
+            val entry = AttendanceCore.hourToMinutes(sched.entryHour)
+            val exit = AttendanceCore.hourToMinutes(sched.exitHour)
+            if (entry >= 0 && exit > entry) return (exit - entry).toLong() * 60_000L
+        }
+        return hours.coerceIn(1, 24).toLong() * 60 * 60_000L
     }
 
     fun periodSummary(
@@ -673,7 +678,8 @@ object AttendanceStore {
         val workDays = parseWorkDays(profile?.workDays.orEmpty())
         val sched = schedule(c, employeeId)
         return AttendanceCore.periodSummary(
-            days, startDate, endDate, workDays, today(), expectedMillisPerDay(sched)
+            days, startDate, endDate, workDays, today(),
+            expectedMillisPerDay(sched, profile?.hours ?: 9)
         )
     }
 
@@ -689,7 +695,8 @@ object AttendanceStore {
         val workDays = parseWorkDays(profile?.workDays.orEmpty())
         val sched = schedule(c, employeeId)
         return AttendanceCore.monthSummary(
-            days, startDate, endDate, workDays, today(), expectedMillisPerDay(sched)
+            days, startDate, endDate, workDays, today(),
+            expectedMillisPerDay(sched, profile?.hours ?: 9)
         )
     }
 
@@ -730,7 +737,7 @@ object AttendanceStore {
         val label = StringBuilder()
         label.append(date)
         label.append(" (").append(AttendanceCore.dayOfWeekName(date)).append("): ")
-        label.append(status)
+        label.append(AttendanceCore.dayStatusLabel(status))
         if (day?.exception?.isNotBlank() == true) {
             if (day.exceptionMotive.isNotBlank()) label.append(" · ").append(day.exceptionMotive)
         } else if (day != null && day.shifts.isNotEmpty()) {
@@ -774,7 +781,7 @@ object AttendanceStore {
             val days = loadDays(c, workerId)
             val workDays = parseWorkDays(profile?.workDays.orEmpty())
             val sched = schedule(c, workerId)
-            val expected = expectedMillisPerDay(sched)
+            val expected = expectedMillisPerDay(sched, profile?.hours ?: 9)
             val lines = mutableListOf<String>()
             var current = startDate
             while (current <= endDate && current.isNotBlank()) {

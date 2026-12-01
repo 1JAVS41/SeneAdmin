@@ -769,8 +769,11 @@ object AttendanceCore {
 
     /**
      * Aplica un evento AE ya validado: si el ID ya se aplicó, devuelve el
-     * día sin cambios (no duplica). Si hay un turno abierto, crea el nuevo
-     * turno marcando ambos como inconsistentes (el evento no puede
+     * día sin cambios (no duplica). Si ese día ya hay un turno con la
+     * misma hora de entrada, el dato también se trata como ya aplicado
+     * (el mismo evento reenviado con otro ID no crea otro turno, igual
+     * que mergeShift con los reportes). Si hay un turno abierto, crea el
+     * nuevo turno marcando ambos como inconsistentes (el evento no puede
      * preguntar; el panel lo muestra para resolver).
      */
     fun applySyncIn(
@@ -784,13 +787,18 @@ object AttendanceCore {
     ): DayRecord {
         val base = day ?: DayRecord(employeeId, date, emptyList())
         if (hasEventId(base, eventId)) return base
+        if (base.shifts.any { it.inTs > 0L && it.inTs == stableTs(ts) }) return base
         return when (val result = registerIn(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule)) {
             is InResult.Created -> result.day
             is InResult.AlreadyOpen -> registerInForce(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule).day
         }
     }
 
-    /** Aplica un evento AS ya validado: si el ID ya se aplicó, devuelve el día sin cambios. */
+    /**
+     * Aplica un evento AS ya validado: si el ID ya se aplicó, devuelve el
+     * día sin cambios. Si ese día ya hay un turno cerrado a la misma hora
+     * de salida, el dato también se trata como ya aplicado.
+     */
     fun applySyncOut(
         day: DayRecord?,
         employeeId: String,
@@ -803,6 +811,7 @@ object AttendanceCore {
     ): DayRecord {
         val base = day ?: DayRecord(employeeId, date, emptyList())
         if (hasEventId(base, eventId)) return base
+        if (base.shifts.any { it.outTs > 0L && it.outTs == stableTs(ts) }) return base
         return registerOut(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, motive, schedule).let {
             when (it) {
                 is OutResult.Closed -> it.day
@@ -833,6 +842,24 @@ object AttendanceCore {
         SHIFT_SALIDA_ANTICIPADA -> "SALIDA ANTICIPADA"
         SHIFT_CERRADA_POR_PATRON -> "CERRADA POR EL PATRÓN"
         SHIFT_SALIDA_SIN_ENTRADA -> "SALIDA SIN ENTRADA"
+        else -> status
+    }
+
+    /**
+     * Estado de un DÍA en palabras simples, las mismas que ya usa la
+     * pantalla (reporte de asistencias compartido; auditoría, hallazgo 15).
+     */
+    fun dayStatusLabel(status: String): String = when (status) {
+        DAY_TRABAJADO -> "Jornada completada"
+        DAY_FALTA -> "No asistió"
+        DAY_DESCANSO -> "Descanso"
+        DAY_PERMISO -> "Permiso"
+        DAY_VACACIONES -> "Vacaciones"
+        DAY_EN_CURSO -> "En curso"
+        DAY_INCOMPLETO -> "Incompleto"
+        DAY_SALIDA_ANTICIPADA -> "Cierre anticipado"
+        DAY_SIN_REGISTRO -> "Sin registro"
+        DAY_FUTURO -> "Sin registro"
         else -> status
     }
 
@@ -933,14 +960,6 @@ object AttendanceCore {
         val tolerance = (map["toleranceMin"] as? Number)?.toInt() ?: 0
         if (!validHour(entryHour) || !validHour(exitHour)) return null
         return Schedule(employeeId, entryHour, exitHour, tolerance.coerceAtLeast(0))
-    }
-
-    /** Horario por defecto cuando el patrón aún no configuró uno: 08:00 a 17:00, tolerancia 0. */
-    fun defaultSchedule(employeeId: String, dailyHours: Int = 9): Schedule {
-        val entry = "08:00"
-        val exitMinutes = hourToMinutes(entry) + dailyHours.coerceIn(1, 24) * 60
-        val exit = "%02d:%02d".format(exitMinutes / 60 % 24, exitMinutes % 60)
-        return Schedule(employeeId, entry, exit, 0)
     }
 
     fun correctionToMap(correction: Correction): Map<String, Any?> = mapOf(

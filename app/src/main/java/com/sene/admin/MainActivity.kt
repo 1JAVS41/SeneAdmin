@@ -137,6 +137,11 @@ class MainActivity : AppCompatActivity() {
 
     override fun onResume() {
         super.onResume()
+        // El tablero se redibuja al volver a la app: lo que llegó por sync
+        // mientras estaba en segundo plano se ve sin salir y entrar
+        // (auditoría, hallazgo 5). Solo con el acceso ya concedido: en el
+        // primer arranque, detrás del diálogo de PIN no se muestra nada.
+        if (accessGranted) showHome()
         // La actualización se solicita automáticamente cada dos horas.
         // Al volver a primer plano solo se comprueba si ya venció ese intervalo.
         if (ServerPairing.isLinked(this)) {
@@ -335,7 +340,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    /**
+     * Primera apertura tras vincular: pide los datos una sola vez de
+     * inmediato (syncNow). Solo si hay vínculo por QR y nunca llegó nada:
+     * después de la primera vez, el push y el ciclo de 15 min se encargan.
+     */
+    private fun requestFirstSyncIfNeeded() {
+        try {
+            if (GuardianConfigStore.read(this) == null) return
+            val prefs = getSharedPreferences("sene_admin_first_sync", MODE_PRIVATE)
+            if (prefs.getBoolean("requested", false)) return
+            if (SeneSyncStore.lastSuccess(this) > 0L) return
+            prefs.edit().putBoolean("requested", true).commit()
+            SeneSyncReceiver.syncNow(this)
+        } catch (_: Exception) {
+        }
+    }
+
     private fun showHome() {
+        // Primera apertura tras vincular: pedir los datos una vez de
+        // inmediato, sin esperar al ciclo automático (auditoría, hallazgo 19).
+        requestFirstSyncIfNeeded()
         fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
         val navy = 0xFF145A43.toInt()
         val pale = 0xFFF4F7F4.toInt()
@@ -354,7 +379,8 @@ class MainActivity : AppCompatActivity() {
             elevation = dp(5).toFloat()
         }
         val linked = ServerPairing.isLinked(this)
-        val guardianLinked = GuardianConfigStore.read(this) != null
+        val guardianConfig = GuardianConfigStore.read(this)
+        val guardianLinked = guardianConfig != null
         val headerRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = android.view.Gravity.CENTER_VERTICAL
@@ -374,7 +400,10 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
         }
         headerText.addView(TextView(this).apply {
-            text = if(linked) ServerPairing.businessName(this@MainActivity) else "SENE ADMIN"
+            // Nombre del negocio que llegó con el QR; si aún no llegó
+            // ninguno, "SENE ADMIN" (auditoría, hallazgo 9).
+            text = if(linked) ServerPairing.businessName(this@MainActivity)
+                else guardianConfig?.businessName?.takeIf { it.isNotBlank() } ?: "SENE ADMIN"
             textSize = 24f; typeface = Typeface.DEFAULT_BOLD; setTextColor(-1)
         })
         headerText.addView(TextView(this).apply {
@@ -492,6 +521,28 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dp(2), 0, dp(14))
             })
         }
+        // Primera apertura tras vincular, mientras no haya llegado nada: el
+        // tablero dice que está recibiendo datos, no solo "Sin datos"
+        // (auditoría, hallazgo 19).
+        if (guardianLinked && lastSyncMillis == 0L && allReports.isEmpty() &&
+            effectiveInventory == null && workerProfiles.isEmpty()) {
+            dashboard.addView(TextView(this).apply {
+                text = "Recibiendo datos..."
+                textSize = 12f; setTextColor(SENE_MUTED)
+                setPadding(0, dp(2), 0, dp(14))
+            })
+        }
+        // Si algo de lo último que llegó no se pudo guardar, avisarlo con
+        // palabras simples en vez de dejar el tablero como si todo estuviera
+        // bien (auditoría, hallazgo 6).
+        val lastSyncErrors = try { SeneSyncStore.lastResult(this).third } catch (_: Exception) { 0 }
+        if (lastSyncErrors > 0) {
+            dashboard.addView(TextView(this).apply {
+                text = "No se pudo guardar todo lo que llegó. Revisa el inventario."
+                textSize = 12f; setTextColor(0xFF9C2F25.toInt())
+                setPadding(0, dp(2), 0, dp(14))
+            })
+        }
         fun dashboardCard(label: String, value: String, sub: String): LinearLayout {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -529,12 +580,12 @@ class MainActivity : AppCompatActivity() {
         dashboardRow(
             dashboardCard("VENTAS HOY", salesToday ?: "Sin datos de hoy",
                 if (salesToday == null) "Sin reporte de ventas"
-                else if (salesFromSync) "Según lo recibido por sync"
+                else if (salesFromSync) "Según lo recibido hoy"
                 else "Según reportes de hoy"),
             dashboardCard("PRODUCTOS",
                 effectiveInventory?.let { it.items.size.toString() } ?: "Sin datos",
                 if (effectiveInventory == null) "Sin inventario recibido"
-                else if (latestInventory == null) "En inventario (por sync)"
+                else if (latestInventory == null) "En inventario"
                 else "En inventario")
         )
         dashboardRow(
@@ -606,14 +657,19 @@ class MainActivity : AppCompatActivity() {
             }
             dashboard.addView(row, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
         }
-        // Trabajadores y Nómina viven en PayrollActivity. Asistencias tiene su
-        // pantalla propia (AttendanceActivity): panel del patrón, registro por
-        // PIN, detalle, configuración, correcciones y reportes.
-        // Dañados tiene su pantalla propia.
+        // Trabajadores y Nómina viven en PayrollActivity. Nómina abre directo
+        // la nómina cuando hay un solo trabajador (hallazgo 17); con varios,
+        // abre la lista. Asistencias tiene su pantalla propia
+        // (AttendanceActivity): panel del patrón, registro por PIN, detalle,
+        // configuración, correcciones y reportes. Dañados tiene su pantalla propia.
         quickActionRow(
             Triple("▦", "Inventario") { showSeneInventory() },
             Triple("♙", "Trabajadores") { startActivity(Intent(this, PayrollActivity::class.java)) },
-            Triple("$", "Nómina") { startActivity(Intent(this, PayrollActivity::class.java)) }
+            Triple("$", "Nómina") {
+                startActivity(Intent(this, PayrollActivity::class.java).apply {
+                    putExtra("open_payroll", true)
+                })
+            }
         )
         quickActionRow(
             Triple("≡", "Reportes") { showReports() },
@@ -935,6 +991,37 @@ class MainActivity : AppCompatActivity() {
             .setPositiveButton("CERRAR", null).show()
     }
 
+    /** Nombre del producto por su código, según la última copia de inventario recibida. */
+    private fun productNameFor(code: String): String {
+        if (code.isBlank()) return code
+        return try {
+            val snap = InventoryLocalStore.snapshot(this, "INVENTARIO_MAESTRO")
+                ?: InventoryLocalStore.snapshot(this, "INVENTARIO_SENE")
+            snap?.items?.firstOrNull { it.code == code }?.name?.takeIf { it.isNotBlank() } ?: code
+        } catch (_: Exception) { code }
+    }
+
+    /** Categoría del producto según el último hecho de catálogo recibido (SI/MC). */
+    private fun categoryFor(code: String): String {
+        if (code.isBlank()) return ""
+        return try {
+            val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_CATALOG)
+            var found = ""
+            for (i in 0 until log.length()) {
+                val row = log.optJSONObject(i) ?: continue
+                if (row.optString("code") == code) {
+                    val cat = row.optString("category").trim()
+                    if (cat.isNotBlank()) found = cat
+                }
+            }
+            found
+        } catch (_: Exception) { "" }
+    }
+
+    private fun formatDamagedDate(ts: Long): String =
+        if (ts <= 0L) "Sin fecha"
+        else java.text.SimpleDateFormat("d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "MX")).format(java.util.Date(ts))
+
     private fun showDamagedProducts() {
         val reports = SeneAdminStore.reports(this)
             .sortedWith(compareBy<SeneReport> { it.date }.thenBy { it.time }.thenBy { it.number })
@@ -958,12 +1045,25 @@ class MainActivity : AppCompatActivity() {
             setPadding(14, 12, 14, 12)
             setBackgroundColor(SENE_BG)
         }
-        if (records.isEmpty()) {
+        // Dañados que llegaron por el canal nuevo [SYNC] (LOG_DAMAGED), con
+        // la misma forma que los de los reportes (auditoría, hallazgo 7).
+        val syncDamaged = try {
+            val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_DAMAGED)
+            (0 until log.length()).mapNotNull { log.optJSONObject(it) }
+        } catch (_: Exception) { emptyList() }
+        if (records.isEmpty() && syncDamaged.isEmpty()) {
             addLabel(content, "ESTADO", "No hay productos dañados registrados.", 0xFFDDF4E5.toInt())
         } else {
             records.values.forEach { parts ->
                 addLabel(content, parts[1], "Código: " + parts[0] + " · Cantidad: " + parts[2] +
                     "\nFecha: " + parts[3] + "\nMotivo: " + parts[4] + "\nTrabajador: " + parts[5], 0xFFFFE8E5.toInt())
+            }
+            syncDamaged.forEach { row ->
+                val code = row.optString("code")
+                val worker = OwnerPayrollStore.profile(this, row.optString("employeeId"))?.name.orEmpty()
+                addLabel(content, productNameFor(code), "Código: " + code + " · Cantidad: " + row.optInt("qty", 0) +
+                    "\nFecha: " + formatDamagedDate(row.optLong("ts", 0L)) + "\nMotivo: " + row.optString("motive") +
+                    (if (worker.isNotBlank()) "\nTrabajador: $worker" else ""), 0xFFFFE8E5.toInt())
             }
         }
         AlertDialog.Builder(this).setTitle("PRODUCTOS DAÑADOS")
@@ -1192,6 +1292,8 @@ class MainActivity : AppCompatActivity() {
             }
             addLabel(card, "PRODUCTO", item.name, 0xFFFFE082.toInt())
             addLabel(card, "CÓDIGO", item.code)
+            val category = categoryFor(item.code)
+            if (category.isNotBlank()) addLabel(card, "CATEGORÍA", category)
             addLabel(card, "PRECIO", OwnerPayrollStore.money((item.price * 100.0).toLong()))
             addLabel(card, "EXISTENCIA", item.stock.toString(),
                 if (item.stock > 0) 0xFFDDF4E5.toInt() else 0xFFFFE8E5.toInt())
@@ -1222,30 +1324,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showSettingsMenu() {
-        val options=arrayOf("Cambiar PIN de acceso","Activar / desactivar huella","Vincular / cambiar carpeta compartida")
+        // La vinculación por carpeta compartida ya no se ofrece: la conexión
+        // ahora es por QR y los datos pasan solos (auditoría, hallazgo 11).
+        val options=arrayOf("Cambiar PIN de acceso","Activar / desactivar huella")
         AlertDialog.Builder(this).setTitle("AJUSTES").setItems(options) { _,which ->
-            when(which) { 0->askChangePin(); 1->toggleFingerprint(); 2->explainSharedFolder() }
+            when(which) { 0->askChangePin(); 1->toggleFingerprint() }
         }.setNegativeButton("CERRAR",null).show()
-    }
-
-    private fun explainSharedFolder() {
-        AlertDialog.Builder(this)
-            .setTitle("VINCULAR / CAMBIAR CARPETA COMPARTIDA")
-            .setMessage(
-                "Antes de continuar, el dueño debe preparar una carpeta compartida o sincronizada " +
-                "a la que tengan acceso los dos teléfonos. Si está en la nube, compártela también " +
-                "con la cuenta que se utiliza en el otro teléfono.\n\n" +
-                "1. Pulsa CONTINUAR y busca la carpeta compartida en el selector de archivos de Android.\n" +
-                "2. Puedes seleccionar la carpeta principal compartida; si ya existe una carpeta llamada INVENTARIO-SENE, también puedes seleccionarla directamente.\n" +
-                "3. Pulsa «Usar esta carpeta» y después «Permitir», si Android lo solicita.\n" +
-                "4. Repite la vinculación en SENE VENTAS y SENE ADMIN, en sus respectivos teléfonos, seleccionando exactamente la misma carpeta.\n" +
-                "5. No necesitas introducir ninguna clave de cifrado: ambas aplicaciones protegen sus datos automáticamente.\n\n" +
-                "SENE organizará INVENTARIO-SENE, INVENTARIO-MAESTRO y REPORTES. Si seleccionas directamente INVENTARIO-SENE, la aplicación utilizará esa carpeta como destino y no creará otra carpeta igual dentro. " +
-                "No borres ni renombres esas carpetas. Si cambias la carpeta vinculada, los archivos que estén en la carpeta anterior no se trasladan automáticamente."
-            )
-            .setPositiveButton("CONTINUAR") { _, _ -> SharedInventoryManager.chooseFolder(this) }
-            .setNegativeButton("CANCELAR", null)
-            .show()
     }
 
     private fun askCreatePin(onSaved: () -> Unit = {}) {
@@ -1351,6 +1435,8 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, 0, 0, 7)
             })
             addLabel(card, "Código", item.code)
+            val category = categoryFor(item.code)
+            if (category.isNotBlank()) addLabel(card, "Categoría", category)
             addLabel(card, "Precio", OwnerPayrollStore.money((item.price * 100.0).toLong()))
             addLabel(card, "Existencia", item.stock.toString(),
                 if (item.stock > 0) 0xFFDDF4E5.toInt() else 0xFFFFE8E5.toInt())

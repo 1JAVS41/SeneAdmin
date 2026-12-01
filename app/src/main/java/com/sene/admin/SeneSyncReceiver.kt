@@ -92,7 +92,7 @@ object SeneSyncReceiver {
                 okIds = emptyList(), errorIds = emptyList(),
                 applied = 0, skipped = 0, ackSent = false,
                 message = "SeneAdmin aún no está vinculado con SENE VENTAS. " +
-                    "Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN."
+                    "Escanea el QR en SENE VENTAS. Los datos pasan solos a SeneAdmin."
             )
         val pending = SeneSyncApi.fetchPending(installation, SYNC_LIMIT)
         if (!pending.ok) {
@@ -145,6 +145,13 @@ object SeneSyncReceiver {
             SeneSyncStore.recordSuccess(
                 app, System.currentTimeMillis(), pkg.batch,
                 outcome.ok.size, outcome.errors.size
+            )
+        } else if (outcome.errors.isNotEmpty()) {
+            // Nada nuevo se guardó, pero algo llegó con error: el tablero
+            // debe avisar (auditoría, hallazgo 6). La hora de "Última
+            // sincronización" no se mueve: nada nuevo llegó.
+            SeneSyncStore.recordLastResult(
+                app, pkg.batch, outcome.ok.size, outcome.errors.size
             )
         }
         val message = when {

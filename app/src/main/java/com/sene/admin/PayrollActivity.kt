@@ -42,20 +42,38 @@ class PayrollActivity : Activity() {
             if (!isFinishing && !isDestroyed) {
                 if (!profileId.isNullOrBlank() && OwnerPayrollStore.profile(this, profileId) != null) {
                     showProfile(profileId)
-                } else {
+                } else if (!openPayrollDirect()) {
                     render()
                     if (intent.getBooleanExtra("show_requests", false)) showRequests()
                 }
             }
         }
         if (profileId.isNullOrBlank()) {
-            render()
-            if(intent.getBooleanExtra("show_requests",false)) window.decorView.post { showRequests() }
+            if (!openPayrollDirect()) {
+                render()
+                if(intent.getBooleanExtra("show_requests",false)) window.decorView.post { showRequests() }
+            }
         } else if (OwnerPayrollStore.profile(this, profileId) != null) {
             setContentView(TextView(this).apply { text = "Perfil del trabajador"; setPadding(24, 24, 24, 24) })
             showProfile(profileId)
         } else render()
     }
+
+    /**
+     * Nómina directa: cuando el tablero pide "Nómina" y hay un solo
+     * trabajador, abre su nómina sin pasar por la lista. Con varios
+     * trabajadores, o sin el extra "open_payroll", devuelve false y el
+     * llamador abre la lista normal (auditoría, hallazgo 17).
+     */
+    private fun openPayrollDirect(): Boolean {
+        if (!intent.getBooleanExtra("open_payroll", false)) return false
+        val profiles = try { OwnerPayrollStore.profiles(this) } catch (_: Exception) { emptyList() }
+        if (profiles.size != 1) return false
+        setContentView(TextView(this).apply { text = "Perfil del trabajador"; setPadding(24, 24, 24, 24) })
+        showProfile(profiles.first().id)
+        return true
+    }
+
     private fun render() {
         fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
         root = LinearLayout(this).apply {
@@ -312,10 +330,30 @@ class PayrollActivity : Activity() {
                 if(parts.size>=6)damaged.add(Triple(report.workerId,report.date+" "+report.time,parts))
             }
         }
-        if(damaged.isNotEmpty()) section("PRODUCTOS DAÑADOS")
+        // Dañados que llegaron por el canal nuevo [SYNC] (LOG_DAMAGED), con
+        // la misma forma que los de los reportes (auditoría, hallazgo 7).
+        val syncDamaged = try {
+            val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_DAMAGED)
+            (0 until log.length()).mapNotNull { log.optJSONObject(it) }
+        } catch (_: Exception) { emptyList() }
+        if (damaged.isNotEmpty() || syncDamaged.isNotEmpty()) section("PRODUCTOS DAÑADOS")
         damaged.forEach { (workerId,date,parts) ->
             infoCard("PRODUCTO DAÑADO",workerId,
                 "Producto: ${parts[1]}\nCódigo: ${parts[0]}\nCantidad: ${parts[2]}\nFecha: ${parts[3].ifBlank{date}}\nMotivo: ${parts[4]}",0xFFFFE8E5.toInt())
+        }
+        syncDamaged.forEach { row ->
+            val code = row.optString("code")
+            val productName = try {
+                (InventoryLocalStore.snapshot(this, "INVENTARIO_MAESTRO")
+                    ?: InventoryLocalStore.snapshot(this, "INVENTARIO_SENE"))
+                    ?.items?.firstOrNull { it.code == code }?.name?.takeIf { it.isNotBlank() } ?: code
+            } catch (_: Exception) { code }
+            val date = row.optLong("ts", 0L).let { ts ->
+                if (ts > 0L) java.text.SimpleDateFormat("dd/MM/yyyy HH:mm", Locale("es", "MX")).format(java.util.Date(ts))
+                else "Sin fecha"
+            }
+            infoCard("PRODUCTO DAÑADO", row.optString("employeeId"),
+                "Producto: $productName\nCódigo: $code\nCantidad: ${row.optInt("qty", 0)}\nFecha: $date\nMotivo: ${row.optString("motive")}", 0xFFFFE8E5.toInt())
         }
 
         val latestByWorker=reports.groupBy { it.workerId }.mapNotNull { (_,items) ->
@@ -423,7 +461,16 @@ class PayrollActivity : Activity() {
     }
     private fun showProfile(id: String) {
         val p = OwnerPayrollStore.profile(this, id) ?: return
-        val pay = try { OwnerPayrollStore.createOrGetPayroll(this, id) } catch (_: Exception) { null }
+        // Si la nómina no se pudo armar, se guarda el motivo real para
+        // mostrarlo en vez del letrero engañoso "Falta configurar el sueldo
+        // semanal" (auditoría, hallazgo 1).
+        var payError: String? = null
+        val pay = try {
+            OwnerPayrollStore.createOrGetPayroll(this, id)
+        } catch (e: Exception) {
+            payError = e.message?.takeIf { it.isNotBlank() }
+            null
+        }
         val entries = OwnerPayrollStore.entries(this, id)
         val allPayrolls = OwnerPayrollStore.payrolls(this, id).sortedByDescending { it.createdAt }
         val box = LinearLayout(this).apply { orientation = 1; setPadding(16, 12, 16, 12); setBackgroundColor(SENE_BG) }
@@ -496,7 +543,11 @@ class PayrollActivity : Activity() {
             chipParams.bottomMargin = 8
             box.addView(chip, chipParams)
         }
-        tag("HORAS DE JORNADA",if(p.hours in 1..24)p.hours.toString()+" horas" else "Por definir")
+        tag("HORAS DE JORNADA", when {
+            p.hours == 1 -> "1 hora"
+            p.hours in 2..24 -> p.hours.toString() + " horas"
+            else -> "Por definir"
+        })
         OwnerPayrollStore.attendanceSummary(this,id)?.let { summary ->
             tag("ÚLTIMO PERÍODO",summary.period)
             tag("DÍAS TRABAJADOS / FALTAS",summary.workedDays.toString()+" trabajados · "+summary.absences+" faltas")
@@ -550,7 +601,7 @@ class PayrollActivity : Activity() {
             )
             tag("ESTADO DE NÓMINA", pay.status,
                 if (pay.status == "PAGADA") 0xFFDDF4E5.toInt() else 0xFFFFF1D6.toInt())
-        } else tag("NÓMINA","Falta configurar el sueldo semanal")
+        } else tag("NÓMINA", payError ?: "No se pudo armar la nómina de este trabajador")
         val attendanceTitle=TextView(this).apply { text="ASISTENCIA DE LA SEMANA"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK); setPadding(2,12,2,8) }
         box.addView(attendanceTitle)
         OwnerPayrollStore.weekAttendance(this,p).forEach { day ->

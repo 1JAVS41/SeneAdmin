@@ -68,10 +68,39 @@ object OwnerPayrollStore {
             .putString("attendance_summary",summaries.toString())
             .remove("profile_import_"+id).remove("attendance_import_"+id).commit()
     }
+    /**
+     * Día en número (1 domingo … 7 sábado, como lo manda SENE VENTAS) a
+     * nombre; los nombres se dejan igual. La nómina solo entiende nombres:
+     * con números, el día de pago nunca coincide y los días laborales no
+     * cuentan (auditoría 2026-11-30, hallazgo 1).
+     */
+    fun normalizeDayName(raw: String): String = when (raw.trim().lowercase(Locale("es", "MX"))) {
+        "1" -> "domingo"
+        "2" -> "lunes"
+        "3" -> "martes"
+        "4" -> "miércoles"
+        "5" -> "jueves"
+        "6" -> "viernes"
+        "7" -> "sábado"
+        else -> raw.trim()
+    }
+
+    /** Días laborales en números a nombres, separados por coma. */
+    fun normalizeWorkDays(raw: String): String =
+        raw.split(Regex("[,;|]")).map { normalizeDayName(it) }
+            .filter { it.isNotBlank() }.joinToString(",")
+
     fun upsertProfile(c:Context,p:Profile):Boolean{
+        // Los días se guardan siempre por nombre, aunque lleguen en números
+        // desde SENE VENTAS. Los perfiles que ya llegaron se corrigen solos
+        // cuando SENE VENTAS los vuelve a mandar al abrir un turno.
+        val normalized = p.copy(
+            payDay = normalizeDayName(p.payDay),
+            workDays = normalizeWorkDays(p.workDays)
+        )
         val a=JSONArray();var replaced=false
-        profiles(c).forEach{old->if(old.id==p.id){a.put(profileJson(p));replaced=true}else a.put(profileJson(old))}
-        if(!replaced)a.put(profileJson(p))
+        profiles(c).forEach{old->if(old.id==normalized.id){a.put(profileJson(normalized));replaced=true}else a.put(profileJson(old))}
+        if(!replaced)a.put(profileJson(normalized))
         return saveArray(c,PROFILES,a)
     }
     private fun profileJson(p:Profile)=JSONObject().put("id",p.id).put("name",p.name).put("phone",p.phone).put("salary",p.weeklySalaryCents).put("payDay",p.payDay).put("workDays",p.workDays).put("hours",p.hours).put("createdAt",p.createdAt).put("firstShiftAt",p.firstShiftAt).put("puesto",p.puesto)

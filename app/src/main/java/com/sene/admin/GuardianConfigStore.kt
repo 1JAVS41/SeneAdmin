@@ -17,7 +17,12 @@ object GuardianConfigStore {
     private const val ALIAS = "SENE_GUARDIAN_CONFIG_AES_GCM_V1"
     private const val AAD = "SENE-GUARDIAN-CONFIG|1"
 
-    data class Config(val installationId: String, val ingestToken: String, val consent: Boolean)
+    data class Config(
+        val installationId: String,
+        val ingestToken: String,
+        val consent: Boolean,
+        val businessName: String = ""
+    )
 
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
@@ -31,11 +36,12 @@ object GuardianConfigStore {
         return generator.generateKey()
     }
 
-    @Synchronized fun save(context: Context, installationId: String, ingestToken: String, consent: Boolean) {
+    @Synchronized fun save(context: Context, installationId: String, ingestToken: String, consent: Boolean, businessName: String = "") {
         require(installationId.matches(Regex("^[a-fA-F0-9-]{16,64}$"))) { "Identificador de instalación no válido." }
         require(ingestToken.length >= 40) { "Token de ingestión no válido." }
         val plain = JSONObject().put("installationId", installationId)
-            .put("ingestToken", ingestToken).put("consent", consent).toString().toByteArray(Charsets.UTF_8)
+            .put("ingestToken", ingestToken).put("consent", consent)
+            .put("businessName", businessName).toString().toByteArray(Charsets.UTF_8)
         val cipher = Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE, key())
         cipher.updateAAD(AAD.toByteArray(Charsets.UTF_8))
@@ -57,19 +63,22 @@ object GuardianConfigStore {
             val plain = cipher.doFinal(packed.copyOfRange(12, packed.size))
             try {
                 val json = JSONObject(plain.toString(Charsets.UTF_8))
-                Config(json.getString("installationId"), json.getString("ingestToken"), json.optBoolean("consent", false))
+                Config(
+                    json.getString("installationId"), json.getString("ingestToken"),
+                    json.optBoolean("consent", false), json.optString("businessName", "")
+                )
             } finally { plain.fill(0) }
         } catch (_: Exception) { null }
     }
 
     @Synchronized fun setConsent(context: Context, consent: Boolean) {
         val current = read(context) ?: return
-        save(context, current.installationId, current.ingestToken, consent)
+        save(context, current.installationId, current.ingestToken, consent, current.businessName)
     }
 
     @Synchronized fun updateConsent(context: Context, consent: Boolean) {
-        val current = read(context) ?: throw IllegalStateException("Aún no hay conexión. Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN.")
-        save(context, current.installationId, current.ingestToken, consent)
+        val current = read(context) ?: throw IllegalStateException("Aún no hay conexión. Escanea el QR en SENE VENTAS. Los datos pasan solos a SeneAdmin.")
+        save(context, current.installationId, current.ingestToken, consent, current.businessName)
     }
 
     @Synchronized fun clear(context: Context) {

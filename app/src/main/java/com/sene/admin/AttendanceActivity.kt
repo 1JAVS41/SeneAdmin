@@ -600,9 +600,11 @@ class AttendanceActivity : Activity() {
         cardLine(headCard, empLabel + profile.puesto.ifBlank { "Sin puesto" }, bold = true)
         cardLine(headCard, "Sueldo: ${OwnerPayrollStore.money(profile.weeklySalaryCents)} semanal · ✓ Activa")
         cardLine(headCard, "Ingreso: ${prettyIngreso(profile.createdAt)} · Días: ${profile.workDays.ifBlank { "Sin datos" }} · Jornada: ${if (profile.hours > 0) "${profile.hours} h" else "Sin datos"}")
-        val schedule = try { AttendanceStore.schedule(this, targetId, profile.hours.coerceIn(1, 24)) } catch (_: Exception) { null }
-        cardLine(headCard, "Horario: ${schedule?.entryHour ?: "Sin datos"} – ${schedule?.exitHour ?: "Sin datos"}" +
-            if (schedule != null && schedule.toleranceMin > 0) " · Tolerancia ${schedule.toleranceMin} min" else "")
+        val schedule = try { AttendanceStore.schedule(this, targetId) } catch (_: Exception) { null }
+        cardLine(headCard, if (schedule != null)
+            "Horario: ${schedule.entryHour} – ${schedule.exitHour}" +
+                if (schedule.toleranceMin > 0) " · Tolerancia ${schedule.toleranceMin} min" else ""
+        else "Horario: Sin horario configurado")
 
         // Selector de mes (referencia del dueño).
         sectionTitle("MES: ${monthLabel(detailMonth)}")
@@ -622,7 +624,6 @@ class AttendanceActivity : Activity() {
         monthNavButton("›") { detailMonth = shiftMonth(detailMonth, 1); render() }
         root.addView(monthRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
 
-        button("ACTUALIZAR") { render() }
         button("VER HISTORIAL") { startReport(targetId) }
         button("NÓMINA") {
             startActivity(Intent(this, PayrollActivity::class.java).apply {
@@ -825,10 +826,10 @@ class AttendanceActivity : Activity() {
         val profile = OwnerPayrollStore.profile(this, targetId)
         if (profile == null) { emptyCard("Sin datos", "El trabajador ya no existe."); backButton(); return }
         sectionTitle("CONFIGURAR HORARIO Y PIN · ${profile.name}")
-        val current = try { AttendanceStore.schedule(this, targetId, profile.hours.coerceIn(1, 24)) } catch (_: Exception) { null }
+        val current = try { AttendanceStore.schedule(this, targetId) } catch (_: Exception) { null }
         val info = card()
         if (current == null) {
-            cardLine(info, "Horario actual: Sin datos (se usa 08:00 – 17:00 mientras no se configure).")
+            cardLine(info, "Horario actual: Sin horario configurado.")
         } else {
             cardLine(info, "Horario actual: ${current.entryHour} – ${current.exitHour} · Tolerancia ${current.toleranceMin} min")
         }

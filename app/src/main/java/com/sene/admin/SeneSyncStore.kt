@@ -178,6 +178,16 @@ object SeneSyncStore {
     fun recordSuccess(c: Context, atMillis: Long, batch: String, okCount: Int, errorCount: Int) {
         c.applicationContext.getSharedPreferences(PAYROLL_SYNC_PREFS, Context.MODE_PRIVATE)
             .edit().putLong(KEY_LAST_SUCCESS, atMillis).commit()
+        recordLastResult(c, batch, okCount, errorCount)
+    }
+
+    /**
+     * Guarda solo el resultado del último paquete (batch, OK, ERROR), sin
+     * mover la hora de "Última sincronización": nada nuevo se guardó, pero
+     * el tablero debe avisar si algo de lo que llegó no se pudo guardar
+     * (auditoría, hallazgo 6).
+     */
+    fun recordLastResult(c: Context, batch: String, okCount: Int, errorCount: Int) {
         prefs(c).edit()
             .putString(KEY_LAST_BATCH, batch)
             .putInt(KEY_LAST_OK, okCount)
