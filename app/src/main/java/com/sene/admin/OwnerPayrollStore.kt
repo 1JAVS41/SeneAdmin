@@ -548,14 +548,84 @@ object OwnerPayrollStore {
     }
     fun decisionsPendingSync(c:Context):List<Request> = requests(c).filter{it.status in setOf("PENDING","APPROVED","REJECTED")&&it.ownerDecision.isNotBlank()}
 
+    // F-18: cruce entre las dos vías de préstamos/consumos. El mismo préstamo
+    // puede llegar por sync ([EC] PR/CO, descuento directo) y como solicitud
+    // del servidor (PENDING → AUTORIZAR → descuento). Sin cruce se descuenta
+    // dos veces. La vía del servidor no existe hoy en el servidor desplegado
+    // (server-sene-api no tiene la ruta /admin/payroll/requests/sync), pero si
+    // algún día llegan solicitudes, el cruce ya está del lado de SeneAdmin.
+    private const val REQUEST_SYNC_LINKS="request_sync_entry_links"
+    /** Enlaces solicitud → movimiento ya descontado por sync. Sin ellos, dos
+     * solicitudes con los mismos datos gastarían el mismo movimiento dos
+     * veces, o una solicitud gastaría un movimiento que ya es de otra. */
+    private fun syncLinks(c:Context):MutableList<Pair<String,String>> {
+        val a=array(c,REQUEST_SYNC_LINKS)
+        return (0 until a.length()).mapNotNull{ i->
+            val o=a.optJSONObject(i)?:return@mapNotNull null
+            val requestId=o.optString("requestId");val entryId=o.optString("entryId")
+            if(requestId.isBlank()||entryId.isBlank())null else requestId to entryId
+        }.toMutableList()
+    }
+    private fun recordSyncLink(c:Context,requestId:String,entryId:String):Boolean {
+        val links=syncLinks(c)
+        if(links.any{it.first==requestId})return true
+        val a=array(c,REQUEST_SYNC_LINKS)
+        a.put(JSONObject().put("requestId",requestId).put("entryId",entryId))
+        return saveArray(c,REQUEST_SYNC_LINKS,a)
+    }
+    /** ¿La descripción del movimiento de sync es la misma solicitud? Se
+     * compara como en importPayrollRequests: basta con que una contenga a
+     * la otra. El consumo de sync guarda "Consumo · <código> x<cant> · $X",
+     * así que el código del producto también tiene que coincidir. */
+    private fun descriptionMatches(old:Entry,r:Request):Boolean {
+        if(r.type=="CONSUMO"&&r.productCode.isNotBlank()) {
+            // El consumo de sync guarda "Consumo · <código> x<cant> · $X":
+            // el código del producto es la huella. La descripción del
+            // servidor puede ser el nombre del producto, que ahí no aparece,
+            // así que el texto libre no se compara en este caso.
+            return old.description.contains(r.productCode,true)
+        }
+        if(r.description.isBlank())return true
+        val a=old.description.trim();val b=r.description.trim()
+        return a.equals(b,true)||a.contains(b,true)||b.contains(a,true)
+    }
+    /** Busca el movimiento que ya descontó por sync esta misma solicitud:
+     * mismo trabajador, tipo, monto y fecha, con descripción compatible,
+     * que no sea de otra solicitud y que no esté ya enlazado a otra. */
+    private fun findUnclaimedSyncEntry(c:Context,r:Request):Entry? {
+        val movementType=if(r.type=="PRESTAMO")"PRESTAMO" else "CONSUMO"
+        val requestIds=requests(c).map{it.id}.toSet()
+        val linkedEntryIds=syncLinks(c).map{it.second}.toSet()
+        return entries(c,r.profileId).firstOrNull{ old->
+            old.type==movementType&&old.amountCents==r.amountCents&&
+            isoDate(old.date)==isoDate(r.date)&&old.id !in requestIds&&
+            old.id !in linkedEntryIds&&descriptionMatches(old,r)
+        }
+    }
+
     /** Solo la confirmación final del servidor materializa el descuento de nómina. */
     private fun finishApprovedRequest(c:Context,r:Request):Boolean {
         // Primero se aplica el inventario con ID idempotente; solo después se registra el descuento.
         // Si falla una parte, el estado local permanece pendiente y la próxima sincronización reintenta.
         if(!SharedInventoryManager.applyApprovedConsumption(c,r))return false
         val movementType=if(r.type=="PRESTAMO")"PRESTAMO" else "CONSUMO"
-        if(!entries(c,r.profileId).any{it.id==r.id} &&
-            !addEntryWithId(c,r.id,r.profileId,movementType,r.amountCents,r.description,r.date))return false
+        if(!entries(c,r.profileId).any{it.id==r.id}) {
+            // F-18: este préstamo pudo llegar antes por sync ([EC] PR/CO).
+            // 1) Enlace exacto: el servidor deriva la solicitud del evento
+            // sync, así que el id de la solicitud es el id del evento.
+            val alreadyBySync=SeneSyncStore.hasPayrollMove(c,r.id)
+            // Esta solicitud ya se enlazó a un movimiento de sync en un
+            // intento anterior: no se vuelve a buscar ni a crear nada.
+            val alreadyLinked=syncLinks(c).any{it.first==r.id}
+            // 2) Por contenido: mismo trabajador, tipo, monto, fecha y
+            // descripción (como en importPayrollRequests).
+            val syncEntry=if(alreadyBySync||alreadyLinked)null else findUnclaimedSyncEntry(c,r)
+            if(!alreadyBySync&&!alreadyLinked&&syncEntry==null) {
+                if(!addEntryWithId(c,r.id,r.profileId,movementType,r.amountCents,r.description,r.date))return false
+            } else if(syncEntry!=null) {
+                if(!recordSyncLink(c,r.id,syncEntry.id))return false
+            }
+        }
         return recordApprovedMovement(c,r)
     }
 

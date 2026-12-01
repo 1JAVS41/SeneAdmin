@@ -264,6 +264,13 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?
     ): Boolean {
         if (SeneSyncStore.hasPayrollMove(app, event.id)) return true
+        // F-18: este préstamo ya se descontó por la vía del servidor: la
+        // solicitud aprobada crea el movimiento con el id de la solicitud,
+        // que es el id del evento sync o el id del registro D de VENTAS.
+        // Se marca el evento como aplicado para que no se reintente.
+        if (OwnerPayrollStore.entries(app, employeeId).any { it.id == event.id || (!doc.isNullOrBlank() && it.id == doc) }) {
+            return SeneSyncStore.markPayrollMove(app, event.id)
+        }
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
         // La descripción visible no lleva códigos internos (auditoría,
         // hallazgo 14): el código del evento se guarda aparte, en
@@ -299,6 +306,13 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long
     ): Boolean {
         if (SeneSyncStore.hasPayrollMove(app, event.id)) return true
+        // F-18: este consumo ya se descontó por la vía del servidor (mismo
+        // cruce que en recordLoan: id de la solicitud = id del evento sync
+        // o id del registro D de VENTAS). La baja de existencia ya se hizo
+        // antes de llegar aquí, así que solo se evita el segundo descuento.
+        if (OwnerPayrollStore.entries(app, employeeId).any { it.id == event.id || (!doc.isNullOrBlank() && it.id == doc) }) {
+            return SeneSyncStore.markPayrollMove(app, event.id)
+        }
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
         val description = "Consumo · $code x$qty · " + OwnerPayrollStore.money(amountCents)
         val saved = try {
