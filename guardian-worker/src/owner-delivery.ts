@@ -4,6 +4,7 @@
  * authenticated owner route in index.ts, never through an installation/Muse token.
  */
 import { notifyOwnerMuse } from "./owner-notify";
+import { quotaDay, quotaKey, QUOTA_TTL_SECONDS } from "./muse-mcp";
 
 export interface OwnerDeliveryEnv {
   GUARDIAN_DATA: KVNamespace;
@@ -119,6 +120,102 @@ export function licenseRecordFromEvent(event: any): LicenseRecord {
     validUntil: event.valid_until as string,
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** Installation record key (single source of truth; also used by index.ts). */
+export const INSTALLATION_RECORD_PREFIX = "installation:v1:";
+export function installationRecordKey(installationId: string): string {
+  return INSTALLATION_RECORD_PREFIX + installationId;
+}
+
+/** Device-transfer rebind (transfer.completed): the old installation id
+ * keeps pointing at the installation's current id, so the same QR — old
+ * installationId + old tokens — keeps connecting Muse (and SeneAdmin
+ * ingest) on the new phone. The record has no expirationTtl: license
+ * history is kept, and the owner's connector may keep calling with the
+ * old id. A re-provisioned old id becomes its own installation again:
+ * resolution checks the installation record first, so a record that
+ * exists at an id always wins over a rebind pointing away from it. */
+export type RebindRecord = {
+  schema: 1;
+  oldInstallationId: string;
+  installationId: string;
+  updatedAt: string;
+};
+export const REBIND_PREFIX = "rebind:v1:";
+export function rebindKey(oldInstallationId: string): string {
+  return REBIND_PREFIX + oldInstallationId;
+}
+/** Minimal KV read surface resolveInstallation needs: a JSON get. Both the
+ * real KVNamespace and the MemoryKV test mock satisfy it. */
+export type RebindStore = {
+  get(key: string, type: "json"): Promise<any>;
+};
+/** Follow the rebind chain from an installation id to the id where its
+ * installation record lives today. Returns the record found (if any) and
+ * the canonical id. At most 10 hops; a loop or a dead end stops at the
+ * last id seen. When the record exists at the given id, that id is already
+ * canonical and no rebind is read. */
+export async function resolveInstallation(
+  store: RebindStore,
+  id: string,
+): Promise<{ record: any | null; canonicalId: string }> {
+  let current = id;
+  const seen = new Set<string>();
+  for (let hop = 0; hop < 10; hop++) {
+    if (seen.has(current)) break;
+    seen.add(current);
+    const record = await store.get(installationRecordKey(current), "json") as any | null;
+    if (record) return { record, canonicalId: current };
+    const rebind = await store.get(rebindKey(current), "json") as RebindRecord | null;
+    if (!rebind || typeof rebind.installationId !== "string" || !rebind.installationId) break;
+    current = rebind.installationId;
+  }
+  return { record: null, canonicalId: current };
+}
+/** Move the installation-bound records from the old device to the new one
+ * on a device transfer, and store the rebind old → new so the old id
+ * keeps resolving (the owner's connector and the old QR keep working).
+ * The rebind is stored even when there is nothing to move: a business
+ * that never activated has no records yet, but the chain must stay
+ * intact if it is provisioned under the new id later. The installation
+ * record (token hashes) moves as-is, so the QR's tokens keep working
+ * under the new id; the snapshot moves with its installationId rewritten
+ * to the new id (a newer snapshot already stored under the new id wins);
+ * today's quota counter moves so the transfer day does not grant a fresh
+ * 30 requests. Put-then-delete order: a failed put leaves the old records
+ * untouched. Nothing here touches server-sene or D1. */
+async function moveInstallationOnTransfer(env: OwnerDeliveryEnv, oldInstallationId: string, newInstallationId: string): Promise<void> {
+  if (oldInstallationId === newInstallationId) return;
+  const now = new Date().toISOString();
+  await env.GUARDIAN_DATA.put(rebindKey(oldInstallationId), JSON.stringify({
+    schema: 1, oldInstallationId, installationId: newInstallationId, updatedAt: now,
+  } as RebindRecord));
+  const installation = await env.GUARDIAN_DATA.get(installationRecordKey(oldInstallationId), "json") as any | null;
+  if (installation) {
+    await env.GUARDIAN_DATA.put(installationRecordKey(newInstallationId), JSON.stringify(installation));
+    await env.GUARDIAN_DATA.delete(installationRecordKey(oldInstallationId));
+  }
+  const oldSnapshot = await env.GUARDIAN_DATA.get(`snapshot:v1:${oldInstallationId}`, "json") as any | null;
+  if (oldSnapshot) {
+    const newSnapshot = await env.GUARDIAN_DATA.get(`snapshot:v1:${newInstallationId}`, "json") as any | null;
+    const oldAt = Date.parse(oldSnapshot.capturedAt ?? "");
+    const newAt = newSnapshot ? Date.parse(newSnapshot.capturedAt ?? "") : NaN;
+    if (!newSnapshot || (Number.isFinite(oldAt) && (!Number.isFinite(newAt) || oldAt >= newAt))) {
+      const moved = { ...oldSnapshot, installationId: newInstallationId };
+      // 30 days: same as RETENTION_SNAPSHOT_TTL_SECONDS in index.ts.
+      // Importing it would create a cycle (index.ts imports this file).
+      await env.GUARDIAN_DATA.put(`snapshot:v1:${newInstallationId}`, JSON.stringify(moved), { expirationTtl: 30 * 24 * 3600 });
+    }
+    await env.GUARDIAN_DATA.delete(`snapshot:v1:${oldInstallationId}`);
+  }
+  const today = quotaDay();
+  const oldQuotaKey = quotaKey(oldInstallationId, today);
+  const used = await env.GUARDIAN_DATA.get(oldQuotaKey);
+  if (used !== null) {
+    await env.GUARDIAN_DATA.put(quotaKey(newInstallationId, today), used, { expirationTtl: QUOTA_TTL_SECONDS });
+    await env.GUARDIAN_DATA.delete(oldQuotaKey);
+  }
 }
 /** Keep only active licenses, in a safe public shape (no code, no whatsapp,
  * no holder name, no amount). Sorted by expiry, soonest first. */
@@ -289,6 +386,13 @@ export async function handleOwnerDelivery(request: Request, env: OwnerDeliveryEn
         await env.GUARDIAN_DATA.put(newKey, JSON.stringify(moved));
         if (oldKey !== newKey) await env.GUARDIAN_DATA.delete(oldKey);
       }
+    }
+    // Installation rebind on device transfer (transfer.completed): the
+    // license record move above only moves the license gate. The tokens,
+    // the snapshot and today's quota also move, and the rebind old → new
+    // is stored, so the same QR keeps connecting Muse on the new phone.
+    if (isTransferEvent(event)) {
+      await moveInstallationOnTransfer(env, event.old_installation_id, event.installation_id);
     }
     // Owner notification (push, best-effort): after the event is stored,
     // notify the owner Muse by email (Gmail API). Only .requested and

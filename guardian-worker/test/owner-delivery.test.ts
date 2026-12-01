@@ -1,7 +1,8 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
 import worker from "../src/index";
-import { isActiveLicense, isSyncedLicenseEvent, isTransferEvent, deviceTransfersFromEvents, ownerEventRetention } from "../src/owner-delivery";
+import { isActiveLicense, isSyncedLicenseEvent, isTransferEvent, deviceTransfersFromEvents, ownerEventRetention, resolveInstallation } from "../src/owner-delivery";
+import { quotaDay, quotaKey } from "../src/muse-mcp";
 
 class MemoryKV {
   values = new Map<string, string>();
@@ -463,4 +464,98 @@ test("GET ?kind=transfers devuelve los traspasos en forma segura, del más recie
   const active = await worker.fetch(new Request("https://guardian.test/v1/guardian/owner-events?kind=active", { headers }), env);
   const activeBody = await active.json() as { total: number };
   assert.equal(activeBody.total, 0);
+});
+
+// --- Rebind de instalación en el traspaso (un solo QR para todo) ---
+
+test("el traspaso guarda el rebind y mueve instalación, captura y cuota de hoy", async () => {
+  const ctx = await deliveryEnv();
+  const ingestToken = "ingest-token-for-transfer-test-longer-than-forty-characters";
+  const museToken = "muse-token-for-transfer-test-longer-than-forty-characters";
+  await ctx.kv.put("installation:v1:" + installationId, JSON.stringify({
+    schema: 1, revoked: false,
+    ingestTokenHash: await sha256(ingestToken),
+    museTokenHash: await sha256(museToken),
+    createdAt: new Date().toISOString(),
+  }));
+  await ctx.kv.put("snapshot:v1:" + installationId, JSON.stringify({
+    schema: 1, installationId, capturedAt: "2026-11-26T12:00:00.000Z",
+    business: { status: "active" },
+    inventory: { categories: [{ category: "INVENTARIO_SENE", itemCount: 8, unitsInStock: 31, lowStockCount: 2, outOfStockCount: 1, updatedAt: "2026-11-26T12:00:00.000Z" }] },
+  }));
+  await ctx.kv.put(quotaKey(installationId, quotaDay()), "7");
+  await ctx.kv.put("license:v1:" + installationId, JSON.stringify({
+    installationId, folio: "SENE-20261126-ABC126", requestType: "activation",
+    validFrom: new Date().toISOString(), validUntil: new Date(Date.now() + 30 * 86400000).toISOString(),
+    updatedAt: new Date().toISOString(),
+  }));
+  const transfer = {
+    ...transferEventBase(),
+    event_id: "123e4567-e89b-42d3-a456-426614174130", event_type: "transfer.completed",
+    folio: "SENE-20261126-ABC126",
+  };
+  assert.equal((await deliverEvent(ctx, transfer)).status, 202);
+  // Rebind stored: old → new.
+  const rebind = await ctx.kv.get("rebind:v1:" + installationId, "json") as any;
+  assert.equal(rebind?.schema, 1);
+  assert.equal(rebind?.oldInstallationId, installationId);
+  assert.equal(rebind?.installationId, newInstallationId);
+  assert.equal(typeof rebind?.updatedAt, "string");
+  // Installation record moved with the same hashes; old key gone.
+  const moved = await ctx.kv.get("installation:v1:" + newInstallationId, "json") as any;
+  assert.equal(moved?.museTokenHash, await sha256(museToken));
+  assert.equal(moved?.ingestTokenHash, await sha256(ingestToken));
+  assert.equal(await ctx.kv.get("installation:v1:" + installationId, "json"), null);
+  // Snapshot moved with installationId rewritten; old key gone.
+  const snapshot = await ctx.kv.get("snapshot:v1:" + newInstallationId, "json") as any;
+  assert.equal(snapshot?.installationId, newInstallationId);
+  assert.equal(snapshot?.inventory.categories[0].itemCount, 8);
+  assert.equal(await ctx.kv.get("snapshot:v1:" + installationId, "json"), null);
+  // Today's quota moved with its count; old key gone (no fresh 30).
+  assert.equal(await ctx.kv.get(quotaKey(newInstallationId, quotaDay())), "7");
+  assert.equal(await ctx.kv.get(quotaKey(installationId, quotaDay())), null);
+  // Resolution: the old id points at the new one.
+  const resolved = await resolveInstallation(ctx.kv, installationId);
+  assert.equal(resolved.canonicalId, newInstallationId);
+  assert.equal(resolved.record?.museTokenHash, await sha256(museToken));
+});
+
+test("el traspaso sin registros guarda el rebind igualmente", async () => {
+  const ctx = await deliveryEnv();
+  const transfer = {
+    ...transferEventBase({ valid_until: null }),
+    event_id: "123e4567-e89b-42d3-a456-426614174131", event_type: "transfer.completed",
+  };
+  assert.equal((await deliverEvent(ctx, transfer)).status, 202);
+  const rebind = await ctx.kv.get("rebind:v1:" + installationId, "json") as any;
+  assert.equal(rebind?.installationId, newInstallationId);
+  assert.equal(await ctx.kv.get("installation:v1:" + newInstallationId, "json"), null);
+  assert.equal(await ctx.kv.get("snapshot:v1:" + newInstallationId, "json"), null);
+  // Nothing to resolve to: the chain ends at the new id with no record.
+  const resolved = await resolveInstallation(ctx.kv, installationId);
+  assert.equal(resolved.canonicalId, newInstallationId);
+  assert.equal(resolved.record, null);
+});
+
+test("dos traspasos encadenados resuelven hasta la instalación actual", async () => {
+  const ctx = await deliveryEnv();
+  const thirdId = "cccccccc-3333-4333-9333-333333333333";
+  const museToken = "muse-token-for-transfer-test-longer-than-forty-characters";
+  await ctx.kv.put("installation:v1:" + installationId, JSON.stringify({
+    schema: 1, revoked: false, ingestTokenHash: await sha256("unused"),
+    museTokenHash: await sha256(museToken), createdAt: new Date().toISOString(),
+  }));
+  const first = { ...transferEventBase(), event_id: "123e4567-e89b-42d3-a456-426614174132", event_type: "transfer.completed" };
+  const second = {
+    ...transferEventBase({ old_installation_id: newInstallationId, installation_id: thirdId }),
+    event_id: "123e4567-e89b-42d3-a456-426614174133", event_type: "transfer.completed",
+  };
+  assert.equal((await deliverEvent(ctx, first)).status, 202);
+  assert.equal((await deliverEvent(ctx, second)).status, 202);
+  const resolved = await resolveInstallation(ctx.kv, installationId);
+  assert.equal(resolved.canonicalId, thirdId);
+  assert.equal(resolved.record?.museTokenHash, await sha256(museToken));
+  assert.notEqual(await ctx.kv.get("installation:v1:" + thirdId, "json"), null);
+  assert.equal(await ctx.kv.get("installation:v1:" + installationId, "json"), null);
+  assert.equal(await ctx.kv.get("installation:v1:" + newInstallationId, "json"), null);
 });

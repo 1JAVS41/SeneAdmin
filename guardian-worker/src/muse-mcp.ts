@@ -22,7 +22,7 @@ export const LICENSE_EXPIRED_MESSAGE = "tu licencia esta vencida realiza el pago
  * this quota only applies to the client MCP endpoint. */
 export const QUOTA_DAILY_LIMIT = 30;
 export const QUOTA_EXCEEDED_MESSAGE = "Ya usaste tus 30 solicitudes de hoy. Se renuevan a medianoche, vuelve mañana.";
-const QUOTA_TTL_SECONDS = 48 * 3600;
+export const QUOTA_TTL_SECONDS = 48 * 3600;
 
 export function quotaDay(now = new Date()): string {
   return new Date(now.getTime() - 6 * 3600 * 1000).toISOString().slice(0, 10);
