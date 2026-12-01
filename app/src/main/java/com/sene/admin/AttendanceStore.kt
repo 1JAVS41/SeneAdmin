@@ -428,7 +428,31 @@ object AttendanceStore {
         return try {
             val sched = schedule(c, employeeId)
             val day = loadDay(c, employeeId, date)
-            val next = AttendanceCore.applySyncOut(day, employeeId, date, ts, shiftLabel, eventId, motive, sched)
+            // Si el día del evento no tiene turno abierto, la salida puede
+            // ser del turno que empezó el día anterior y cruzó la medianoche
+            // (2026-12-01: la salida de las 00:12 quedó como segundo turno
+            // huérfano del martes, sin entrada, y el lunes quedó "En curso"
+            // para siempre). En ese caso se cierra el turno del día anterior.
+            // Sin turno abierto en ninguno de los dos días, queda como salida
+            // sin entrada, como antes. La idempotencia por eventId se revisa
+            // en los dos días para no aplicar el mismo evento dos veces.
+            if (day != null && AttendanceCore.hasEventId(day, eventId)) return true
+            val targetDay = if (day?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) {
+                day
+            } else {
+                val yesterday = try {
+                    val cal = Calendar.getInstance().apply {
+                        time = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return false
+                        add(Calendar.DAY_OF_YEAR, -1)
+                    }
+                    SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
+                } catch (_: Exception) { "" }
+                val prev = if (yesterday.isNotBlank()) loadDay(c, employeeId, yesterday) else null
+                if (prev != null && AttendanceCore.hasEventId(prev, eventId)) return true
+                if (prev?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) prev else day
+            }
+            val targetDate = targetDay?.date ?: date
+            val next = AttendanceCore.applySyncOut(targetDay, employeeId, targetDate, ts, shiftLabel, eventId, motive, sched)
             val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
             saveDay(c, finalized)
         } catch (_: Exception) {

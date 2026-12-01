@@ -54,7 +54,11 @@ class PayrollActivity : Activity() {
                 if(intent.getBooleanExtra("show_requests",false)) window.decorView.post { showRequests() }
             }
         } else if (OwnerPayrollStore.profile(this, profileId) != null) {
-            setContentView(TextView(this).apply { text = "Perfil del trabajador"; setPadding(24, 24, 24, 24) })
+            // Detrás del diálogo queda la lista real de trabajadores, no un
+            // letrero vacío: al cerrar el perfil se vuelve a la lista
+            // (2026-12-01: al cerrar quedaba la pantalla en blanco con solo
+            // "Perfil del trabajador").
+            render()
             showProfile(profileId)
         } else render()
     }
@@ -69,7 +73,7 @@ class PayrollActivity : Activity() {
         if (!intent.getBooleanExtra("open_payroll", false)) return false
         val profiles = try { OwnerPayrollStore.profiles(this) } catch (_: Exception) { emptyList() }
         if (profiles.size != 1) return false
-        setContentView(TextView(this).apply { text = "Perfil del trabajador"; setPadding(24, 24, 24, 24) })
+        render()
         showProfile(profiles.first().id)
         return true
     }

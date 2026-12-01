@@ -38,4 +38,15 @@ class OwnerPayrollStoreTest {
         assertEquals("lunes,martes", OwnerPayrollStore.normalizeWorkDays("lunes, martes"))
         assertEquals("", OwnerPayrollStore.normalizeWorkDays(""))
     }
+
+    @Test
+    fun orphanShiftWithoutEntryCountsZeroWorkedMillis() {
+        // 2026-12-01: la salida de las 00:12 quedó como turno huérfano sin
+        // entrada (startedAt=0). Su closedAt es una marca de tiempo, no
+        // horas: contarla como trabajada inflaba el neto a $179,610,012.00.
+        assertEquals(0L, OwnerPayrollStore.workedMillisOfShift(0L, 1796105520000L))
+        assertEquals(0L, OwnerPayrollStore.workedMillisOfShift(1796103458937L, 0L))
+        assertEquals(0L, OwnerPayrollStore.workedMillisOfShift(1796105553415L, 1796103458937L))
+        assertEquals(2094478L, OwnerPayrollStore.workedMillisOfShift(1796103458937L, 1796105553415L))
+    }
 }
