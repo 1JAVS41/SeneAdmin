@@ -16,7 +16,7 @@ import android.widget.Toast
  * Configuración local y envío manual con consentimiento explícito del propietario.
  *
  * La conexión (identificador y token) ya no se escribe a mano: llega sola con el
- * QR desde SENE VENTAS ("PASAR A SENEADMIN"). Aquí solo se ve el estado y se
+ * QR desde SENE VENTAS (el pase es automático). Aquí solo se ve el estado y se
  * guarda el consentimiento.
  */
 class GuardianSettingsActivity : Activity() {
@@ -28,7 +28,7 @@ class GuardianSettingsActivity : Activity() {
         android.graphics.drawable.GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat(); if (stroke != 0) setStroke(dp(1), stroke) }
 
     private fun noConnectionMessage() =
-        "Aún no hay conexión. Escanea el QR en SENE VENTAS y toca PASAR A SENEADMIN."
+        "Aún no hay conexión. Escanea el QR en SENE VENTAS. Los datos pasan solos a SeneAdmin."
 
     private fun refreshStatus() {
         val config = GuardianConfigStore.read(this)
