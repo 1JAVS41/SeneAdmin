@@ -427,24 +427,39 @@ object AttendanceStore {
 
     /**
      * Día al que pertenece una salida: el día del evento si tiene un turno
-     * abierto; si no, el día anterior si tiene uno abierto (cruce de
+     * abierto que empezó antes que la salida; si no, el día anterior si
+     * tiene uno abierto que empezó antes que la salida (cruce de
      * medianoche); si no, el día del evento y la salida queda huérfana,
      * como antes. Devuelve null si el evento ya estaba aplicado en alguno
      * de los dos días (idempotencia por eventId).
+     *
+     * Una salida solo puede cerrar un turno que empezó antes que ella
+     * (F-26): si el turno abierto de hoy empezó después de la hora de
+     * salida — el trabajador abrió un turno nuevo hoy dejando el de ayer
+     * abierto —, la salida no es de hoy aunque hoy tenga turno abierto;
+     * es del turno de ayer. Sin esta comprobación, la salida cerraba el
+     * turno de hoy y el de ayer quedaba abierto para siempre.
      */
     private fun resolveOutTarget(
         c: Context,
         employeeId: String,
         date: String,
         eventId: String,
-        day: DayRecord?
+        day: DayRecord?,
+        ts: Long
     ): Pair<DayRecord?, String>? {
         if (day != null && AttendanceCore.hasEventId(day, eventId)) return null
-        if (day?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) return day to date
+        // Abierto y empezado antes que la salida (inTs<=0: sin hora de
+        // entrada guardada, se trata como antes para no cambiar el
+        // comportamiento con datos viejos).
+        val openBeforeOut: (AttendanceCore.ShiftRecord) -> Boolean = {
+            it.status == AttendanceCore.SHIFT_EN_CURSO && (it.inTs <= 0L || it.inTs <= ts)
+        }
+        if (day?.shifts?.any(openBeforeOut) == true) return day to date
         val yesterday = previousDay(date)
         val prev = if (yesterday.isNotBlank()) loadDay(c, employeeId, yesterday) else null
         if (prev != null && AttendanceCore.hasEventId(prev, eventId)) return null
-        return if (prev?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) prev to yesterday
+        return if (prev?.shifts?.any(openBeforeOut) == true) prev to yesterday
         else day to date
     }
 
@@ -470,10 +485,14 @@ object AttendanceStore {
             // (2026-12-01: la salida de las 00:12 quedó como segundo turno
             // huérfano del martes, sin entrada, y el lunes quedó "En curso"
             // para siempre). En ese caso se cierra el turno del día anterior.
-            // Sin turno abierto en ninguno de los dos días, queda como salida
-            // sin entrada, como antes. La idempotencia por eventId se revisa
-            // en los dos días para no aplicar el mismo evento dos veces.
-            val target = resolveOutTarget(c, employeeId, date, eventId, day) ?: return true
+            // Y si el día del evento SÍ tiene turno abierto pero empezó
+            // después de la hora de salida (F-26: apertura siguiente sin
+            // cerrar el turno de ayer), la salida tampoco es de hoy: es
+            // del turno de ayer. Sin turno abierto en ninguno de los dos
+            // días, queda como salida sin entrada, como antes. La
+            // idempotencia por eventId se revisa en los dos días para no
+            // aplicar el mismo evento dos veces.
+            val target = resolveOutTarget(c, employeeId, date, eventId, day, ts) ?: return true
             val (targetDay, targetDate) = target
             val next = AttendanceCore.applySyncOut(targetDay, employeeId, targetDate, ts, shiftLabel, eventId, motive, sched)
             val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
@@ -603,7 +622,7 @@ object AttendanceStore {
                         // que applySyncOut (F-17). Sin ella, un cierre que
                         // aún esté en el log provisional volvería a quedar
                         // como salida huérfana en el día del evento.
-                        val target = resolveOutTarget(c, employeeId, date, outEventId, day)
+                        val target = resolveOutTarget(c, employeeId, date, outEventId, day, outTs)
                         if (target != null) {
                             val (targetDay, targetDate) = target
                             val applied = AttendanceCore.applySyncOut(
