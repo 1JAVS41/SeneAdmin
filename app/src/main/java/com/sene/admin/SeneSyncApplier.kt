@@ -98,7 +98,9 @@ data class ApplyOutcome(
     val ok: List<String>,
     val errors: List<String>,
     /** Eventos que ya estaban aplicados y se saltaron sin duplicar. */
-    val skipped: List<String>
+    val skipped: List<String>,
+    /** Motivo sencillo del primer evento que falló, o null si ninguno falló. */
+    val firstError: String? = null
 )
 
 object SeneSyncApplier {
@@ -108,6 +110,7 @@ object SeneSyncApplier {
         val ok = mutableListOf<String>()
         val errors = mutableListOf<String>()
         val skipped = mutableListOf<String>()
+        var firstError: String? = null
         for (event in pkg.events) {
             if (applied.hasApplied(event.id)) {
                 skipped.add(event.id)
@@ -130,9 +133,34 @@ object SeneSyncApplier {
                 }
             } else {
                 errors.add(event.id)
+                if (firstError == null) {
+                    val problem = SeneSyncProtocol.validate(event)
+                    firstError = if (problem != null) "${plainTypeName(event.type)}: $problem"
+                        else "${plainTypeName(event.type)}: no se pudo guardar."
+                }
             }
         }
-        return ApplyOutcome(ok, errors, skipped)
+        return ApplyOutcome(ok, errors, skipped, firstError)
+    }
+
+    /** Nombre sencillo del tipo de evento, para avisar en el tablero sin códigos. */
+    private fun plainTypeName(type: String): String = when (type) {
+        "V" -> "Venta"
+        "IE" -> "Entrada de inventario"
+        "IS" -> "Salida de inventario"
+        "SI" -> "Alta de producto"
+        "MC" -> "Cambio de producto"
+        "PD" -> "Producto dañado"
+        "CA" -> "Apertura de caja"
+        "CC" -> "Cierre de caja"
+        "AE" -> "Entrada de trabajador"
+        "AS" -> "Salida de trabajador"
+        "PR" -> "Préstamo"
+        "AB" -> "Abono de préstamo"
+        "CO" -> "Consumo"
+        "NP" -> "Pago de nómina"
+        "TR" -> "Perfil de trabajador"
+        else -> "Evento"
     }
 
     /** Valida y aplica un solo evento. False si no se pudo guardar. */

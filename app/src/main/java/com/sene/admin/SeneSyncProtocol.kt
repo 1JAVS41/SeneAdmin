@@ -256,7 +256,11 @@ object SeneSyncProtocol {
                 else f["PRC"]?.let { needMoney("PRC") }
             "PD" -> needSingleProduct() ?: needQty("Q")
             "CA" -> need("TUR") ?: needMoney("INI")
-            "CC" -> need("TUR") ?: needMoney("ESP")
+            // F-05: ESP puede ser negativa. La caja esperada es aritmética
+            // (apertura + ventas − préstamos − pagos) y un desembolso mayor
+            // que la apertura la deja en negativo legítimamente. CON
+            // (contado) sí debe ser >= 0.
+            "CC" -> need("TUR") ?: needMoney("ESP", Long.MIN_VALUE)
                 ?: (f["CON"]?.let { needMoney("CON") })
             "AE", "AS" -> need("EMP") ?: when {
                 f["H"].isNullOrBlank() -> "Falta H."

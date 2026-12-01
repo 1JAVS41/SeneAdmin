@@ -39,6 +39,7 @@ object SeneSyncStore {
     private const val KEY_LAST_BATCH = "last_batch"
     private const val KEY_LAST_OK = "last_ok_count"
     private const val KEY_LAST_ERROR = "last_error_count"
+    private const val KEY_LAST_ERROR_DETAIL = "last_error_detail"
 
     const val LOG_SALES = "log_sales"
     const val LOG_DAMAGED = "log_damaged"
@@ -175,10 +176,10 @@ object SeneSyncStore {
      * Guarda la fecha/hora del último sync con éxito en la misma fuente que
      * lee el tablero, y el resultado del paquete para depuración.
      */
-    fun recordSuccess(c: Context, atMillis: Long, batch: String, okCount: Int, errorCount: Int) {
+    fun recordSuccess(c: Context, atMillis: Long, batch: String, okCount: Int, errorCount: Int, errorDetail: String? = null) {
         c.applicationContext.getSharedPreferences(PAYROLL_SYNC_PREFS, Context.MODE_PRIVATE)
             .edit().putLong(KEY_LAST_SUCCESS, atMillis).commit()
-        recordLastResult(c, batch, okCount, errorCount)
+        recordLastResult(c, batch, okCount, errorCount, errorDetail)
     }
 
     /**
@@ -187,11 +188,12 @@ object SeneSyncStore {
      * el tablero debe avisar si algo de lo que llegó no se pudo guardar
      * (auditoría, hallazgo 6).
      */
-    fun recordLastResult(c: Context, batch: String, okCount: Int, errorCount: Int) {
+    fun recordLastResult(c: Context, batch: String, okCount: Int, errorCount: Int, errorDetail: String? = null) {
         prefs(c).edit()
             .putString(KEY_LAST_BATCH, batch)
             .putInt(KEY_LAST_OK, okCount)
             .putInt(KEY_LAST_ERROR, errorCount)
+            .putString(KEY_LAST_ERROR_DETAIL, errorDetail.orEmpty())
             .commit()
     }
 
@@ -204,6 +206,10 @@ object SeneSyncStore {
             p.getInt(KEY_LAST_ERROR, 0)
         )
     }
+
+    /** Motivo sencillo del primer evento que falló en el último paquete (F-05). */
+    fun lastErrorDetail(c: Context): String =
+        prefs(c).getString(KEY_LAST_ERROR_DETAIL, "").orEmpty()
 
     /** Adaptador [SeneSyncAppliedIds] sobre este almacén. */
     fun appliedIds(c: Context): SeneSyncAppliedIds = object : SeneSyncAppliedIds {

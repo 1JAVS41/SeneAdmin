@@ -144,14 +144,14 @@ object SeneSyncReceiver {
         if (somethingNew) {
             SeneSyncStore.recordSuccess(
                 app, System.currentTimeMillis(), pkg.batch,
-                outcome.ok.size, outcome.errors.size
+                outcome.ok.size, outcome.errors.size, outcome.firstError
             )
         } else if (outcome.errors.isNotEmpty()) {
             // Nada nuevo se guardó, pero algo llegó con error: el tablero
             // debe avisar (auditoría, hallazgo 6). La hora de "Última
             // sincronización" no se mueve: nada nuevo llegó.
             SeneSyncStore.recordLastResult(
-                app, pkg.batch, outcome.ok.size, outcome.errors.size
+                app, pkg.batch, outcome.ok.size, outcome.errors.size, outcome.firstError
             )
         }
         val message = when {

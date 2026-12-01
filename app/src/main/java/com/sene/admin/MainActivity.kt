@@ -537,8 +537,16 @@ class MainActivity : AppCompatActivity() {
         // bien (auditoría, hallazgo 6).
         val lastSyncErrors = try { SeneSyncStore.lastResult(this).third } catch (_: Exception) { 0 }
         if (lastSyncErrors > 0) {
+            // F-05: decir qué fue lo que no se guardó, no culpar al
+            // inventario cuando la falla es de otra cosa (caja,
+            // asistencia, nómina...). Si no hay detalle guardado, texto
+            // neutral: no se culpa a nada en concreto.
+            val lastErrorDetail = try { SeneSyncStore.lastErrorDetail(this) } catch (_: Exception) { "" }
             dashboard.addView(TextView(this).apply {
-                text = "No se pudo guardar todo lo que llegó. Revisa el inventario."
+                text = if (lastErrorDetail.isNotBlank())
+                    "No se pudo guardar todo lo que llegó. $lastErrorDetail Se volverá a intentar."
+                else
+                    "No se pudo guardar todo lo que llegó. Se volverá a intentar."
                 textSize = 12f; setTextColor(0xFF9C2F25.toInt())
                 setPadding(0, dp(2), 0, dp(14))
             })
