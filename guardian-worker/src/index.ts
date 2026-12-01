@@ -1,4 +1,4 @@
-import { handleOwnerDelivery, isLicenseRecordActive, licenseRecordKey, type LicenseRecord } from "./owner-delivery";
+import { handleOwnerDelivery, isLicenseRecordActive, licenseRecordKey, type LicenseRecord, resolveInstallation, installationRecordKey } from "./owner-delivery";
 import { handleMuseMcp, LICENSE_EXPIRED_MESSAGE, useQuota } from "./muse-mcp";
 import { handleOwnerMuseMcp } from "./owner-muse-mcp";
 
@@ -190,20 +190,24 @@ function sanitizeSnapshot(value: Snapshot): Snapshot {
   return clean;
 }
 async function installation(env: Env, id: string): Promise<Installation | null> {
-  return env.GUARDIAN_DATA.get<Installation>(`installation:v1:${id}`, "json");
+  return env.GUARDIAN_DATA.get<Installation>(installationRecordKey(id), "json");
 }
 
 // License gate (design section 2): one KV read per call. Active only when
 // a license:v1:{id} record exists and its validUntil has not passed. No
-// record, or an expired one, means blocked.
+// record, or an expired one, means blocked. The id passed here must already
+// be the canonical (rebind-resolved) id: callers resolve it once per
+// request with resolveInstallation and pass the canonical id here.
 async function loadLicenseActive(env: Env, id: string): Promise<boolean> {
   const record = await env.GUARDIAN_DATA.get<LicenseRecord>(licenseRecordKey(id), "json");
   return isLicenseRecordActive(record);
 }
-async function authorizedFor(env: Env, id: string, token: string, scope: "ingest" | "muse"): Promise<boolean> {
-  if (!token || token.length < 40 || !validId(id)) return false;
-  const record = await installation(env, id);
-  if (!record || record.revoked) return false;
+// Token check against an installation record already resolved with
+// resolveInstallation: after a transfer the record lives under the new id
+// and the old id resolves to it, so the same QR keeps working on the new
+// phone. Never call this with an unresolved id.
+async function tokenMatches(record: Installation | null, token: string, scope: "ingest" | "muse"): Promise<boolean> {
+  if (!record || record.revoked || !token || token.length < 40) return false;
   const expected = scope === "ingest" ? record.ingestTokenHash : record.museTokenHash;
   return constantTimeEqual(await sha256(token), expected);
 }
@@ -267,12 +271,12 @@ export default {
       try { body = await readJson(request, 2048); } catch { return json({ error: "invalid_json" }, 400); }
       const id = typeof body?.installationId === "string" ? body.installationId : "";
       if (!validId(id)) return json({ error: "invalid_installation" }, 400);
-      const record = await installation(env, id);
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id);
       if (!record) return json({ error: "not_found" }, 404);
       record.revoked = true;
       record.revokedAt = new Date().toISOString();
-      await env.GUARDIAN_DATA.put(`installation:v1:${id}`, JSON.stringify(record));
-      await env.GUARDIAN_DATA.delete(`snapshot:v1:${id}`);
+      await env.GUARDIAN_DATA.put(installationRecordKey(canonicalId), JSON.stringify(record));
+      await env.GUARDIAN_DATA.delete(`snapshot:v1:${canonicalId}`);
       // Central license events are not installation-owned; revoking a business
       // installation must never delete or redirect central license requests.
       return json({ revoked: true, installationId: id });
@@ -335,9 +339,10 @@ export default {
         if (!allowedOrigins.includes(origin)) return json({ error: "forbidden_origin" }, 403);
       }
       const id = museMatch[1];
-      if (!await authorizedFor(env, id, bearer(request), "muse")) return json({ error: "unauthorized" }, 401);
-      return handleMuseMcp(request, id, async () => {
-        const snapshot = await env.GUARDIAN_DATA.get<Snapshot>(`snapshot:v1:${id}`, "json");
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id);
+      if (!await tokenMatches(record, bearer(request), "muse")) return json({ error: "unauthorized" }, 401);
+      return handleMuseMcp(request, canonicalId, async () => {
+        const snapshot = await env.GUARDIAN_DATA.get<Snapshot>(`snapshot:v1:${canonicalId}`, "json");
         if (!snapshot) return null;
         return {
           installationId: snapshot.installationId,
@@ -351,7 +356,7 @@ export default {
           ...(snapshot.workers ? { workers: snapshot.workers } : {}),
           dataAgeSeconds: Math.max(0, Math.floor((Date.now() - Date.parse(snapshot.capturedAt)) / 1000)),
         };
-      }, async () => loadLicenseActive(env, id), async (quotaId: string) => useQuota(env.GUARDIAN_DATA, quotaId));
+      }, async () => loadLicenseActive(env, canonicalId), async (quotaId: string) => useQuota(env.GUARDIAN_DATA, quotaId));
     }
 
     if (request.method === "POST" && url.pathname === "/v1/snapshot") {
@@ -359,9 +364,15 @@ export default {
       try { value = await readJson(request, 32_000); }
       catch (error) { return json({ error: error instanceof Error && error.message === "payload_too_large" ? "payload_too_large" : "invalid_json" }, error instanceof Error && error.message === "payload_too_large" ? 413 : 400); }
       if (!validSnapshot(value)) return json({ error: "invalid_snapshot" }, 400);
-      if (!await authorizedFor(env, value.installationId, bearer(request), "ingest"))
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, value.installationId);
+      if (!await tokenMatches(record, bearer(request), "ingest"))
         return json({ error: "unauthorized" }, 401);
-      const key = `snapshot:v1:${value.installationId}`;
+      // After a transfer the app posts with the new id and the QR's old
+      // ingest token; the snapshot is stored under the canonical id with
+      // its installationId rewritten, so the scope check in the Muse
+      // endpoint keeps matching.
+      value.installationId = canonicalId;
+      const key = `snapshot:v1:${canonicalId}`;
       const prior = await env.GUARDIAN_DATA.get<Snapshot>(key, "json");
       if (prior && Date.parse(value.capturedAt) < Date.parse(prior.capturedAt))
         return json({ error: "stale_snapshot" }, 409);
@@ -372,10 +383,11 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/v1/guardian/business-overview") {
       const id = url.searchParams.get("installationId") ?? "";
-      if (!await authorizedFor(env, id, bearer(request), "muse")) return json({ error: "unauthorized" }, 401);
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id);
+      if (!await tokenMatches(record, bearer(request), "muse")) return json({ error: "unauthorized" }, 401);
       // License gate (design section 2): no business data without an active license.
-      if (!await loadLicenseActive(env, id)) return json({ error: "license_expired", message: LICENSE_EXPIRED_MESSAGE }, 403);
-      const snapshot = await env.GUARDIAN_DATA.get<Snapshot>(`snapshot:v1:${id}`, "json");
+      if (!await loadLicenseActive(env, canonicalId)) return json({ error: "license_expired", message: LICENSE_EXPIRED_MESSAGE }, 403);
+      const snapshot = await env.GUARDIAN_DATA.get<Snapshot>(`snapshot:v1:${canonicalId}`, "json");
       if (!snapshot) return json({ error: "not_found" }, 404);
       return json({
         capturedAt: snapshot.capturedAt,
