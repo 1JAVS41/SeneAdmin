@@ -882,5 +882,18 @@ class PayrollActivity : Activity() {
                 d.show()
             }
     }
-    private fun moneyToCents(raw:String):Long?=raw.trim().replace("$","").replace(",","").toDoubleOrNull()?.takeIf{it>=0}?.let{(it*100.0).toLong()}
+    private fun moneyToCents(raw:String):Long? {
+        var value=raw.trim().replace("$","")
+        if(value.isBlank())return null
+        val comma=value.lastIndexOf(',')
+        val dot=value.lastIndexOf('.')
+        value=when {
+            comma>=0 && dot>=0 && comma>dot -> value.replace(".","").replace(',','.')
+            comma>=0 && dot>=0 -> value.replace(",","")
+            comma>=0 -> if(value.length-comma-1 in 1..2)value.replace(',','.') else return null
+            dot>=0 -> if(value.length-dot-1>2)return null else value
+            else -> value
+        }
+        return value.toDoubleOrNull()?.takeIf{it>=0}?.let{(it*100.0).toLong()}
+    }
 }
