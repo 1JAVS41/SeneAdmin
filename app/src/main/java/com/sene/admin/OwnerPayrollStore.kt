@@ -862,9 +862,53 @@ object OwnerPayrollStore {
             val ownerProfile=profile(c,o.optString("profileId")) ?: return false
             if(!isPayDay(ownerProfile))return false
             if(o.optString("status")=="PAGADA")return false
+            // El resto de préstamo y consumo que no cupo en el tope del 50%
+            // queda pendiente para la siguiente semana; si no se guarda, no se paga.
+            if(!carryOverCapRemainder(c,o))return false
             o.put("status","PAGADA").put("paidAt",SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())).put("delivered",deliveredCents);found=true;break
         }}
         return found&&saveArray(c,PAYROLLS,a)
+    }
+    /** El resto de préstamo y consumo que el tope del 50% no dejó descontar
+     *  esta semana queda como movimiento pendiente para la siguiente semana,
+     *  con su cantidad exacta y por separado. Antes, al pagar la nómina, ese
+     *  resto se perdía: el movimiento quedaba ligado a una nómina PAGADA y
+     *  nunca se volvía a cobrar. La siguiente semana se descuenta dentro del
+     *  tope, en el mismo orden. El identificador fijo evita duplicarlo si el
+     *  pago se reintenta. */
+    private fun carryOverCapRemainder(c:Context,payroll:JSONObject):Boolean{
+        val profileId=payroll.optString("profileId")
+        val period=payroll.optString("period")
+        if(profileId.isBlank()||period.isBlank())return true
+        val nextPeriod=try{
+            val d=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(period)!!
+            Calendar.getInstance().apply{time=d;add(Calendar.DAY_OF_YEAR,7)}.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}
+        }catch(_:Exception){return true}
+        val attached=entries(c,profileId).filter{it.payrollId==payroll.optString("id")}
+        val remainderLoan=(attached.filter{it.type=="PRESTAMO"}.sumOf{it.amountCents}-payroll.optLong("loan")).coerceAtLeast(0L)
+        val remainderConsumption=(attached.filter{it.type=="CONSUMO"}.sumOf{it.amountCents}-payroll.optLong("consumption")).coerceAtLeast(0L)
+        if(remainderLoan<=0L&&remainderConsumption<=0L)return true
+        val entryArray=array(c,ENTRIES)
+        var changed=false
+        if(remainderLoan>0L){
+            val carryId="carry-"+payroll.optString("id")+"-PRESTAMO"
+            if((0 until entryArray.length()).none{entryArray.optJSONObject(it)?.optString("id")==carryId}){
+                entryArray.put(JSONObject().put("id",carryId).put("profileId",profileId).put("type","PRESTAMO")
+                    .put("date",nextPeriod).put("description","Resto pendiente de préstamo de la semana del "+period)
+                    .put("amount",remainderLoan).put("payrollId",""))
+                changed=true
+            }
+        }
+        if(remainderConsumption>0L){
+            val carryId="carry-"+payroll.optString("id")+"-CONSUMO"
+            if((0 until entryArray.length()).none{entryArray.optJSONObject(it)?.optString("id")==carryId}){
+                entryArray.put(JSONObject().put("id",carryId).put("profileId",profileId).put("type","CONSUMO")
+                    .put("date",nextPeriod).put("description","Resto pendiente de consumo de la semana del "+period)
+                    .put("amount",remainderConsumption).put("payrollId",""))
+                changed=true
+            }
+        }
+        return !changed||saveArray(c,ENTRIES,entryArray)
     }
     /** Importa órdenes cifradas recibidas desde la pantalla SOLICITA de SENE VENTAS. */
     fun importOrder(c:Context, report:SeneReport):Boolean {
