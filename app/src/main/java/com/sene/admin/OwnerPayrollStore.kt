@@ -327,7 +327,7 @@ object OwnerPayrollStore {
         val count=reportedCount.coerceAtMost(eligibleDays)
         if(payrolls(c,r.workerId).any{it.period==payrollPeriod&&it.status=="PAGADA"})
             return prefs(c).edit().putString(stampKey,stamp).commit()
-        val amount=(p.weeklySalaryCents*count/daysPerWeek).coerceAtMost(p.weeklySalaryCents)
+        val amount=((p.weeklySalaryCents*count+daysPerWeek/2)/daysPerWeek).coerceAtMost(p.weeklySalaryCents)
         val id="attendance-absence-"+r.workerId+"-"+payrollPeriod
         val a=array(c,ENTRIES)
         val index=(0 until a.length()).firstOrNull{a.optJSONObject(it)?.optString("id")==id}
@@ -374,7 +374,7 @@ object OwnerPayrollStore {
         val missing=if(hasOpen||!hasEarlyExit)0L else(p.hours*3600000L-worked).coerceAtLeast(0L)
         val days=p.workDays.split(Regex("[,;|]")).map{it.trim()}.filter{it.isNotBlank()}.distinct().size
         if(days<=0)return true
-        val amount=if(missing<60000L)0L else(p.weeklySalaryCents.toDouble()/days/p.hours*(missing/3600000.0)).toLong().coerceAtLeast(0L)
+        val amount=if(missing<60000L)0L else Math.round(p.weeklySalaryCents.toDouble()/days/p.hours*(missing/3600000.0)).coerceAtLeast(0L)
         val id="early-exit-"+r.workerId+"-"+day
         val entries=array(c,ENTRIES)
         for(i in entries.length()-1 downTo 0){
@@ -703,7 +703,7 @@ object OwnerPayrollStore {
             }
         }
         val daysPerWeek=scheduled.size
-        val amount=if(daysPerWeek>0)(p.weeklySalaryCents*missing/daysPerWeek).coerceAtMost(p.weeklySalaryCents) else 0L
+        val amount=if(daysPerWeek>0)((p.weeklySalaryCents*missing+daysPerWeek/2)/daysPerWeek).coerceAtMost(p.weeklySalaryCents) else 0L
         val id="attendance-absence-"+p.id+"-"+periodEnd
         val a=array(c,ENTRIES)
         val index=(0 until a.length()).firstOrNull{a.optJSONObject(it)?.optString("id")==id}
@@ -745,7 +745,7 @@ object OwnerPayrollStore {
         val configuredDays=p.workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
             .replace("á","a").replace("é","e").replace("í","i").replace("ó","o").replace("ú","u")}
             .filter{it.isNotBlank()}.distinct().size
-        val periodMaximum=if(configuredDays>0)(p.weeklySalaryCents*payableDays/configuredDays).coerceAtMost(p.weeklySalaryCents) else 0L
+        val periodMaximum=if(configuredDays>0)((p.weeklySalaryCents*payableDays+configuredDays/2)/configuredDays).coerceAtMost(p.weeklySalaryCents) else 0L
         // El sueldo ganado solo avanza por días laborales ya transcurridos.
         // El día actual se incluye únicamente cuando la jornada ya fue cerrada.
         val todayKey=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
@@ -756,10 +756,10 @@ object OwnerPayrollStore {
         val accruedEnd=if(todayStatus=="WORKED"||todayStatus=="EARLY_EXIT") minOf(todayKey,week) else
             SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Calendar.getInstance().apply{add(Calendar.DAY_OF_YEAR,-1)}.time).let{minOf(it,week)}
         val accruedDays=if(accruedEnd>=payableStart)scheduledDayCount(payableStart,accruedEnd,p.workDays) else 0
-        val baseGross=if(configuredDays>0)(p.weeklySalaryCents*accruedDays/configuredDays).coerceAtMost(periodMaximum) else 0L
+        val baseGross=if(configuredDays>0)((p.weeklySalaryCents*accruedDays+configuredDays/2)/configuredDays).coerceAtMost(periodMaximum) else 0L
         // Las horas extra se pagan al mismo valor por hora, sin tarifa premium.
         val attendance=try{JSONObject(prefs(c).getString("attendance_days","{}")?:"{}").optJSONObject(profileId)?:JSONObject()}catch(_:Exception){JSONObject()}
-        val hourlyRate=if(configuredDays>0)p.weeklySalaryCents/(configuredDays.toLong()*p.hours) else 0L
+        val hourlyRate=if(configuredDays>0)(p.weeklySalaryCents+(configuredDays.toLong()*p.hours)/2)/(configuredDays.toLong()*p.hours) else 0L
         var overtimeMillis=0L
         if(accruedDays>0&&payableStart<=accruedEnd){
             val cal=Calendar.getInstance().apply{time=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(payableStart)?:Date()}
@@ -774,7 +774,7 @@ object OwnerPayrollStore {
                 cal.add(Calendar.DAY_OF_YEAR,1)
             }
         }
-        val overtimeCents=(hourlyRate.toDouble()*overtimeMillis/3600000.0).toLong()
+        val overtimeCents=Math.round(hourlyRate.toDouble()*overtimeMillis/3600000.0)
         // Si hay un segundo turno abierto hoy, paga las horas de los turnos ya cerrados;
         // no da por terminada la jornada ni adelanta el resto de horas.
         val partialTodayMillis=if(todayStatus=="WORKING"&&todayKey>=payableStart&&todayKey<=week){
@@ -782,7 +782,7 @@ object OwnerPayrollStore {
             val shifts=if(record!=null)shiftArray(record) else JSONArray()
             (0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{workedMillisOfShift(it.optLong("startedAt",0L),it.optLong("closedAt",0L))}?:0L}
         }else 0L
-        val partialTodayCents=(hourlyRate.toDouble()*partialTodayMillis/3600000.0).toLong()
+        val partialTodayCents=Math.round(hourlyRate.toDouble()*partialTodayMillis/3600000.0)
         val accruedGross=baseGross+overtimeCents+partialTodayCents
         val payrollArray=array(c,PAYROLLS)
         // Sincroniza faltas desde el calendario diario antes de calcular los descuentos.
