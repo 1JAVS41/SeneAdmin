@@ -16,9 +16,10 @@ import android.content.Context
  *    lee el tablero ("Última sincronización").
  *
  * Cuándo se comunica con el servidor (protocolo §6): solo cuando hay
- * pendientes que recibir, por sync manual, por revisión automática cada 3 h
- * o para el ACK. Las pantallas normales (inventario, ventas, reportes,
- * búsquedas) siguen leyendo solo los almacenes locales y no llaman aquí.
+ * pendientes que recibir: al llegar un aviso push, en el ciclo de
+ * respaldo de 15 min, la primera vez tras vincular, o para el ACK. Las
+ * pantallas normales (inventario, ventas, reportes, búsquedas) siguen
+ * leyendo solo los almacenes locales y no llaman aquí.
  *
  * Disparo automático: al llegar un aviso push FCM (type="sync"),
  * SeneFcmService ejecuta [syncBlocking] al instante, sin que el dueño

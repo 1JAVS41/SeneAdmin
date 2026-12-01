@@ -15,10 +15,11 @@ import java.util.concurrent.TimeUnit
  * Recepción automática [SYNC] — Worker periódico cada 15 minutos.
  *
  * Orden del dueño (2026-11-30): SeneAdmin debe recibir solo lo de SENE
- * VENTAS, sin apretar ningún botón. Este Worker es AHORA el único
- * mecanismo de recepción: el botón "SINCRONIZAR AHORA" del tablero y el
- * botón "SINCRONIZAR" de Asistencias se quitaron, igual que la revisión
- * al abrir el tablero (syncIfDue).
+ * VENTAS, sin apretar ningún botón. El aviso instantáneo es el push FCM
+ * (ver SeneFcmService): este Worker queda SOLO de respaldo por si algún
+ * aviso no llega. El botón "SINCRONIZAR AHORA" del tablero y el botón
+ * "SINCRONIZAR" de Asistencias se quitaron, igual que la revisión al
+ * abrir el tablero (syncIfDue).
  *
  * Cada ciclo ejecuta el mismo ciclo que SeneSyncReceiver.syncBlocking:
  * pedir pendientes → interpretar → guardar en local idempotente →
