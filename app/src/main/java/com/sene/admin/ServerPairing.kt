@@ -9,7 +9,6 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.KeyStore
-import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -23,12 +22,6 @@ object ServerPairing {
     private const val BASE="https://server-sene-api.nagavs28.workers.dev"
 
     private fun prefs(c:Context)=c.applicationContext.getSharedPreferences(PREFS,Context.MODE_PRIVATE)
-    fun installationId(c:Context):String {
-        val p=prefs(c);p.getString("installation_id",null)?.takeIf{it.isNotBlank()}?.let{return it}
-        val id=UUID.randomUUID().toString()
-        p.edit().putString("installation_id",id).commit()
-        return id
-    }
     private fun key():SecretKey {
         val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
         (ks.getKey(ALIAS,null) as? SecretKey)?.let{return it}
@@ -37,10 +30,6 @@ object ServerPairing {
             .setBlockModes(KeyProperties.BLOCK_MODE_GCM).setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
             .setRandomizedEncryptionRequired(true).build())
         return gen.generateKey()
-    }
-    private fun protect(value:String):String {
-        val cipher=Cipher.getInstance("AES/GCM/NoPadding");cipher.init(Cipher.ENCRYPT_MODE,key())
-        return Base64.encodeToString(cipher.iv+cipher.doFinal(value.toByteArray(Charsets.UTF_8)),Base64.NO_WRAP)
     }
     private fun reveal(value:String):String {
         val raw=Base64.decode(value,Base64.NO_WRAP);require(raw.size>IV)
@@ -51,14 +40,6 @@ object ServerPairing {
     fun token(c:Context):String=try{prefs(c).getString("token_enc",null)?.let{reveal(it)}.orEmpty()}catch(_:Exception){""}
     fun businessName(c:Context)=prefs(c).getString("business_name","").orEmpty()
     fun isLinked(c:Context)=token(c).isNotBlank()
-    fun saveClaim(c:Context,response:JSONObject):Boolean {
-        val token=response.optString("admin_token")
-        val businessId=response.optString("business_id")
-        if(token.length<24||businessId.isBlank())return false
-        return prefs(c).edit().putString("token_enc",protect(token))
-            .putString("business_id",businessId).putString("business_name",response.optString("business_name"))
-            .putLong("linked_at",System.currentTimeMillis()).commit()
-    }
     fun post(path:String,payload:JSONObject):JSONObject {
         val connection=(URL(BASE+path).openConnection() as HttpURLConnection).apply{
             requestMethod="POST";connectTimeout=12000;readTimeout=12000;doOutput=true;useCaches=false
@@ -73,10 +54,6 @@ object ServerPairing {
             return (if(body.isBlank())JSONObject() else JSONObject(body)).put("_http_status",status)
         } finally {connection.disconnect()}
     }
-    fun claim(c:Context,code:String):JSONObject=post("/admin/pairing/claim",JSONObject()
-        .put("pairing_code",code.trim().uppercase())
-        .put("admin_installation_id",installationId(c))
-        .put(SeneWireProtocol.FIELD_REPORT_PUBLIC_KEY,ReportKeyPairStore.publicKeyBase64()))
 }
 
 /** Sincroniza solicitudes y decisiones en lotes; conserva la cola local cuando no hay red. */
