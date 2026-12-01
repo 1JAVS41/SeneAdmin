@@ -70,6 +70,21 @@ object SeneSyncApi {
         )
     }
 
+    /**
+     * Registra el token FCM de este teléfono para recibir el push de
+     * novedades [SYNC] al instante. El servidor solo lo acepta si el
+     * installationId tiene licencia vigente (lo implementa el otro agente
+     * en paralelo: POST /sync/register-push {installation_id, fcm_token}).
+     * True solo si el servidor respondió 2xx con ok:true.
+     */
+    fun registerPushToken(installationId: String, fcmToken: String): Boolean {
+        val payload = JSONObject()
+            .put("installation_id", installationId)
+            .put("fcm_token", fcmToken)
+        val response = post("/sync/register-push", payload) ?: return false
+        return response.optBoolean("ok", false)
+    }
+
     /** Confirma qué eventos se guardaron (OK) y cuáles fallaron (ERROR). */
     fun sendAck(installationId: String, batch: String, okIds: List<String>, errorIds: List<String>): AckResult {
         val payload = JSONObject()

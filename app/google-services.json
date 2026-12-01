@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "1075094903162",
+    "project_id": "sene-eb450",
+    "storage_bucket": "sene-eb450.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:1075094903162:android:53ee66ba4a0eeed4e55ec3",
+        "android_client_info": {
+          "package_name": "com.sene.admin"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyCP8h5haws0Qj3_PjaRohyGHjwFERkArxo"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

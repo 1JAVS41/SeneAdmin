@@ -1,4 +1,4 @@
-plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
+plugins { id("com.android.application"); id("org.jetbrains.kotlin.android"); id("com.google.gms.google-services") }
 android {
     namespace = "com.sene.admin"
     compileSdk = 35
@@ -20,6 +20,9 @@ dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.biometric:biometric:1.1.0")
     implementation("androidx.work:work-runtime-ktx:2.10.1")
+    // Push FCM: recibir al instante los avisos de novedades [SYNC] del
+    // servidor (24.1.1, compatible con compileSdk 35 y minSdk 23).
+    implementation("com.google.firebase:firebase-messaging:24.1.1")
     testImplementation("junit:junit:4.13.2")
 }
 

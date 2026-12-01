@@ -1,0 +1,72 @@
+package com.sene.admin
+
+import android.content.Context
+import com.google.android.gms.tasks.Tasks
+import com.google.firebase.messaging.FirebaseMessaging
+import java.util.concurrent.TimeUnit
+
+/**
+ * Registro del token FCM de este teléfono en SERVER-SENE.
+ *
+ * El servidor solo puede avisar por push al teléfono de SeneAdmin si sabe
+ * su token. El token se registra junto con el installationId del negocio
+ * (el que llegó por QR desde SENE VENTAS) en POST /sync/register-push.
+ *
+ * Cuándo se registra:
+ * - Al abrir la app (MainActivity.onCreate), si el token cambió respecto
+ *   al último enviado (se guarda en SharedPreferences). Si no cambió, no
+ *   se manda nada: cero tráfico extra.
+ * - Cuando Firebase renueva el token (SeneFcmService.onNewToken).
+ *
+ * Si el registro falla (sin internet, servidor caído, aún no hay vínculo
+ * por QR), no pasa nada: se reintenta en el próximo arranque de la app.
+ * El token FCM NO es un secreto del negocio: solo sirve para que el
+ * servidor le avise a este teléfono; el servidor solo acepta el registro
+ * si el installationId tiene licencia vigente.
+ */
+object SeneFcmTokenRegistrar {
+
+    private const val PREFS = "sene_fcm_token_v1"
+    private const val KEY_LAST_SENT = "last_sent_token"
+
+    /** Registra [token] en el servidor; true si el servidor lo aceptó. */
+    fun register(context: Context, token: String) {
+        Thread {
+            try {
+                val app = context.applicationContext
+                val installationId = SeneSyncReceiver.installationId(app) ?: return@Thread
+                if (token.isBlank()) return@Thread
+                if (SeneSyncApi.registerPushToken(installationId, token)) {
+                    app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                        .edit().putString(KEY_LAST_SENT, token).apply()
+                }
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
+    /** Al abrir la app: registra el token actual solo si cambió. */
+    fun registerIfChanged(context: Context) {
+        Thread {
+            try {
+                val app = context.applicationContext
+                // Sin vínculo por QR todavía: no hay installationId que
+                // registrar; se intentará de nuevo al abrir la app.
+                if (SeneSyncReceiver.installationId(app) == null) return@Thread
+                val token = try {
+                    Tasks.await(
+                        FirebaseMessaging.getInstance().token,
+                        10, TimeUnit.SECONDS
+                    )
+                } catch (_: Exception) {
+                    return@Thread
+                } ?: return@Thread
+                val lastSent = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+                    .getString(KEY_LAST_SENT, null)
+                if (token == lastSent) return@Thread
+                register(app, token)
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+}
