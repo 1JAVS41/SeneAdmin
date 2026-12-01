@@ -457,6 +457,26 @@ class AttendanceCoreTest {
         assertEquals("TURNO 3", AttendanceCore.shiftDisplayLabel(2, 3))
     }
 
+    // 20. La misma entrada reenviada con otro ID de evento no crea otro
+    // turno (auditoría 2026-11-30, hallazgo 3: el TURNO 3 duplicado de Mónica).
+    @Test
+    fun test20_sameTimeDifferentIdNoDuplicate() {
+        val date = "2026-11-30"
+        var day: DayRecord? = null
+        day = AttendanceCore.applySyncIn(day, worker, date, ts(date, "16:21"), "", "EVT-AE-1", schedule)
+        assertEquals(1, day!!.shifts.size)
+        // Misma hora, otro ID: el día queda igual, sin duplicar.
+        val again = AttendanceCore.applySyncIn(day, worker, date, ts(date, "16:21"), "", "EVT-AE-2", schedule)
+        assertEquals(1, again.shifts.size)
+        assertEquals(day, again)
+        day = AttendanceCore.applySyncOut(day, worker, date, ts(date, "17:22"), "", "EVT-AS-1", null, schedule)
+        assertEquals(1, day.shifts.size)
+        // Misma salida, otro ID: tampoco se duplica ni se reabre.
+        val againOut = AttendanceCore.applySyncOut(day, worker, date, ts(date, "17:22"), "", "EVT-AS-2", null, schedule)
+        assertEquals(1, againOut.shifts.size)
+        assertEquals(day, againOut)
+    }
+
     // Extra: la traducción de estados al JSON antiguo y de vuelta no pierde información.
     @Test
     fun testLegacyStatusRoundTrip() {
