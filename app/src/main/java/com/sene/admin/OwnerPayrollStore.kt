@@ -135,7 +135,11 @@ object OwnerPayrollStore {
             comma>=0 -> if(value.length-comma-1 in 1..2)value.replace(',','.') else value.replace(",","")
             else -> value
         }
-        return value.toBigDecimalOrNull()?.movePointRight(2)?.toLong()
+        // Más de 2 decimales o un monto negativo se rechazan: no se recortan
+        // en silencio ni se guarda un valor inválido (F-16).
+        val amount=value.toBigDecimalOrNull()?:return null
+        if(amount.signum()<0||amount.scale()>2)return null
+        return amount.movePointRight(2).toLong()
     }
 
     private fun isoDate(raw:String):String {
