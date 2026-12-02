@@ -54,7 +54,7 @@ class AttendanceActivity : Activity() {
     private var isPatron = true
     private var workerId: String? = null // trabajador autenticado con su PIN (null si es patrón)
     private var panelDate = AttendanceStore.today()
-    private var filterWorkerId = "" // "" = todos
+    private var filterWorkerId: String? = null // null = aún no elige; "" = todos
     private var filterStatus = "Todos"
     private var detailWorkerId = ""
     private var detailMonth = "" // mes del detalle, "yyyy-MM"
@@ -425,10 +425,17 @@ class AttendanceActivity : Activity() {
             }
 
             sectionTitle("FILTROS")
-            button("Trabajador: ${if (filterWorkerId.isBlank()) "Todos" else profileName(filterWorkerId)}") {
+            // Cambio 1 (2026-12-01): el filtro ya no muestra a todos por
+            // defecto; pide elegir un trabajador.
+            val filterLabel = when (val id = filterWorkerId) {
+                null -> "Elige un trabajador"
+                "" -> "Trabajador: Todos"
+                else -> "Trabajador: ${profileName(id)}"
+            }
+            button(filterLabel) {
                 val names = listOf("Todos") + all.map { it.name }
                 val ids = listOf("") + all.map { it.id }
-                val checked = ids.indexOf(filterWorkerId).coerceAtLeast(0)
+                val checked = filterWorkerId?.let { ids.indexOf(it) } ?: -1
                 AlertDialog.Builder(this)
                     .setTitle("Filtrar por trabajador")
                     .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
@@ -448,9 +455,15 @@ class AttendanceActivity : Activity() {
             }
 
             sectionTitle("TRABAJADORES")
+            // Cambio 1 (2026-12-01): sin trabajador elegido no se muestra
+            // la lista; se pide elegir uno.
+            if (filterWorkerId == null) {
+                emptyCard("Elige un trabajador", "Toca el filtro de arriba y elige un trabajador para ver su estado.")
+            }
             var shown = 0
             for (p in all) {
-                if (filterWorkerId.isNotBlank() && p.id != filterWorkerId) continue
+                val chosen = filterWorkerId ?: break
+                if (chosen.isNotBlank() && p.id != chosen) continue
                 val day = daysByWorker[p.id]
                 val passes = try { passesStatusFilter(p, day) } catch (_: Exception) { true }
                 if (!passes) continue
@@ -473,7 +486,7 @@ class AttendanceActivity : Activity() {
                     cardLine(badCard, "Intenta de nuevo más tarde.")
                 }
             }
-            if (shown == 0) emptyCard("Sin datos", "Ningún trabajador coincide con el filtro.")
+            if (shown == 0 && filterWorkerId != null) emptyCard("Sin datos", "Ningún trabajador coincide con el filtro.")
         }
 
         button("REGISTRAR ENTRADA / SALIDA", primary = true) { mode = Mode.PIN; render() }
