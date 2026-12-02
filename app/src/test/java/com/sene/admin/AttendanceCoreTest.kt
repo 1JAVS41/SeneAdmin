@@ -347,6 +347,9 @@ class AttendanceCoreTest {
             override fun recordLoanPayment(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long) = true
             override fun recordConsumption(event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long) = true
             override fun recordPayrollPayment(event: SyncEvent, employeeId: String, period: String, netCents: Long) = true
+            // El backend falso no usaba TR; sin este método el archivo no compila
+            // (ya estaba roto antes, sin CI nadie lo notó; se agrega al añadir pruebas).
+            override fun recordWorkerProfile(event: SyncEvent, employeeId: String, name: String, phone: String?, salaryCents: Long, payDay: String, workDays: String, hours: Int, createdAt: String, position: String?) = true
         }
         val applied = object : SeneSyncAppliedIds {
             private val ids = mutableSetOf<String>()
@@ -558,6 +561,60 @@ class AttendanceCoreTest {
         val againOut = AttendanceCore.applySyncOut(day, worker, date, ts(date, "17:22"), "", "EVT-AS-2", null, schedule)
         assertEquals(1, againOut.shifts.size)
         assertEquals(day, againOut)
+    }
+
+    // Vacaciones por ley (cambio 7, 2026-12-01): días por años de servicio.
+    @Test
+    fun testVacationDaysForYears() {
+        assertEquals(0, AttendanceCore.vacationDaysForYears(0))
+        assertEquals(12, AttendanceCore.vacationDaysForYears(1))
+        assertEquals(14, AttendanceCore.vacationDaysForYears(2))
+        assertEquals(16, AttendanceCore.vacationDaysForYears(3))
+        assertEquals(18, AttendanceCore.vacationDaysForYears(4))
+        assertEquals(20, AttendanceCore.vacationDaysForYears(5))
+        assertEquals(22, AttendanceCore.vacationDaysForYears(6))
+        assertEquals(22, AttendanceCore.vacationDaysForYears(10))
+        assertEquals(24, AttendanceCore.vacationDaysForYears(11))
+        assertEquals(24, AttendanceCore.vacationDaysForYears(15))
+        assertEquals(26, AttendanceCore.vacationDaysForYears(16))
+        assertEquals(26, AttendanceCore.vacationDaysForYears(20))
+        assertEquals(28, AttendanceCore.vacationDaysForYears(21))
+        assertEquals(28, AttendanceCore.vacationDaysForYears(25))
+        assertEquals(30, AttendanceCore.vacationDaysForYears(26))
+        assertEquals(30, AttendanceCore.vacationDaysForYears(30))
+        assertEquals(32, AttendanceCore.vacationDaysForYears(31))
+        assertEquals(32, AttendanceCore.vacationDaysForYears(40))
+    }
+
+    // Antigüedad: años completos desde la creación del perfil hasta hoy.
+    @Test
+    fun testYearsOfService() {
+        assertEquals(1, AttendanceCore.yearsOfService("2025-12-01", "2026-12-01"))
+        assertEquals(0, AttendanceCore.yearsOfService("2025-12-02", "2026-12-01"))
+        assertEquals(5, AttendanceCore.yearsOfService("2020-06-15", "2026-06-14"))
+        assertEquals(6, AttendanceCore.yearsOfService("2020-06-15", "2026-06-15"))
+        assertEquals(0, AttendanceCore.yearsOfService("", "2026-12-01"))
+        assertEquals(0, AttendanceCore.yearsOfService("No disponible", "2026-12-01"))
+        assertEquals(0, AttendanceCore.yearsOfService("2026-12-02", "2026-12-01"))
+        // La creación con hora vale igual que la fecha sola.
+        assertEquals(1, AttendanceCore.yearsOfService("2025-12-01 10:23:45", "2026-12-01"))
+        // Antigüedad y días por ley juntos.
+        assertEquals(12, AttendanceCore.vacationEntitlement("2025-12-01", "2026-12-01"))
+        assertEquals(0, AttendanceCore.vacationEntitlement("2026-06-01", "2026-12-01"))
+    }
+
+    // Días de vacaciones ya tomados en un año: solo cuentan las vacaciones.
+    @Test
+    fun testVacationDaysTaken() {
+        val days = mapOf<String, DayRecord>(
+            "2026-03-02" to DayRecord(worker, "2026-03-02", emptyList(), AttendanceCore.EXCEPTION_VACACIONES, "", "PATRÓN", 0L),
+            "2026-03-03" to DayRecord(worker, "2026-03-03", emptyList(), AttendanceCore.EXCEPTION_VACACIONES, "", "PATRÓN", 0L),
+            "2026-03-04" to DayRecord(worker, "2026-03-04", emptyList(), AttendanceCore.EXCEPTION_PERMISO, "", "PATRÓN", 0L),
+            "2025-12-20" to DayRecord(worker, "2025-12-20", emptyList(), AttendanceCore.EXCEPTION_VACACIONES, "", "PATRÓN", 0L)
+        )
+        assertEquals(2, AttendanceCore.vacationDaysTaken(days, "2026"))
+        assertEquals(1, AttendanceCore.vacationDaysTaken(days, "2025"))
+        assertEquals(0, AttendanceCore.vacationDaysTaken(days, "2024"))
     }
 
     // Extra: la traducción de estados al JSON antiguo y de vuelta no pierde información.

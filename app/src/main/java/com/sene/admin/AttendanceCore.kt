@@ -922,6 +922,68 @@ object AttendanceCore {
         else -> status
     }
 
+    // ---- Vacaciones (Ley Federal del Trabajo, tabla del dueño 2026-12-01) ----
+
+    /**
+     * Días de vacaciones por años completos de servicio, según la tabla
+     * de la Ley Federal del Trabajo que ordenó el dueño: 1 año 12 días,
+     * 2 años 14, 3 años 16, 4 años 18, 5 años 20, 6 a 10 años 22, 11 a 15
+     * años 24, 16 a 20 años 26, 21 a 25 años 28, 26 a 30 años 30, 31 a 35
+     * años 32. Menos de un año: 0. Más de 35 años: 32 (tope de la tabla).
+     */
+    fun vacationDaysForYears(years: Int): Int = when {
+        years < 1 -> 0
+        years == 1 -> 12
+        years == 2 -> 14
+        years == 3 -> 16
+        years == 4 -> 18
+        years == 5 -> 20
+        years <= 10 -> 22
+        years <= 15 -> 24
+        years <= 20 -> 26
+        years <= 25 -> 28
+        years <= 30 -> 30
+        else -> 32
+    }
+
+    /**
+     * Años completos de servicio desde la fecha de creación del perfil
+     * (antigüedad) hasta hoy. 0 si no se conoce la fecha de creación o si
+     * todavía no cumple el primer año.
+     */
+    fun yearsOfService(createdAt: String, today: String): Int {
+        val start = isoDate(createdAt)
+        val end = isoDate(today)
+        if (start.isBlank() || end.isBlank() || end < start) return 0
+        return try {
+            val startCal = Calendar.getInstance().apply {
+                time = dateFormat("yyyy-MM-dd").parse(start) ?: return 0
+            }
+            val endCal = Calendar.getInstance().apply {
+                time = dateFormat("yyyy-MM-dd").parse(end) ?: return 0
+            }
+            var years = endCal.get(Calendar.YEAR) - startCal.get(Calendar.YEAR)
+            val endMonth = endCal.get(Calendar.MONTH)
+            val startMonth = startCal.get(Calendar.MONTH)
+            if (endMonth < startMonth ||
+                (endMonth == startMonth && endCal.get(Calendar.DAY_OF_MONTH) < startCal.get(Calendar.DAY_OF_MONTH))
+            ) years--
+            years.coerceAtLeast(0)
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /** Días de vacaciones que le corresponden por ley, por su antigüedad. */
+    fun vacationEntitlement(createdAt: String, today: String): Int =
+        vacationDaysForYears(yearsOfService(createdAt, today))
+
+    /** Días de vacaciones ya tomados en un año ("2026"): días con excepción VACACIONES. */
+    fun vacationDaysTaken(days: Map<String, DayRecord>, year: String): Int {
+        if (year.length != 4) return 0
+        return days.count { (date, day) -> date.startsWith("$year-") && day.exception == EXCEPTION_VACACIONES }
+    }
+
     // ---- Serialización (Mapas planos: la tienda los convierte a JSONObject) ----
     // Las claves coinciden con `attendance_days` de OwnerPayrollStore para
     // que la nómina siga leyendo los turnos sin cambios.

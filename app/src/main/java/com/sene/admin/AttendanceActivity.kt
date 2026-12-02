@@ -60,6 +60,7 @@ class AttendanceActivity : Activity() {
     private var detailMonth = "" // mes del detalle, "yyyy-MM"
     private var correctShiftId = ""
     private var correctDate = ""
+    private var exceptionType = AttendanceCore.EXCEPTION_PERMISO // tipo de la pantalla de permiso/vacaciones
     private var reportText = ""
     private var reportStart = ""
     private var reportEnd = ""
@@ -233,7 +234,7 @@ class AttendanceActivity : Activity() {
                 Mode.DETAIL -> "Historial mensual y resumen del trabajador."
                 Mode.REGISTER -> "Registra tu entrada o salida con la hora actual."
                 Mode.CONFIG -> "Horario y PIN del trabajador."
-                Mode.EXCEPTION -> "Permiso o vacaciones."
+                Mode.EXCEPTION -> if (exceptionType == AttendanceCore.EXCEPTION_VACACIONES) "Vacaciones por ley." else "Permiso."
                 Mode.CORRECT -> "Corregir un turno registrado."
                 Mode.CORRECTIONS -> "Historial de correcciones."
                 Mode.REPORT -> "Reporte de asistencias."
@@ -757,7 +758,9 @@ class AttendanceActivity : Activity() {
 
         if (isPatron) {
             button("CONFIGURAR HORARIO Y PIN") { mode = Mode.CONFIG; render() }
-            button("PERMISO / VACACIONES") { mode = Mode.EXCEPTION; render() }
+            // Cambio 7 (2026-12-01): permisos y vacaciones en dos botones separados.
+            button("VACACIONES") { exceptionType = AttendanceCore.EXCEPTION_VACACIONES; mode = Mode.EXCEPTION; render() }
+            button("PERMISOS") { exceptionType = AttendanceCore.EXCEPTION_PERMISO; mode = Mode.EXCEPTION; render() }
             button("VER CORRECCIONES") { mode = Mode.CORRECTIONS; render() }
             button("VOLVER AL PANEL") { mode = Mode.PANEL; render() }
         } else {
@@ -934,29 +937,34 @@ class AttendanceActivity : Activity() {
         val targetId = detailWorkerId
         val profile = OwnerPayrollStore.profile(this, targetId)
         if (profile == null) { emptyCard("Sin datos", "El trabajador ya no existe."); backButton(); return }
-        sectionTitle("PERMISO / VACACIONES · ${profile.name}")
+        // Cambio 7 (2026-12-01): permisos y vacaciones van separados; el
+        // tipo ya viene del botón que se tocó (VACACIONES o PERMISOS) y
+        // aquí ya no se elige. En vacaciones se muestra el cálculo por ley.
+        val isVacation = exceptionType == AttendanceCore.EXCEPTION_VACACIONES
+        val typeName = if (isVacation) "VACACIONES" else "PERMISO"
+        sectionTitle("$typeName · ${profile.name}")
+        if (isVacation) {
+            val today = AttendanceStore.today()
+            val years = AttendanceCore.yearsOfService(profile.createdAt, today)
+            val entitled = AttendanceCore.vacationDaysForYears(years)
+            val year = today.substring(0, 4)
+            val taken = try {
+                AttendanceCore.vacationDaysTaken(AttendanceStore.loadDays(this, targetId), year)
+            } catch (_: Exception) { 0 }
+            val calcCard = card()
+            cardTitle(calcCard, "Vacaciones por ley")
+            if (AttendanceCore.isoDate(profile.createdAt).isBlank()) {
+                cardLine(calcCard, "Fecha de ingreso sin datos: no se pueden calcular sus vacaciones por ley.")
+            } else if (years < 1) {
+                cardLine(calcCard, "Aún no cumple un año: por ley todavía no le corresponden vacaciones.")
+            } else {
+                cardLine(calcCard, "Años trabajados: $years")
+                cardLine(calcCard, "Le corresponden: $entitled días al año")
+                cardLine(calcCard, "Tomados en $year: $taken días")
+                cardLine(calcCard, "Restan: ${(entitled - taken).coerceAtLeast(0)} días", bold = true)
+            }
+        }
         val dateField = field("Fecha (aaaa-mm-dd)", InputType.TYPE_CLASS_DATETIME, panelDate)
-        var chosenType = AttendanceCore.EXCEPTION_PERMISO
-        val typeLabel = TextView(this).apply {
-            text = "Tipo: Permiso"; textSize = 14f
-            typeface = Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK)
-            setPadding(0, dp(4), 0, dp(8))
-        }
-        root.addView(typeLabel)
-        val typeRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        fun typeButton(label: String, type: String) {
-            typeRow.addView(Button(this).apply {
-                text = label; setTextColor(GREEN_DARK)
-                background = android.graphics.drawable.GradientDrawable().apply {
-                    setColor(-1); cornerRadius = dp(12).toFloat()
-                    setStroke(dp(1), SENE_BORDER)
-                }
-                setOnClickListener { chosenType = type; typeLabel.text = "Tipo: $label" }
-            }, LinearLayout.LayoutParams(0, -2, 1f).apply { leftMargin = dp(4); rightMargin = dp(4) })
-        }
-        typeButton("PERMISO", AttendanceCore.EXCEPTION_PERMISO)
-        typeButton("VACACIONES", AttendanceCore.EXCEPTION_VACACIONES)
-        root.addView(typeRow, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         val motiveField = field("Motivo", InputType.TYPE_CLASS_TEXT)
         val existingDate = dateField.text.toString().trim()
         val existing = try { AttendanceStore.loadDay(this, targetId, existingDate) } catch (_: Exception) { null }
@@ -973,14 +981,14 @@ class AttendanceActivity : Activity() {
         } else {
             cardLine(info, "Sin excepción registrada para esa fecha.")
         }
-        button("GUARDAR PERMISO / VACACIONES", primary = true) {
+        button(if (isVacation) "GUARDAR VACACIONES" else "GUARDAR PERMISO", primary = true) {
             val date = dateField.text.toString().trim()
             if (!date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
                 toast("La fecha debe ser aaaa-mm-dd (por ejemplo 2026-11-30)."); return@button
             }
             val motive = motiveField.text.toString().trim()
             val ok = try {
-                AttendanceStore.setException(this, targetId, date, chosenType, motive, "patron")
+                AttendanceStore.setException(this, targetId, date, exceptionType, motive, "patron")
             } catch (_: Exception) { false }
             if (!ok) { toast("No se pudo guardar."); return@button }
             toast("Guardado.")
