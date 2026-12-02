@@ -499,7 +499,12 @@ class AttendanceActivity : Activity() {
             if (shown == 0 && filterWorkerId != null) emptyCard("Sin datos", "Ningún trabajador coincide con el filtro.")
         }
 
-        button("REGISTRAR ENTRADA / SALIDA", primary = true) { mode = Mode.PIN; render() }
+        // Cambio 3 (2026-12-01): el botón de registrar entrada/salida ya
+        // no está en el panel del patrón. Las entradas y salidas se
+        // registran solo con el PIN del trabajador o llegan por los
+        // eventos de SENE VENTAS; el patrón no las registra a mano.
+        // (El registro por PIN — Mode.PIN y Mode.REGISTER — sigue en el
+        // código, pero ya no tiene entrada desde este panel.)
         button("REPORTE") { startReport() }
     }
 
