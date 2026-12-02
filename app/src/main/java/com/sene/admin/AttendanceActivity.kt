@@ -832,8 +832,10 @@ class AttendanceActivity : Activity() {
             }
             cardLine(statusCard, "La hora se toma automáticamente al tocar el botón.")
         }
-        if (day?.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(statusCard, "Hoy tienes permiso registrado.")
-        if (day?.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(statusCard, "Hoy tienes vacaciones registradas.")
+        // Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01):
+        // con permiso o vacaciones hoy, el trabajador no puede iniciar turno.
+        if (day?.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(statusCard, "Hoy tienes permiso registrado: no puedes iniciar turno.")
+        if (day?.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(statusCard, "Hoy tienes vacaciones registradas: no puedes iniciar turno.")
 
         if (open != null) {
             button("REGISTRAR SALIDA", primary = true) {
@@ -847,6 +849,12 @@ class AttendanceActivity : Activity() {
                 }
                 render()
             }
+        } else if (day?.exception == AttendanceCore.EXCEPTION_PERMISO ||
+            day?.exception == AttendanceCore.EXCEPTION_VACACIONES) {
+            // Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01):
+            // no se ofrece iniciar turno. El mensaje ya está en la tarjeta
+            // de arriba. Si el día cambió entre dibujar y tocar, el núcleo
+            // bloquea igual (InResult.Blocked) en el otro camino.
         } else {
             button("REGISTRAR ENTRADA", primary = true) {
                 val now = System.currentTimeMillis()
@@ -855,6 +863,9 @@ class AttendanceActivity : Activity() {
                     is AttendanceCore.InResult.Created ->
                         toast("Entrada registrada a las ${AttendanceCore.hourMinute(result.shift.inTs)}.")
                     is AttendanceCore.InResult.AlreadyOpen -> showOpenShiftConflict(id, result.openShift)
+                    is AttendanceCore.InResult.Blocked ->
+                        toast("No puedes iniciar turno: hoy tienes " +
+                            if (result.exception == AttendanceCore.EXCEPTION_VACACIONES) "vacaciones." else "permiso.")
                 }
                 render()
             }
@@ -1027,6 +1038,9 @@ class AttendanceActivity : Activity() {
             cardTitle(info, "Excepción existente")
             val label = if (existing.exception == AttendanceCore.EXCEPTION_PERMISO) "Permiso" else "Vacaciones"
             cardLine(info, "$label el $existingDate" + motiveSuffix(existing.exceptionMotive))
+            // Leyenda del bloqueo (orden del dueño 2026-12-01): se muestra
+            // ANTES de decidir quitar la excepción.
+            cardLine(info, "Mientras esté registrado, el trabajador no puede iniciar turno ese día.")
             smallButton(info, "QUITAR EXCEPCIÓN") {
                 val ok = try { AttendanceStore.clearException(this, targetId, existingDate) } catch (_: Exception) { false }
                 if (ok) {
@@ -1045,6 +1059,12 @@ class AttendanceActivity : Activity() {
         } else {
             cardLine(info, "Sin excepción registrada para esa fecha.")
         }
+        // Leyenda del bloqueo (orden del dueño 2026-12-01): se muestra
+        // ANTES de decidir guardar o cancelar, para que el patrón lo sepa
+        // antes de aprobar las vacaciones o el permiso.
+        val warnCard = card()
+        cardTitle(warnCard, "Aviso")
+        cardLine(warnCard, "Durante estos días el trabajador no podrá iniciar turno.", bold = true)
         button(if (isVacation) "GUARDAR VACACIONES" else "GUARDAR PERMISO", primary = true) {
             val date = dateField.text.toString().trim()
             if (!date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {

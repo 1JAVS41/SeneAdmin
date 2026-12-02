@@ -670,4 +670,61 @@ class AttendanceCoreTest {
         val legacyOrphan = AttendanceCore.legacyShiftStatus(AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA, 0L)
         assertEquals(AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA, AttendanceCore.coreShiftStatus(legacyOrphan, 0L))
     }
+    // Bloqueo de turno por vacaciones/permisos (orden del dueño 2026-12-01):
+    // con permiso aprobado ese día no se puede iniciar turno.
+    @Test
+    fun test21_permisoBloqueaInicioDeTurno() {
+        val day = DayRecord(worker, "2026-12-03", emptyList(),
+            AttendanceCore.EXCEPTION_PERMISO, "Cita médica", "PATRÓN", ts("2026-12-03", "07:00"))
+        val result = AttendanceCore.registerIn(day, worker, "2026-12-03", ts("2026-12-03", "08:00"), "", AttendanceCore.SOURCE_PIN_LOCAL, "E1", schedule)
+        assertTrue(result is InResult.Blocked)
+        val blocked = result as InResult.Blocked
+        assertEquals(AttendanceCore.EXCEPTION_PERMISO, blocked.exception)
+        assertEquals(0, blocked.day.shifts.size)
+    }
+
+    // Con vacaciones aprobadas ese día tampoco se puede iniciar turno.
+    @Test
+    fun test22_vacacionesBloqueanInicioDeTurno() {
+        val day = DayRecord(worker, "2026-12-03", emptyList(),
+            AttendanceCore.EXCEPTION_VACACIONES, "", "PATRÓN", ts("2026-12-03", "07:00"))
+        val result = AttendanceCore.registerIn(day, worker, "2026-12-03", ts("2026-12-03", "08:00"), "", AttendanceCore.SOURCE_PIN_LOCAL, "E1", schedule)
+        assertTrue(result is InResult.Blocked)
+        assertEquals(AttendanceCore.EXCEPTION_VACACIONES, (result as InResult.Blocked).exception)
+        assertEquals(0, result.day.shifts.size)
+    }
+
+    // La excepción aprobada DESPUÉS de entrar no esconde el turno abierto:
+    // si ya hay turno en curso, manda el caso de turno sin cerrar.
+    @Test
+    fun test23_excepcionDespuesDeEntrarNoEscondeTurnoAbierto() {
+        val day = inAt(null, "2026-12-03", "08:00").day
+        val withException = day.copy(exception = AttendanceCore.EXCEPTION_PERMISO,
+            exceptionMotive = "Cita médica", exceptionBy = "PATRÓN",
+            exceptionAtMillis = ts("2026-12-03", "09:00"))
+        val result = AttendanceCore.registerIn(withException, worker, "2026-12-03", ts("2026-12-03", "10:00"), "", AttendanceCore.SOURCE_PIN_LOCAL, "E2", schedule)
+        assertTrue(result is InResult.AlreadyOpen)
+    }
+
+    // Sin excepción ese día, la entrada se registra normal (quitar la
+    // excepción vuelve a permitir el turno).
+    @Test
+    fun test24_sinExcepcionLaEntradaSeRegistra() {
+        val day = DayRecord(worker, "2026-12-03", emptyList())
+        val result = AttendanceCore.registerIn(day, worker, "2026-12-03", ts("2026-12-03", "08:00"), "", AttendanceCore.SOURCE_PIN_LOCAL, "E1", schedule)
+        assertTrue(result is InResult.Created)
+        assertEquals(1, (result as InResult.Created).day.shifts.size)
+    }
+
+    // Un evento AE de SENE VENTAS en un día con permiso no crea turno:
+    // se consume sin guardar nada y no se reintenta después.
+    @Test
+    fun test25_eventoSyncNoCreaTurnoEnDiaConPermiso() {
+        val day = DayRecord(worker, "2026-12-03", emptyList(),
+            AttendanceCore.EXCEPTION_PERMISO, "Cita médica", "PATRÓN", ts("2026-12-03", "07:00"))
+        val applied = AttendanceCore.applySyncIn(day, worker, "2026-12-03", ts("2026-12-03", "08:02"), "", "E9", schedule)
+        assertEquals(0, applied.shifts.size)
+        assertEquals(AttendanceCore.EXCEPTION_PERMISO, applied.exception)
+    }
+
 }

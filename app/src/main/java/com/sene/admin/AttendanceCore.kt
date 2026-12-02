@@ -185,6 +185,10 @@ object AttendanceCore {
     sealed class InResult {
         data class Created(val day: DayRecord, val shift: ShiftRecord) : InResult()
         data class AlreadyOpen(val day: DayRecord, val openShift: ShiftRecord) : InResult()
+        /** Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01):
+         * ese día el trabajador tiene una excepción aprobada y no puede
+         * iniciar turno. `exception` es PERMISO o VACACIONES. */
+        data class Blocked(val day: DayRecord, val exception: String) : InResult()
     }
 
     sealed class OutResult {
@@ -328,6 +332,13 @@ object AttendanceCore {
      * Registra una entrada. Si ya hay un turno abierto ese día, NO crea
      * nada y devuelve [InResult.AlreadyOpen]: es la inconsistencia de la
      * especificación §5 y hay que resolverla primero.
+     *
+     * Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01): si el
+     * día tiene una excepción PERMISO o VACACIONES aprobada, NO se crea el
+     * turno y se devuelve [InResult.Blocked]. La excepción aprobada
+     * después de entrar no bloquea: si ya hay un turno abierto, manda el
+     * caso AlreadyOpen de arriba. La salida de un turno ya abierto nunca
+     * se bloquea (solo se bloquea INICIAR turno).
      */
     fun registerIn(
         day: DayRecord?,
@@ -345,6 +356,10 @@ object AttendanceCore {
             return InResult.AlreadyOpen(current, open)
         }
         val base = day ?: DayRecord(employeeId, date, emptyList())
+        // Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01).
+        if (base.exception == EXCEPTION_PERMISO || base.exception == EXCEPTION_VACACIONES) {
+            return InResult.Blocked(base, base.exception)
+        }
         val late = if (base.shifts.none { it.inTs > 0L }) lateMinutes(nowTs, schedule) else 0
         val shift = ShiftRecord(
             id = shiftId(employeeId, date, stableTs(nowTs)),
@@ -838,6 +853,11 @@ object AttendanceCore {
      * que mergeShift con los reportes). Si hay un turno abierto, crea el
      * nuevo turno marcando ambos como inconsistentes (el evento no puede
      * preguntar; el panel lo muestra para resolver).
+     *
+     * Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01): si el
+     * día tiene una excepción aprobada, el evento AE se consume SIN crear
+     * turno (se devuelve el día sin cambios y no se reintenta después:
+     * la hora de entrada ya pasó y el trabajador no debía entrar ese día).
      */
     fun applySyncIn(
         day: DayRecord?,
@@ -853,6 +873,7 @@ object AttendanceCore {
         if (base.shifts.any { it.inTs > 0L && it.inTs == stableTs(ts) }) return base
         return when (val result = registerIn(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule)) {
             is InResult.Created -> result.day
+            is InResult.Blocked -> base
             is InResult.AlreadyOpen -> registerInForce(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule).day
         }
     }
