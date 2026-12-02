@@ -36,7 +36,8 @@ import java.util.Locale
  *   El trabajador con su PIN solo ve SU historial ([AttendanceCore.canView]).
  * - REGISTER: estado actual del trabajador y botón ENTRADA o SALIDA según
  *   tenga turno abierto (hora real System.currentTimeMillis(), nunca a mano).
- * - CONFIG: horario y PIN del trabajador (solo patrón).
+ * - CONFIG: perfil del trabajador: sueldo, días laborales, día de pago,
+ *   horario y PIN (solo patrón).
  * - EXCEPTION: permiso/vacaciones (solo patrón).
  * - CORRECT: corregir un turno (solo patrón; motivo obligatorio).
  * - CORRECTIONS: historial de correcciones.
@@ -132,6 +133,24 @@ class AttendanceActivity : Activity() {
             val pretty = SimpleDateFormat("d 'de' MMMM 'de' yyyy", Locale("es", "MX")).format(parsed)
             "$dayName, $pretty"
         } catch (_: Exception) { date }
+    }
+
+    /** Centavos a pesos con 2 decimales para el campo de sueldo (250000 -> "2500.00"). */
+    private fun moneyPlain(cents: Long): String =
+        "${cents / 100}.${"%02d".format(cents % 100)}"
+
+    /** Nombre de día de la semana válido (domingo..sábado). */
+    private fun validDayName(name: String): Boolean = when (name.trim().lowercase(Locale("es", "MX"))) {
+        "domingo", "lunes", "martes", "miércoles", "miercoles", "jueves", "viernes", "sábado", "sabado" -> true
+        else -> false
+    }
+
+    /** Días laborales válidos: vacíos (sin días) o solo días de la semana separados por coma. */
+    private fun validWorkDays(raw: String): Boolean {
+        if (raw.isBlank()) return true
+        return raw.split(Regex("[,;|]")).all { part ->
+            part.isBlank() || validDayName(OwnerPayrollStore.normalizeDayName(part))
+        }
     }
 
     private fun hoursText(millis: Long): String {
@@ -233,7 +252,7 @@ class AttendanceActivity : Activity() {
                 Mode.PANEL -> "Panel del patrón: quién entró, quién falta y turnos sin cerrar."
                 Mode.DETAIL -> "Historial mensual y resumen del trabajador."
                 Mode.REGISTER -> "Registra tu entrada o salida con la hora actual."
-                Mode.CONFIG -> "Horario y PIN del trabajador."
+                Mode.CONFIG -> "Perfil del trabajador."
                 Mode.EXCEPTION -> if (exceptionType == AttendanceCore.EXCEPTION_VACACIONES) "Vacaciones por ley." else "Permiso."
                 Mode.CORRECT -> "Corregir un turno registrado."
                 Mode.CORRECTIONS -> "Historial de correcciones."
@@ -757,7 +776,7 @@ class AttendanceActivity : Activity() {
         cardLine(impactCard, "✓ Una nómina ya pagada no se recalcula.")
 
         if (isPatron) {
-            button("CONFIGURAR HORARIO Y PIN") { mode = Mode.CONFIG; render() }
+            button("MODIFICAR PERFIL") { mode = Mode.CONFIG; render() }
             // Cambio 7 (2026-12-01): permisos y vacaciones en dos botones separados.
             button("VACACIONES") { exceptionType = AttendanceCore.EXCEPTION_VACACIONES; mode = Mode.EXCEPTION; render() }
             button("PERMISOS") { exceptionType = AttendanceCore.EXCEPTION_PERMISO; mode = Mode.EXCEPTION; render() }
@@ -876,11 +895,14 @@ class AttendanceActivity : Activity() {
     // ---- Configurar horario y PIN (solo patrón) ----
 
     private fun renderConfig() {
-        if (!isPatron) { toast("Solo el patrón puede configurar el horario."); mode = Mode.REGISTER; render(); return }
+        if (!isPatron) { toast("Solo el patrón puede modificar el perfil."); mode = Mode.REGISTER; render(); return }
         val targetId = detailWorkerId
         val profile = OwnerPayrollStore.profile(this, targetId)
         if (profile == null) { emptyCard("Sin datos", "El trabajador ya no existe."); backButton(); return }
-        sectionTitle("CONFIGURAR HORARIO Y PIN · ${profile.name}")
+        // Cambio 5 (2026-12-01): "Configurar horario y PIN" pasa a decir
+        // "Modificar perfil" y se agregan sueldo, días laborales y día de
+        // pago (se conservan horario y PIN).
+        sectionTitle("MODIFICAR PERFIL · ${profile.name}")
         val current = try { AttendanceStore.schedule(this, targetId) } catch (_: Exception) { null }
         val info = card()
         if (current == null) {
@@ -890,12 +912,27 @@ class AttendanceActivity : Activity() {
         }
         val hasPin = try { AttendanceStore.hasWorkerPin(this, targetId) } catch (_: Exception) { false }
         cardLine(info, if (hasPin) "El trabajador ya tiene PIN." else "El trabajador aún no tiene PIN.")
+        val salaryField = field("Sueldo semanal (pesos)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, moneyPlain(profile.weeklySalaryCents))
+        val workDaysField = field("Días laborales (separados por coma)", InputType.TYPE_CLASS_TEXT, profile.workDays)
+        val payDayField = field("Día de pago (por ejemplo sábado)", InputType.TYPE_CLASS_TEXT, profile.payDay)
         val entryField = field("Hora de entrada (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.entryHour ?: "08:00")
         val exitField = field("Hora de salida (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.exitHour ?: "17:00")
         val toleranceField = field("Tolerancia en minutos", InputType.TYPE_CLASS_NUMBER, (current?.toleranceMin ?: 0).toString())
         val pin1Field = field("PIN nuevo del trabajador (4-8 dígitos, vacío = no cambiar)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         val pin2Field = field("Repite el PIN nuevo", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-        button("GUARDAR HORARIO Y PIN", primary = true) {
+        button("GUARDAR PERFIL", primary = true) {
+            val salary = SeneSyncProtocol.moneyToCents(salaryField.text.toString().trim())
+            if (salary == null || salary < 0L) {
+                toast("El sueldo debe ser un monto válido (por ejemplo 2500.00)."); return@button
+            }
+            val workDays = workDaysField.text.toString().trim()
+            if (!validWorkDays(workDays)) {
+                toast("Los días laborales deben ser días de la semana separados por coma (por ejemplo lunes,martes,miércoles,jueves,viernes)."); return@button
+            }
+            val payDay = OwnerPayrollStore.normalizeDayName(payDayField.text.toString().trim())
+            if (!validDayName(payDay)) {
+                toast("El día de pago debe ser un día de la semana (por ejemplo sábado)."); return@button
+            }
             val entry = entryField.text.toString().trim()
             val exit = exitField.text.toString().trim()
             if (!AttendanceCore.validHour(entry) || !AttendanceCore.validHour(exit)) {
@@ -916,15 +953,30 @@ class AttendanceActivity : Activity() {
                     toast("El PIN tiene de 4 a 8 dígitos."); return@button
                 }
             }
+            val updated = profile.copy(
+                weeklySalaryCents = salary,
+                payDay = payDay,
+                workDays = workDays
+            )
+            val savedProfile = try { OwnerPayrollStore.upsertProfile(this, updated) } catch (_: Exception) { false }
+            if (!savedProfile) { toast("No se pudo guardar el perfil."); return@button }
+            val schedule = AttendanceCore.Schedule(targetId, entry, exit, tolerance)
             val savedSchedule = try {
-                AttendanceStore.saveSchedule(this, AttendanceCore.Schedule(targetId, entry, exit, tolerance))
+                AttendanceStore.saveSchedule(this, schedule)
             } catch (_: Exception) { false }
-            if (!savedSchedule) { toast("No se pudo guardar el horario."); return@button }
+            if (!savedSchedule) { toast("Perfil guardado, pero el horario no se pudo guardar."); render(); return@button }
             if (pin1.isNotEmpty()) {
                 val savedPin = try { AttendanceStore.setWorkerPin(this, targetId, pin1) } catch (_: Exception) { false }
-                if (!savedPin) { toast("Horario guardado, pero el PIN no se pudo guardar."); render(); return@button }
+                if (!savedPin) { toast("Perfil y horario guardados, pero el PIN no se pudo guardar."); render(); return@button }
             }
-            toast("Horario guardado.")
+            // Cambio 6: el cambio se manda a SENE VENTAS (bandeja de
+            // salida; el servidor hoy aún no acepta el camino inverso).
+            // El PIN nunca viaja: solo cambia en SeneAdmin.
+            val queued = try { SeneSyncReceiver.queueProfileUpdate(this, updated, schedule) } catch (_: Exception) { false }
+            if (queued) {
+                Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+            }
+            toast("Perfil guardado.")
             mode = Mode.DETAIL; render()
         }
         button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
