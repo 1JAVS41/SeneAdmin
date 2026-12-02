@@ -196,21 +196,25 @@ object SeneSyncReceiver {
 
     /**
      * Guarda el perfil actualizado en la bandeja de salida para mandarlo a
-     * SENE VENTAS (paquete [SYNC] con un evento TR). El PIN nunca viaja.
-     * False si no hay vínculo (no hay a dónde mandarlo) o no se pudo
-     * guardar el paquete. No llama al servidor: el envío lo hace
-     * [flushAdminOutbox].
+     * SENE VENTAS (paquete [SYNC] con un evento TR). Si se pasó un PIN nuevo
+     * ([newPin], en claro solo dentro del teléfono), viaja como par
+     * sal+hash de VENTAS (PSL/PPH); si es null o vacío, no se mandan esos
+     * campos y VENTAS conserva su PIN. False si no hay vínculo (no hay a
+     * dónde mandarlo) o no se pudo guardar el paquete. No llama al
+     * servidor: el envío lo hace [flushAdminOutbox].
      */
     fun queueProfileUpdate(
         context: Context,
         profile: OwnerPayrollStore.Profile,
-        schedule: AttendanceCore.Schedule?
+        schedule: AttendanceCore.Schedule?,
+        newPin: String? = null
     ): Boolean {
         val app = context.applicationContext
         val installation = installationId(app) ?: return false
         return try {
             val now = System.currentTimeMillis()
             val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val pinPair = if (!newPin.isNullOrBlank()) AdminProfileSync.ventasPinSaltAndHash(newPin) else null
             val line = AdminProfileSync.profileEventLine(
                 eventId = eventId, tsMillis = now,
                 employeeId = profile.id, name = profile.name, phone = profile.phone,
@@ -218,7 +222,8 @@ object SeneSyncReceiver {
                 dailyHours = profile.hours, workDaysRaw = profile.workDays,
                 createdAtRaw = profile.createdAt, position = profile.puesto,
                 entryHour = schedule?.entryHour, exitHour = schedule?.exitHour,
-                toleranceMin = schedule?.toleranceMin
+                toleranceMin = schedule?.toleranceMin,
+                pinSalt = pinPair?.first, pinHash = pinPair?.second
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
@@ -232,9 +237,9 @@ object SeneSyncReceiver {
     /**
      * Intenta mandar los paquetes de la bandeja de salida a SENE VENTAS.
      * Solo si hay paquetes pendientes y con freno de 2 h entre intentos
-     * (ahorro: el servidor hoy los rechaza y no se le insiste a cada
-     * rato). Con force=true (al guardar el perfil) se intenta aunque no
-     * hayan pasado las 2 h. Nunca lanza excepciones.
+     * (ahorro: no se le insiste al servidor a cada rato). Con force=true
+     * (al guardar el perfil) se intenta aunque no hayan pasado las 2 h.
+     * Nunca lanza excepciones.
      */
     fun flushAdminOutbox(context: Context, force: Boolean = false) {
         val app = context.applicationContext

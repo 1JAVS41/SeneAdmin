@@ -970,9 +970,11 @@ class AttendanceActivity : Activity() {
                 if (!savedPin) { toast("Perfil y horario guardados, pero el PIN no se pudo guardar."); render(); return@button }
             }
             // Cambio 6: el cambio se manda a SENE VENTAS (bandeja de
-            // salida; el servidor hoy aún no acepta el camino inverso).
-            // El PIN nunca viaja: solo cambia en SeneAdmin.
-            val queued = try { SeneSyncReceiver.queueProfileUpdate(this, updated, schedule) } catch (_: Exception) { false }
+            // salida). El PIN también viaja (corrección del dueño
+            // 2026-12-01 23:09 CST): si se escribió uno nuevo, se manda
+            // como sal+hash de VENTAS (PSL/PPH), nunca en claro; si quedó
+            // vacío, VENTAS conserva su PIN.
+            val queued = try { SeneSyncReceiver.queueProfileUpdate(this, updated, schedule, newPin = pin1.takeIf { it.isNotEmpty() }) } catch (_: Exception) { false }
             if (queued) {
                 Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
             }

@@ -105,6 +105,76 @@ class AdminProfileSyncTest {
     }
 
     @Test
+    fun testVentasPinSaltAndHash() {
+        // PIN válido: sal de 32 hex y hash de 64 hex.
+        val pair = AdminProfileSync.ventasPinSaltAndHash("1234")
+        assertTrue(pair != null)
+        val (salt, hash) = pair!!
+        assertEquals(32, salt.length)
+        assertEquals(64, hash.length)
+        assertTrue(salt.all { it.isDigit() || it in 'a'..'f' })
+        assertTrue(hash.all { it.isDigit() || it in 'a'..'f' })
+        // El hash se reproduce con PBKDF2-HmacSHA256 (120000, 256 bits) y la misma sal:
+        // es el formato que VENTAS verifica.
+        val spec = javax.crypto.spec.PBEKeySpec("1234".toCharArray(), salt.chunked(2).map { it.toInt(16).toByte() }.toByteArray(), 120000, 256)
+        val recomputed = javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+        val recomputedHex = recomputed.joinToString("") { "%02x".format(it.toInt() and 0xFF) }
+        assertEquals(hash, recomputedHex)
+        // Cada llamada genera una sal distinta (el PIN en claro nunca se guarda).
+        val pair2 = AdminProfileSync.ventasPinSaltAndHash("1234")
+        assertTrue(pair2 != null && pair2!!.first != salt)
+        // PIN inválido: null.
+        assertEquals(null, AdminProfileSync.ventasPinSaltAndHash(""))
+        assertEquals(null, AdminProfileSync.ventasPinSaltAndHash("123"))
+        assertEquals(null, AdminProfileSync.ventasPinSaltAndHash("123456789"))
+        assertEquals(null, AdminProfileSync.ventasPinSaltAndHash("12a4"))
+        // Otro PIN válido de 8 dígitos.
+        assertTrue(AdminProfileSync.ventasPinSaltAndHash("87654321") != null)
+    }
+
+    @Test
+    fun testProfileEventLineWithPin() {
+        val pair = AdminProfileSync.ventasPinSaltAndHash("5678")!!
+        val base = mapOf(
+            "eventId" to "E1796000000000-003", "employeeId" to "15",
+            "name" to "Mónica", "phone" to "", "position" to ""
+        )
+        val withPin = AdminProfileSync.profileEventLine(
+            eventId = base["eventId"]!!, tsMillis = 1796000000000L,
+            employeeId = base["employeeId"]!!, name = base["name"]!!, phone = base["phone"]!!,
+            salaryCents = 200000, payDayName = "", dailyHours = 0,
+            workDaysRaw = "", createdAtRaw = "", position = base["position"]!!,
+            entryHour = null, exitHour = null, toleranceMin = null,
+            pinSalt = pair.first, pinHash = pair.second
+        )
+        // El par viaja; el PIN en claro, no.
+        assertTrue(withPin.contains("|PSL=" + pair.first))
+        assertTrue(withPin.contains("|PPH=" + pair.second))
+        assertFalse(withPin.contains("5678"))
+        // Sin par: no hay PSL/PPH y VENTAS conserva su PIN.
+        val withoutPin = AdminProfileSync.profileEventLine(
+            eventId = base["eventId"]!!, tsMillis = 1796000000000L,
+            employeeId = base["employeeId"]!!, name = base["name"]!!, phone = base["phone"]!!,
+            salaryCents = 200000, payDayName = "", dailyHours = 0,
+            workDaysRaw = "", createdAtRaw = "", position = base["position"]!!,
+            entryHour = null, exitHour = null, toleranceMin = null
+        )
+        assertFalse(withoutPin.contains("PSL="))
+        assertFalse(withoutPin.contains("PPH="))
+        // Solo uno de los dos: no se manda ninguno (par incompleto).
+        val halfPin = AdminProfileSync.profileEventLine(
+            eventId = base["eventId"]!!, tsMillis = 1796000000000L,
+            employeeId = base["employeeId"]!!, name = base["name"]!!, phone = base["phone"]!!,
+            salaryCents = 200000, payDayName = "", dailyHours = 0,
+            workDaysRaw = "", createdAtRaw = "", position = base["position"]!!,
+            entryHour = null, exitHour = null, toleranceMin = null,
+            pinSalt = pair.first, pinHash = null
+        )
+        assertFalse(halfPin.contains("PSL="))
+        assertFalse(halfPin.contains("PPH="))
+    }
+
+    @Test
     fun testNewEventId() {
         assertEquals("E1796000000000-001", AdminProfileSync.newEventId(1796000000000L, 1L))
         assertEquals("E1796000000000-007", AdminProfileSync.newEventId(1796000000000L, 1007L))

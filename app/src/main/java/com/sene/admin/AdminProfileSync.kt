@@ -1,7 +1,10 @@
 package com.sene.admin
 
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Locale
+import javax.crypto.SecretKeyFactory
+import javax.crypto.spec.PBEKeySpec
 
 /**
  * Camino inverso SeneAdmin -> SENE VENTAS (cambio 6, orden del dueño 2026-12-01).
@@ -11,23 +14,23 @@ import java.util.Locale
  * diccionario v1 §6 que VENTAS usa para mandar perfiles a SeneAdmin), en un
  * paquete [SYNC] con FROM=SENEADMIN y TO=VENTAS.
  *
- * El PIN NUNCA viaja: es la clave del trabajador en SeneAdmin y no forma
- * parte del TR (igual que en el TR de VENTAS).
+ * El PIN SÍ viaja (corrección del dueño 2026-12-01 23:09 CST: todo lo
+ * que cambie en "Modificar perfil" cambia también en SENE VENTAS). Nunca
+ * viaja en claro: SeneAdmin lo convierte al formato de guardado de VENTAS
+ * (sal + hash PBKDF2, campos PSL/PPH) y VENTAS lo aplica en su propio
+ * formato. Si no se cambió el PIN, no se mandan PSL/PPH y VENTAS conserva
+ * el suyo.
  *
  * Campos nuevos (propuesta de extensión del diccionario, opcionales): el
  * horario del trabajador, que el TR original no trae: HE = hora de entrada
  * (HH:mm), HX = hora de salida (HH:mm), TOL = tolerancia en minutos.
  * Si no hay horario, se omiten y VENTAS conserva el suyo.
  *
- * Estado del servidor (2026-12-01, leído en server-sene/worker.js, rama
- * main de SENE-VENTAS): el servidor HOY rechaza estos paquetes — su
- * parseSyncPackage exige FROM=VENTAS y TO=SENEADMIN, y su cola de
- * pendientes es una sola por instalación (sin dirección). Por eso el
- * paquete se guarda en una bandeja de salida local y se reintenta con
- * freno (como mucho una vez cada 2 h y una vez al guardar el perfil):
- * en cuanto el servidor acepte el camino inverso, el cambio viaja solo.
- * Sin ese cambio de servidor, nada llega a VENTAS: la parte de las apps
- * queda lista y el cambio exacto del servidor está en el reporte.
+ * Estado del servidor: desde el 2026-12-02 el servidor ya acepta el
+ * camino inverso (FROM=SENEADMIN, TO=VENTAS) con cola por dirección y
+ * endpoint de bajada /sync/pending-ventas. El paquete se guarda en una
+ * bandeja de salida local y se reintenta con freno (como mucho una vez
+ * cada 2 h y una vez al guardar el perfil).
  *
  * Todo en este archivo es Kotlin puro (sin Android) para poder probarlo
  * en JVM sin teléfono.
@@ -78,6 +81,47 @@ object AdminProfileSync {
         return null
     }
 
+    // ---- PIN para SENE VENTAS (corrección del dueño 2026-12-01 23:09 CST) ----
+    // VENTAS guarda el PIN como sal (16 bytes, hex) + PBKDF2-HmacSHA256
+    // (PIN, sal, 120000 iteraciones, 256 bits, hex). SeneAdmin conoce el
+    // PIN nuevo en claro cuando el patrón lo escribe, así que lo convierte
+    // a ese formato aquí; el PIN en claro nunca sale del teléfono.
+
+    private const val PIN_ITERATIONS = 120000
+    private const val PIN_KEY_BITS = 256
+    private const val PIN_SALT_BYTES = 16
+
+    private fun bytesToHex(bytes: ByteArray): String {
+        val sb = StringBuilder(bytes.size * 2)
+        for (b in bytes) sb.append(String.format(Locale.US, "%02x", b.toInt() and 0xFF))
+        return sb.toString()
+    }
+
+    /** ¿Es un par sal+hash de VENTAS válido? Sal 32 hex, hash 64 hex. */
+    fun isVentasPinPair(saltHex: String?, hashHex: String?): Boolean {
+        if (saltHex.isNullOrBlank() || hashHex.isNullOrBlank()) return false
+        val hex = Regex("[0-9a-fA-F]+")
+        return saltHex.length == 32 && hashHex.length == 64 &&
+            hex.matches(saltHex) && hex.matches(hashHex)
+    }
+
+    /**
+     * Convierte un PIN nuevo (4-8 dígitos) al par sal+hash de VENTAS.
+     * Null si el PIN no es válido. Cada llamada genera una sal distinta.
+     */
+    fun ventasPinSaltAndHash(pin: String): Pair<String, String>? {
+        val clean = pin.trim()
+        if (clean.length !in 4..8 || clean.any { !it.isDigit() }) return null
+        return try {
+            val salt = ByteArray(PIN_SALT_BYTES).also { SecureRandom().nextBytes(it) }
+            val spec = PBEKeySpec(clean.toCharArray(), salt, PIN_ITERATIONS, PIN_KEY_BITS)
+            val hash = SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded
+            bytesToHex(salt) to bytesToHex(hash)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
     /** ID único del evento, mismo formato que VENTAS: E + epoch ms + - + secuencia de 3 dígitos. */
     fun newEventId(tsMillis: Long, seq: Long): String =
         "E" + tsMillis + "-" + String.format(Locale.US, "%03d", seq % 1000)
@@ -89,7 +133,9 @@ object AdminProfileSync {
     /**
      * Línea [EC] del evento TR inverso con los datos del perfil. Los campos
      * que no se conocen se omiten (nunca se inventan): VENTAS conserva lo
-     * que ya tenía para esos campos. El PIN no aparece en ningún campo.
+     * que ya tenía para esos campos. El PIN viaja solo como par sal+hash
+     * (PSL/PPH, formato de VENTAS), nunca en claro; si no se pasó el par,
+     * VENTAS conserva su PIN.
      */
     fun profileEventLine(
         eventId: String,
@@ -105,7 +151,9 @@ object AdminProfileSync {
         position: String,
         entryHour: String?,
         exitHour: String?,
-        toleranceMin: Int?
+        toleranceMin: Int?,
+        pinSalt: String? = null,
+        pinHash: String? = null
     ): String {
         val fields = mutableListOf<Pair<String, String>>()
         fields.add("EMP" to employeeId)
@@ -123,6 +171,10 @@ object AdminProfileSync {
         if (!entryHour.isNullOrBlank()) fields.add("HE" to entryHour.trim())
         if (!exitHour.isNullOrBlank()) fields.add("HX" to exitHour.trim())
         if (toleranceMin != null && toleranceMin >= 0) fields.add("TOL" to toleranceMin.toString())
+        if (isVentasPinPair(pinSalt, pinHash)) {
+            fields.add("PSL" to pinSalt!!.trim())
+            fields.add("PPH" to pinHash!!.trim())
+        }
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
         for ((k, v) in fields) if (v.isNotBlank()) sb.append("|").append(k).append("=").append(sanitize(v))
