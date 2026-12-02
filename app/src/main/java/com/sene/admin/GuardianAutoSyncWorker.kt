@@ -192,6 +192,10 @@ object GuardianSyncState {
 object GuardianAutoSyncScheduler {
     private const val UNIQUE_WORK = "sene_guardian_automatic_snapshot"
 
+    /** Trabajo único del envío inmediato al vincular: nombre distinto al del
+     * ciclo de 2 horas para no cancelar ni reemplazar ese ciclo. */
+    private const val UNIQUE_IMMEDIATE_WORK = "sene_guardian_immediate_snapshot"
+
     private fun nextRequest() =
         OneTimeWorkRequestBuilder<GuardianAutoSyncWorker>()
             .setInitialDelay(2, TimeUnit.HOURS)
@@ -209,6 +213,29 @@ object GuardianAutoSyncScheduler {
             UNIQUE_WORK,
             ExistingWorkPolicy.KEEP,
             nextRequest()
+        )
+    }
+
+    /**
+     * Envío inmediato de la captura al vincular (arreglo 1): un solo envío,
+     * sin espera, en segundo plano (el Worker ya corre fuera del hilo
+     * principal, como exige el exportador). El ciclo de 2 horas no se toca:
+     * sigue programado aparte, y cuando este envío se acepta el Worker
+     * vuelve a programar el siguiente ciclo con scheduleNext.
+     * KEEP evita duplicados si la pantalla se abre dos veces seguidas.
+     */
+    fun enqueueImmediate(context: Context) {
+        WorkManager.getInstance(context.applicationContext).enqueueUniqueWork(
+            UNIQUE_IMMEDIATE_WORK,
+            ExistingWorkPolicy.KEEP,
+            OneTimeWorkRequestBuilder<GuardianAutoSyncWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(NetworkType.CONNECTED)
+                        .build()
+                )
+                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 15, TimeUnit.MINUTES)
+                .build()
         )
     }
 

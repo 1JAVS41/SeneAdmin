@@ -68,7 +68,15 @@ class QrReceiveActivity : Activity() {
             val nameToSave = businessName.ifBlank { existing?.businessName.orEmpty() }
             GuardianConfigStore.save(this, installationId, ingestToken, consent, nameToSave)
             guardianSaved = true
-            if (consent) GuardianAutoSyncScheduler.ensureScheduled(this)
+            if (consent) {
+                GuardianAutoSyncScheduler.ensureScheduled(this)
+                // Envío inmediato al vincular (arreglo 1): la primera captura
+                // se manda luego luego, sin esperar el ciclo de 2 horas.
+                // Se borra el estado anterior para que el envío no se salte
+                // por una huella vieja de otra vinculación.
+                GuardianSyncState.clear(this)
+                GuardianAutoSyncScheduler.enqueueImmediate(this)
+            }
         } catch (e: Exception) {
             lines.add("No se pudo guardar la configuración de GUARDIÁN: " + (e.message ?: "error"))
         }
