@@ -24,12 +24,14 @@ import java.util.Locale
  *   patrón (nunca inventada por el sistema).
  * - Faltas distintas de descanso/permiso/vacaciones; nunca falta en día de
  *   descanso ni en un día que todavía no termina.
- * - Un día sin registro anterior a la creación del perfil del trabajador
- *   NO es falta: es "Sin registro". Solo desde la fecha de creación en
- *   adelante (en día laboral programado) un día sin registro puede ser
- *   FALTA. Si no se conoce la fecha de creación ni hay evidencia anterior
- *   (primer inicio de turno o primer día guardado), el día sin registro
- *   tampoco es falta: nunca se inventa una fecha de creación.
+ * - Un día sin registro anterior al primer inicio de turno del trabajador
+ *   NO es falta: es "Sin registro". Solo desde el primer inicio de turno
+ *   en adelante (en día laboral programado) un día sin registro puede ser
+ *   FALTA. La fecha de creación del perfil es la referencia de ese primer
+ *   inicio: si no se guardó el primer turno, se usa la creación; si
+ *   tampoco se guardó, el primer día guardado. Si no se conoce ninguna
+ *   fecha, el día sin registro tampoco es falta: nunca se inventa una
+ *   fecha (decisión del dueño 2026-12-02).
  * - Correcciones con historial: el original nunca se borra; una nómina
  *   PAGADA nunca se modifica en silencio (la corrección queda registrada
  *   sin aplicar al registro vivo).
@@ -520,17 +522,18 @@ object AttendanceCore {
 
     /**
      * Fecha desde la que un trabajador puede tener faltas: la fecha de
-     * creación de su perfil. Si no se guardó, la evidencia más antigua
-     * que exista: la fecha del primer inicio de turno y, si tampoco la
-     * hay, la del primer día guardado. "" cuando no hay nada: nunca se
-     * inventa una fecha. El orden es fijo: creación, primer turno,
-     * primer registro.
+     * su primer inicio de turno. La fecha de creación de su perfil es
+     * la referencia de ese primer inicio: si no se guardó el primer
+     * turno, se usa la creación; si tampoco se guardó, el primer día
+     * guardado. "" cuando no hay nada: nunca se inventa una fecha. El
+     * orden es fijo: primer turno, creación, primer registro (decisión
+     * del dueño 2026-12-02).
      */
     fun effectiveStartDate(createdAt: String, firstShiftAt: String, earliestRecordDate: String = ""): String {
-        val created = isoDate(createdAt)
-        if (created.isNotBlank()) return created
         val firstShift = isoDate(firstShiftAt)
         if (firstShift.isNotBlank()) return firstShift
+        val created = isoDate(createdAt)
+        if (created.isNotBlank()) return created
         return isoDate(earliestRecordDate)
     }
 
@@ -549,11 +552,12 @@ object AttendanceCore {
      * Estado del día para el panel. `scheduled` = el día es laboral según
      * los días de trabajo del perfil. Nunca es FALTA un día de descanso,
      * un día con permiso/vacaciones ni un día que todavía no termina.
-     * `profileCreatedDate` = fecha de creación del perfil (`yyyy-MM-dd`
-     * o con hora, como la trae el evento TR): un día sin registro
-     * anterior a esa fecha es SIN_REGISTRO, nunca FALTA. Si no se conoce
-     * la fecha (""), el día sin registro tampoco es falta: no se puede
-     * asegurar que el trabajador ya existía ese día.
+     * `faltaStartDate` = fecha del primer inicio de turno (`yyyy-MM-dd`
+     * o con hora, como la trae el evento TR; la creación del perfil es
+     * la referencia cuando no se guardó el primer turno): un día sin
+     * registro anterior a esa fecha es SIN_REGISTRO, nunca FALTA. Si no
+     * se conoce la fecha (""), el día sin registro tampoco es falta: no
+     * se puede asegurar que el trabajador ya había empezado.
      */
     fun dayStatus(
         day: DayRecord?,
@@ -561,17 +565,17 @@ object AttendanceCore {
         today: String,
         scheduled: Boolean,
         expectedMillis: Long = 0L,
-        profileCreatedDate: String = ""
+        faltaStartDate: String = ""
     ): String {
         if (day?.exception == EXCEPTION_PERMISO) return DAY_PERMISO
         if (day?.exception == EXCEPTION_VACACIONES) return DAY_VACACIONES
         if (!scheduled) return DAY_DESCANSO
         val shifts = day?.shifts.orEmpty()
         if (shifts.isEmpty()) {
-            val created = isoDate(profileCreatedDate)
+            val start = isoDate(faltaStartDate)
             return when {
-                date < today && created.isBlank() -> DAY_SIN_REGISTRO
-                date < today && date < created -> DAY_SIN_REGISTRO
+                date < today && start.isBlank() -> DAY_SIN_REGISTRO
+                date < today && date < start -> DAY_SIN_REGISTRO
                 date < today -> DAY_FALTA
                 date == today -> DAY_SIN_REGISTRO
                 else -> DAY_FUTURO
@@ -587,21 +591,21 @@ object AttendanceCore {
     }
 
     /** Fechas con FALTA en un rango: días laborales pasados sin registro y sin excepción,
-     * desde la fecha de creación del perfil en adelante. */
+     * desde el primer inicio de turno en adelante. */
     fun absences(
         days: Map<String, DayRecord>,
         startDate: String,
         endDate: String,
         workDays: Set<String>,
         today: String,
-        profileCreatedDate: String = ""
+        faltaStartDate: String = ""
     ): List<String> {
         val out = mutableListOf<String>()
         var current = startDate
         while (current <= endDate && current.isNotBlank()) {
             val day = days[current]
             val scheduled = dayOfWeekName(current) in workDays
-            if (scheduled && current < today && dayStatus(day, current, today, scheduled, 0L, profileCreatedDate) == DAY_FALTA) {
+            if (scheduled && current < today && dayStatus(day, current, today, scheduled, 0L, faltaStartDate) == DAY_FALTA) {
                 out.add(current)
             }
             current = nextDay(current)
@@ -633,7 +637,7 @@ object AttendanceCore {
         workDays: Set<String>,
         today: String,
         expectedMillisPerDay: Long = 0L,
-        profileCreatedDate: String = ""
+        faltaStartDate: String = ""
     ): PeriodSummary {
         var workedDays = 0
         var shifts = 0
@@ -650,7 +654,7 @@ object AttendanceCore {
                 shifts += day.shifts.count { it.inTs > 0L && it.outTs > 0L }
                 hoursMillis += workedMillis(day)
                 lateCount += day.shifts.count { it.late }
-                when (dayStatus(day, current, today, dayOfWeekName(current) in workDays, expectedMillisPerDay, profileCreatedDate)) {
+                when (dayStatus(day, current, today, dayOfWeekName(current) in workDays, expectedMillisPerDay, faltaStartDate)) {
                     DAY_INCOMPLETO -> incompleteDays++
                     DAY_PERMISO -> permissionDays++
                     DAY_VACACIONES -> vacationDays++
@@ -658,7 +662,7 @@ object AttendanceCore {
             }
             current = nextDay(current)
         }
-        val absenceCount = absences(days, startDate, endDate, workDays, today, profileCreatedDate).size
+        val absenceCount = absences(days, startDate, endDate, workDays, today, faltaStartDate).size
         return PeriodSummary(
             workedDays = workedDays, shifts = shifts, hoursMillis = hoursMillis,
             lateCount = lateCount, absenceCount = absenceCount,
@@ -680,9 +684,9 @@ object AttendanceCore {
         workDays: Set<String>,
         today: String,
         expectedMillisPerDay: Long = 0L,
-        profileCreatedDate: String = ""
+        faltaStartDate: String = ""
     ): MonthSummary {
-        val base = periodSummary(days, startDate, endDate, workDays, today, expectedMillisPerDay, profileCreatedDate)
+        val base = periodSummary(days, startDate, endDate, workDays, today, expectedMillisPerDay, faltaStartDate)
         var overtimeMillis = 0L
         var earlyExitDays = 0
         var current = startDate
@@ -720,16 +724,16 @@ object AttendanceCore {
         else -> "TURNO ${index + 1}"
     }
 
-    /** Totales del panel del patrón para una fecha. `createdDateByWorker`
-     * lleva, por trabajador, su fecha de creación del perfil (o su fecha
-     * de inicio efectiva cuando no se guardó): sin ella, un día sin
-     * registro no cuenta como falta. */
+    /** Totales del panel del patrón para una fecha. `faltaStartDateByWorker`
+     * lleva, por trabajador, la fecha de su primer inicio de turno (o la
+     * creación de su perfil como referencia cuando no se guardó): sin
+     * ella, un día sin registro no cuenta como falta. */
     fun panelTotals(
         daysByWorker: Map<String, DayRecord?>,
         date: String,
         today: String,
         workDaysByWorker: Map<String, Set<String>>,
-        createdDateByWorker: Map<String, String> = emptyMap()
+        faltaStartDateByWorker: Map<String, String> = emptyMap()
     ): PanelTotals {
         var entered = 0
         var late = 0
@@ -749,7 +753,7 @@ object AttendanceCore {
             if (shifts.any { it.outTs > 0L }) exited++
             if (shifts.any { it.inconsistent }) inconsistencies++
             val scheduled = dayOfWeekName(date) in (workDaysByWorker[workerId].orEmpty())
-            if (dayStatus(day, date, today, scheduled, 0L, createdDateByWorker[workerId].orEmpty()) == DAY_FALTA) absences++
+            if (dayStatus(day, date, today, scheduled, 0L, faltaStartDateByWorker[workerId].orEmpty()) == DAY_FALTA) absences++
         }
         return PanelTotals(
             totalWorkers = daysByWorker.size,

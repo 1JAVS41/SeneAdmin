@@ -53,8 +53,10 @@ class OwnerPayrollStoreTest {
         assertEquals(2094478L, OwnerPayrollStore.workedMillisOfShift(1796103458937L, 1796105553415L))
     }
 
-    // Falta por fecha de creación del perfil (nómina): la fecha guardada
-    // manda; si no se guardó, la evidencia más antigua de este perfil.
+    // Falta por primer inicio de turno (nómina, decisión del dueño
+    // 2026-12-02): el primer turno manda; la creación es la referencia
+    // cuando no se guardó el primer turno; si no se guardó nada, la
+    // evidencia más antigua de este perfil.
     @Test
     fun faltaStartDateUsesKnownDatesFirst() {
         val withDates = OwnerPayrollStore.Profile("15", "Mónica Isabel", "3325142147", 250000L,
@@ -62,6 +64,13 @@ class OwnerPayrollStoreTest {
         assertEquals("2026-12-01", OwnerPayrollStore.faltaStartDate(withDates, "2026-11-20"))
         val onlyFirstShift = withDates.copy(createdAt = "", firstShiftAt = "2026-12-01 18:41:00")
         assertEquals("2026-12-01", OwnerPayrollStore.faltaStartDate(onlyFirstShift, "2026-11-20"))
+        // Primer turno antes de la creación (Mónica: turno lun 30/11,
+        // perfil creado mar 01/12): manda el primer turno.
+        val firstShiftBeforeCreation = withDates.copy(firstShiftAt = "2026-11-30 08:00:00")
+        assertEquals("2026-11-30", OwnerPayrollStore.faltaStartDate(firstShiftBeforeCreation, "2026-11-20"))
+        // Sin primer turno guardado, la creación es la referencia.
+        val onlyCreation = withDates.copy(firstShiftAt = "")
+        assertEquals("2026-12-01", OwnerPayrollStore.faltaStartDate(onlyCreation, "2026-11-20"))
     }
 
     @Test
@@ -412,12 +421,13 @@ class OwnerPayrollStoreTest {
         val shifts = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)))
         val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 4, 12, 0))
         assertEquals(41667L, earned)
-        // Faltas del fixture: días laborables sin registro desde el día
-        // después de la creación (02/12) hasta ayer (03/12) = 2 faltas
-        // x $416.67 = $833.34, recortadas al tope del 50% ($208.33).
-        // Neto $208.34, igual que debe dar VENTAS.
-        val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 2)
-        assertEquals(83334L, absences)
+        // Faltas del fixture (decisión del dueño 2026-12-02): desde el
+        // primer inicio de turno (lun 30/11, trabajado) hasta ayer
+        // (03/12) = 3 faltas (01, 02, 03/12) x $416.67 = $1,250.01,
+        // recortadas al tope del 50% ($208.33). Neto $208.34, igual en
+        // las dos apps: VENTAS cuenta igual desde el primer turno.
+        val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
+        assertEquals(125001L, absences)
         val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
         assertEquals(20833L, net.absenceCents)
         assertEquals(20834L, net.netCents)
@@ -425,12 +435,13 @@ class OwnerPayrollStoreTest {
 
     @Test
     fun fixtureCompartidoCasoAMismoNetoConTresFaltas() {
-        // El día de la creación (mar 01/12) como falta es una decisión
-        // pendiente del dueño y NO se toca aquí: hoy SeneAdmin cuenta
-        // 3 faltas (01/12, 02/12, 03/12 = $1,250.01) y VENTAS 2. El
-        // neto es el mismo en los dos casos porque el tope del 50% ya
-        // limita: $208.34. Si el dueño decide, solo cambia el descuento
-        // bruto guardado, nunca el neto de este caso.
+        // Decisión del dueño 2026-12-02 (antes pendiente): la falta se
+        // cuenta desde el primer inicio de turno (lun 30/11, trabajado),
+        // así que son 3 faltas (01, 02, 03/12 = $1,250.01) en las dos
+        // apps: VENTAS ya no cuenta 2 desde el día después de la
+        // creación. El neto es el mismo porque el tope del 50% ya
+        // limita: $208.34. Solo cambia el descuento bruto guardado,
+        // nunca el neto de este caso.
         val earned = 41667L
         val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
         assertEquals(125001L, absences)
@@ -513,17 +524,17 @@ class OwnerPayrollStoreTest {
         // CASO SOLO EL LUNES (fixture compartido con VENTAS): solo el
         // lunes 30/11 completo, evaluado el sábado 05/12 a las 17:00,
         // después del cierre. Devengado $416.67 (41667). Faltas según la
-        // regla de SeneAdmin (desde el día de creación del perfil,
-        // 01/12: mar–sáb = 5 faltas x $416.67 = $2,083.35), recortadas
-        // al tope del 50% ($208.33). Las faltas se comen todo el tope,
-        // así que el préstamo de $500.00 se descuenta $0 y el neto es
-        // $208.34 (20834). El resto del préstamo ($500.00) NO pasa a la
-        // siguiente semana: no se cobra después ni queda como deuda
+        // decisión del dueño 2026-12-02 (desde el primer inicio de turno,
+        // lun 30/11, trabajado: mar–sáb = 5 faltas x $416.67 = $2,083.35),
+        // recortadas al tope del 50% ($208.33). Las faltas se comen todo
+        // el tope, así que el préstamo de $500.00 se descuenta $0 y el
+        // neto es $208.34 (20834). El resto del préstamo ($500.00) NO pasa
+        // a la siguiente semana: no se cobra después ni queda como deuda
         // pendiente; al pagar el sábado el ciclo queda cerrado y el
         // siguiente empieza en cero (decisión del dueño 2026-12-01).
-        // VENTAS cuenta 4 faltas en este caso (no cuenta el día de
-        // creación), pero el neto es el mismo $208.34 porque el tope
-        // lo absorbe; esa diferencia no se toca aquí.
+        // VENTAS cuenta igual: 5 faltas desde el primer turno; antes
+        // contaba 4 (no contaba el día de creación), pero el neto es el
+        // mismo $208.34 porque el tope lo absorbe.
         val shifts = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)))
         val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 5, 17, 0))
         assertEquals(41667L, earned)

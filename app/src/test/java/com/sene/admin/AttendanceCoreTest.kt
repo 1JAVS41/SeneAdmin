@@ -194,26 +194,57 @@ class AttendanceCoreTest {
         assertEquals(1, summary.absenceCount)
     }
 
-    // Falta por fecha de creación del perfil: un día sin registro anterior
-    // a la creación NO es falta; desde la creación sí puede serlo.
-    // Caso del dueño (Mónica, perfil creado 01/12/2026): el lunes 30/11
-    // no es falta aunque sea día laboral pasado sin registro.
+    // Falta por primer inicio de turno (decisión del dueño 2026-12-02):
+    // un día sin registro anterior al primer inicio NO es falta; desde
+    // el primer inicio sí puede serlo. Caso del dueño (Mónica, perfil
+    // creado 01/12/2026, primer turno 01/12): el lunes 30/11 no es
+    // falta aunque sea día laboral pasado sin registro.
     @Test
-    fun testFaltaAntesDeCreacionNoEsFalta() {
+    fun testFaltaAntesDePrimerTurnoNoEsFalta() {
         val today = "2026-12-01"
-        val created = "2026-12-01"
-        // Lun 30/11, anterior a la creación: sin registro, no falta.
+        val start = "2026-12-01"
+        // Lun 30/11, anterior al primer inicio: sin registro, no falta.
         assertEquals(AttendanceCore.DAY_SIN_REGISTRO,
-            AttendanceCore.dayStatus(null, "2026-11-30", today, true, 0L, created))
-        // La creación con hora ("2026-12-01 10:23:45", como la trae el
-        // evento TR) vale igual que la fecha sola.
+            AttendanceCore.dayStatus(null, "2026-11-30", today, true, 0L, start))
+        // El primer inicio con hora ("2026-12-01 10:23:45", como lo trae
+        // el evento TR) vale igual que la fecha sola.
         assertEquals(AttendanceCore.DAY_SIN_REGISTRO,
             AttendanceCore.dayStatus(null, "2026-11-30", today, true, 0L, "2026-12-01 10:23:45"))
-        // El mismo día de la creación, sin registro y ya pasado, sí es falta.
+        // El mismo día del primer inicio, sin registro y ya pasado, sí es falta.
         assertEquals(AttendanceCore.DAY_FALTA,
-            AttendanceCore.dayStatus(null, "2026-12-01", "2026-12-02", true, 0L, created))
-        val found = AttendanceCore.absences(emptyMap(), "2026-11-30", "2026-12-01", workDays, today, created)
+            AttendanceCore.dayStatus(null, "2026-12-01", "2026-12-02", true, 0L, start))
+        val found = AttendanceCore.absences(emptyMap(), "2026-11-30", "2026-12-01", workDays, today, start)
         assertEquals(emptyList<String>(), found)
+    }
+
+    // Decisión del dueño 2026-12-02: la falta se cuenta solo a partir
+    // del primer inicio de turno; la creación es solo la referencia.
+    // Mónica: perfil creado mar 01/12, primer turno lun 30/11 (el lunes
+    // se trabajó antes de que el perfil tuviera fecha). Evaluado sábado
+    // 05/12: el lunes es trabajado y las faltas son mar–vie (4); el
+    // sábado es hoy y todavía no es falta. Los días antes del primer
+    // turno son "sin registro", nunca falta.
+    @Test
+    fun testFaltaDesdePrimerTurno() {
+        val weekDays = setOf("lunes", "martes", "miercoles", "jueves", "viernes", "sabado")
+        val days = mutableMapOf<String, DayRecord>()
+        var monday = inAt(null, "2026-11-30", "08:00").day
+        monday = outAt(monday, "2026-11-30", "16:00").day
+        days["2026-11-30"] = monday
+        val today = "2026-12-05"
+        val start = "2026-11-30"
+        assertEquals(AttendanceCore.DAY_TRABAJADO,
+            AttendanceCore.dayStatus(days["2026-11-30"], "2026-11-30", today, true, 0L, start))
+        // El sábado (hoy) sin registro todavía no es falta.
+        assertEquals(AttendanceCore.DAY_SIN_REGISTRO,
+            AttendanceCore.dayStatus(null, "2026-12-05", today, true, 0L, start))
+        val found = AttendanceCore.absences(days, "2026-11-30", "2026-12-05", weekDays, today, start)
+        assertEquals(listOf("2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"), found)
+        // Antes del primer turno no hay falta aunque no haya registro:
+        // perfil creado 01/12, primer turno 02/12 → el 01/12 es sin
+        // registro, no falta.
+        assertEquals(AttendanceCore.DAY_SIN_REGISTRO,
+            AttendanceCore.dayStatus(null, "2026-12-01", today, true, 0L, "2026-12-02"))
     }
 
     // Sin fecha de creación conocida ni evidencia: el día sin registro no
@@ -229,12 +260,13 @@ class AttendanceCoreTest {
         assertEquals(0, summary.absenceCount)
     }
 
-    // La fecha de inicio efectiva: la creación manda; si no se guardó,
-    // el primer inicio de turno; si tampoco, el primer día guardado.
+    // La fecha de inicio efectiva (decisión del dueño 2026-12-02): el
+    // primer inicio de turno manda; la creación es la referencia cuando
+    // no se guardó el primer turno; si tampoco, el primer día guardado.
     // "" cuando no hay nada: nunca se inventa.
     @Test
     fun testEffectiveStartDate() {
-        assertEquals("2026-11-25",
+        assertEquals("2026-11-26",
             AttendanceCore.effectiveStartDate("2026-11-25 09:00:00", "2026-11-26", "2026-11-24"))
         assertEquals("2026-11-26",
             AttendanceCore.effectiveStartDate("", "2026-11-26 08:00:00", "2026-11-24"))
@@ -242,32 +274,39 @@ class AttendanceCoreTest {
             AttendanceCore.effectiveStartDate("", "", "2026-11-24"))
         assertEquals("", AttendanceCore.effectiveStartDate("", "", ""))
         assertEquals("", AttendanceCore.effectiveStartDate("No disponible", "", ""))
+        // Primer turno antes de la creación (Mónica: turno lun 30/11,
+        // perfil creado mar 01/12): manda el primer turno.
+        assertEquals("2026-11-30",
+            AttendanceCore.effectiveStartDate("2026-12-01 18:00:00", "2026-11-30 08:00:00", "2026-11-29"))
+        // Sin primer turno guardado, la creación es la referencia.
+        assertEquals("2026-12-01",
+            AttendanceCore.effectiveStartDate("2026-12-01 18:00:00", "", "2026-11-29"))
     }
 
-    // El resumen del periodo no cuenta como faltas los días previos a la creación.
+    // El resumen del periodo no cuenta como faltas los días previos al primer inicio de turno.
     @Test
-    fun testPeriodSummaryExcludesDaysBeforeCreation() {
+    fun testPeriodSummaryExcludesDaysBeforeFirstShift() {
         val days = mutableMapOf<String, DayRecord>()
         var day = inAt(null, "2026-11-27", "08:00").day
         day = outAt(day, "2026-11-27", "17:00").day
         days["2026-11-27"] = day
-        // Creado el 26/11: el 23, 24 y 25 no son falta; el 26 sin registro sí.
+        // Primer turno el 26/11: el 23, 24 y 25 no son falta; el 26 sin registro sí.
         val summary = AttendanceCore.periodSummary(days, "2026-11-23", "2026-11-27", workDays, "2026-11-28", 0L, "2026-11-26")
         assertEquals(1, summary.absenceCount)
-        // Creado el 27/11 (día trabajado): ninguna falta en el periodo.
+        // Primer turno el 27/11 (día trabajado): ninguna falta en el periodo.
         val summary2 = AttendanceCore.periodSummary(days, "2026-11-23", "2026-11-27", workDays, "2026-11-28", 0L, "2026-11-27")
         assertEquals(0, summary2.absenceCount)
     }
 
-    // El panel no cuenta como falta al trabajador creado después del día.
+    // El panel no cuenta como falta al trabajador cuyo primer turno es después del día.
     @Test
-    fun testPanelTotalsExcludesDaysBeforeCreation() {
+    fun testPanelTotalsExcludesDaysBeforeFirstShift() {
         val date = "2026-11-27"
         val today = "2026-11-30"
         val daysByWorker = mapOf<String, DayRecord?>("15" to null, "16" to null)
         val workDaysByWorker = mapOf("15" to workDays, "16" to workDays)
-        // 15 creado el 25/11: el 27 sin registro es falta.
-        // 16 creado el 28/11: el 27 no es falta.
+        // 15 con primer turno el 25/11: el 27 sin registro es falta.
+        // 16 con primer turno el 28/11: el 27 no es falta.
         val created = mapOf("15" to "2026-11-25", "16" to "2026-11-28")
         val totals = AttendanceCore.panelTotals(daysByWorker, date, today, workDaysByWorker, created)
         assertEquals(1, totals.absences)

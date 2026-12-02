@@ -819,11 +819,12 @@ object AttendanceStore {
     }
 
     /**
-     * Fecha desde la que el trabajador puede tener faltas: la creación de
-     * su perfil; si no se guardó, la evidencia más antigua DE ESTE PERFIL
-     * (primer inicio de turno o primer día guardado). "" si no hay nada:
-     * esos días no son falta, son sin registro. Nunca se inventa una
-     * fecha ni se usan los días de otro trabajador.
+     * Fecha desde la que el trabajador puede tener faltas: su primer
+     * inicio de turno; la creación de su perfil es la referencia de ese
+     * primer inicio y, si no se guardó, la evidencia más antigua DE ESTE
+     * PERFIL (primer día guardado). "" si no hay nada: esos días no son
+     * falta, son sin registro. Nunca se inventa una fecha ni se usan los
+     * días de otro trabajador (decisión del dueño 2026-12-02).
      */
     fun effectiveStartDate(profile: OwnerPayrollStore.Profile?, days: Map<String, DayRecord>): String {
         return AttendanceCore.effectiveStartDate(
@@ -907,9 +908,9 @@ object AttendanceStore {
         today: String,
         scheduled: Boolean,
         expectedMillis: Long,
-        profileCreatedDate: String = ""
+        faltaStartDate: String = ""
     ): String? {
-        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis, profileCreatedDate)
+        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis, faltaStartDate)
         if (day == null && !scheduled) return null
         if (day == null && date >= today) return null
         if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null

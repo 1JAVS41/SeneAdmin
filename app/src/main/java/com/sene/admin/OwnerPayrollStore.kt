@@ -306,10 +306,11 @@ object OwnerPayrollStore {
                 // los días pasados sin registro quedan como "Aún no tenía registro",
                 // no como "No asistió" (antes scheduled.isEmpty() los marcaba a
                 // todos como laborables y caían en NOT_WORKED).
-                // Falta por fecha de creación: un día sin registro anterior a
-                // la creación del perfil no es falta; y si no se conoce la
+                // Falta por primer inicio de turno (decisión del dueño
+                // 2026-12-02): un día sin registro anterior al primer
+                // inicio de turno no es falta; y si no se conoce la
                 // fecha ni hay evidencia (createdDate en blanco), tampoco es
-                // falta: nunca se inventa una fecha de creación.
+                // falta: nunca se inventa una fecha.
                 else->if(scheduled.isEmpty()||createdDate.isBlank()||key<createdDate)"NO_RECORD" else "NOT_WORKED"
             }
             DayAttendance(dayName.uppercase(Locale("es","MX")),SimpleDateFormat("dd/MM",Locale("es","MX")).format(date.time),
@@ -759,19 +760,23 @@ object OwnerPayrollStore {
     }
 
     /**
-     * Fecha desde la que un trabajador puede tener faltas en nómina: la
-     * creación del perfil cuando se conoce (lo que ya devuelve
-     * [payrollStartDate]); si no se guardó, la evidencia más antigua DE
-     * ESTE PERFIL: su primer día guardado en attendance_days (solo su
+     * Fecha desde la que un trabajador puede tener faltas en nómina: su
+     * primer inicio de turno. La fecha de creación del perfil es la
+     * referencia de ese primer inicio: si no se guardó el primer turno,
+     * se usa la creación; si tampoco se guardó, la evidencia más antigua
+     * DE ESTE PERFIL: su primer día guardado en attendance_days (solo su
      * id, nunca los días de otro trabajador). "" cuando no hay nada:
      * esos días no son falta, son sin registro. Nunca se inventa una
      * fecha. Solo se usa para la regla de faltas (semana, faltas
      * reportadas, salida anticipada y faltas sin registro); el devengado
-     * del sueldo sigue usando [payrollStartDate] sin cambios.
+     * del sueldo sigue usando [payrollStartDate] sin cambios (decisión
+     * del dueño 2026-12-02).
      */
     fun faltaStartDate(p:Profile,earliestAttendanceDay:String):String {
-        val known=payrollStartDate(p)
-        if(known.isNotBlank())return known
+        val firstShift=isoDate(p.firstShiftAt)
+        if(firstShift.isNotBlank())return firstShift
+        val created=isoDate(p.createdAt)
+        if(created.isNotBlank())return created
         return isoDate(earliestAttendanceDay)
     }
 
