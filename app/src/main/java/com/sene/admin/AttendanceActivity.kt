@@ -849,13 +849,10 @@ class AttendanceActivity : Activity() {
                 }
                 render()
             }
-        } else if (day?.exception == AttendanceCore.EXCEPTION_PERMISO ||
-            day?.exception == AttendanceCore.EXCEPTION_VACACIONES) {
-            // Bloqueo por vacaciones/permisos (orden del dueño 2026-12-01):
-            // no se ofrece iniciar turno. El mensaje ya está en la tarjeta
-            // de arriba. Si el día cambió entre dibujar y tocar, el núcleo
-            // bloquea igual (InResult.Blocked) en el otro camino.
         } else {
+            // Corrección del dueño 2026-12-02: el botón REGISTRAR ENTRADA
+            // sigue visible en día con permiso o vacaciones. Al tocarlo, el
+            // núcleo bloquea (InResult.Blocked) y ahí se muestra la leyenda.
             button("REGISTRAR ENTRADA", primary = true) {
                 val now = System.currentTimeMillis()
                 val result = try { AttendanceStore.clockIn(this, id, now) } catch (e: Exception) { toast("No se pudo registrar: ${e.message}"); return@button }
@@ -864,14 +861,30 @@ class AttendanceActivity : Activity() {
                         toast("Entrada registrada a las ${AttendanceCore.hourMinute(result.shift.inTs)}.")
                     is AttendanceCore.InResult.AlreadyOpen -> showOpenShiftConflict(id, result.openShift)
                     is AttendanceCore.InResult.Blocked ->
-                        toast("No puedes iniciar turno: hoy tienes " +
-                            if (result.exception == AttendanceCore.EXCEPTION_VACACIONES) "vacaciones." else "permiso.")
+                        showBlockedByException(result.exception)
                 }
                 render()
             }
         }
         button("VER MI HISTORIAL") { detailWorkerId = id; mode = Mode.DETAIL; render() }
         button("TERMINAR") { finish() }
+    }
+
+    /**
+     * Leyenda al querer iniciar turno en día con permiso o vacaciones
+     * (corrección del dueño 2026-12-02): el botón sigue visible y la
+     * leyenda se muestra al tocarlo. El turno no se inicia.
+     */
+    private fun showBlockedByException(exception: String) {
+        val message = if (exception == AttendanceCore.EXCEPTION_VACACIONES)
+            "Hoy tienes vacaciones registradas: no puedes iniciar turno."
+        else
+            "Hoy tienes permiso registrado: no puedes iniciar turno."
+        AlertDialog.Builder(this)
+            .setTitle("NO PUEDES INICIAR TURNO")
+            .setMessage(message)
+            .setPositiveButton("ENTENDIDO", null)
+            .show()
     }
 
     /** Ya hay un turno abierto y se pide ENTRADA: inconsistencia a resolver primero. */
