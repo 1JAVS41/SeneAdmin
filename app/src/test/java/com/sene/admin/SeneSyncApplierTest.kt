@@ -28,6 +28,9 @@ class SeneSyncApplierTest {
         val consumptions = mutableListOf<SyncEvent>()
         val payrollPayments = mutableListOf<SyncEvent>()
         val profiles = mutableListOf<SyncEvent>()
+        // Tope 50% (2026-12-01): devengado de mentira para las pruebas del
+        // tope. Por defecto sin límite, para no cambiar las demás pruebas.
+        var accruedGrossCents: Long = Long.MAX_VALUE / 2
         private val stockEffects = mutableSetOf<String>()
         private val payrollMoves = mutableSetOf<String>()
 
@@ -155,6 +158,12 @@ class SeneSyncApplierTest {
             if (payrollPayments.any { it.id == event.id }) return true
             payrollPayments.add(event)
             return true
+        }
+
+        override fun canTakeLoanOrConsumption(employeeId: String, amountCents: Long, eventDate: String): Boolean {
+            val taken = loans.sumOf { it.money("IMP") ?: 0L } + consumptions.sumOf { it.money("IMP") ?: 0L }
+            val available = (accruedGrossCents / 2L - taken).coerceAtLeast(0L)
+            return amountCents > 0L && amountCents <= available
         }
 
         override fun recordWorkerProfile(
@@ -502,5 +511,112 @@ class SeneSyncApplierTest {
         assertTrue(out.errors.isEmpty())
         assertEquals(20, backend.stock["12"])
         assertTrue(backend.providerPayments.isEmpty())
+    }
+
+    // Tope 50% de préstamos y consumos (2026-12-01). Los montos salen de
+    // la cuenta real de nómina: sueldo semanal $2,500.00 (250000 centavos),
+    // 6 días laborales. Un día trabajado devenga (250000*1+3)/6 = 41667
+    // centavos ($416.67, igual que una falta de un día); la mitad es
+    // 20833 centavos ($208.33).
+
+    @Test
+    fun loanOverHalfOfOneWorkedDayIsRejected() {
+        val backend = FakeBackend()
+        backend.accruedGrossCents = 41667L
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=300.00|M=emergencia"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.loans.isEmpty())
+        assertFalse(ids.hasApplied("E1"))
+        assertEquals("Préstamo: supera la mitad de lo que lleva ganado hasta ahora.", out.firstError)
+    }
+
+    @Test
+    fun loanUpToHalfOfOneWorkedDayIsAllowed() {
+        val backend = FakeBackend()
+        backend.accruedGrossCents = 41667L
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=208.33|M=emergencia"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.loans.size)
+    }
+
+    @Test
+    fun loanOneCentOverHalfIsRejected() {
+        val backend = FakeBackend()
+        backend.accruedGrossCents = 41667L
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=208.34|M=emergencia"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.loans.isEmpty())
+    }
+
+    @Test
+    fun zeroAccruedRejectsAnyLoanOrConsumption() {
+        val backend = FakeBackend()
+        backend.accruedGrossCents = 0L
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=1.00|M=emergencia",
+            "[EC] ID=E2|T=CO|TS=1732958400000|D=doc-2|EMP=15|P=12|Q=1|IMP=1.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1", "E2"), out.errors)
+        assertTrue(backend.loans.isEmpty())
+        assertTrue(backend.consumptions.isEmpty())
+        assertEquals(10, backend.stock["12"])
+    }
+
+    @Test
+    fun loansAlreadyTakenReduceAvailable() {
+        // Disponible al inicio: 20833. Préstamo de $100.00 lo baja a 10833.
+        val backend = FakeBackend()
+        backend.accruedGrossCents = 41667L
+        val ids = FakeIds()
+        val first = packageOf(
+            "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=100.00|M=emergencia"
+        )
+        assertTrue(SeneSyncApplier.apply(first, backend, ids).errors.isEmpty())
+        val over = packageOf(
+            "[EC] ID=E2|T=PR|TS=1732958401000|D=doc-2|EMP=15|IMP=150.00|M=emergencia"
+        )
+        assertEquals(listOf("E2"), SeneSyncApplier.apply(over, backend, ids).errors)
+        assertEquals(1, backend.loans.size)
+        // Consumo por el resto exacto ($108.33) sí cabe y baja la existencia.
+        val exact = packageOf(
+            "[EC] ID=E3|T=CO|TS=1732958402000|D=doc-3|EMP=15|P=12|Q=1|IMP=108.33"
+        )
+        assertTrue(SeneSyncApplier.apply(exact, backend, ids).errors.isEmpty())
+        assertEquals(9, backend.stock["12"])
+        // Ya no queda nada disponible: ni un centavo más.
+        val none = packageOf(
+            "[EC] ID=E4|T=CO|TS=1732958403000|D=doc-4|EMP=15|P=12|Q=1|IMP=0.01"
+        )
+        assertEquals(listOf("E4"), SeneSyncApplier.apply(none, backend, ids).errors)
+        assertEquals(9, backend.stock["12"])
+    }
+
+    @Test
+    fun consumptionOverCapDoesNotLowerStock() {
+        val backend = FakeBackend()
+        backend.accruedGrossCents = 41667L
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=CO|TS=1732958400000|D=doc-1|EMP=15|P=12|Q=1|IMP=300.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.consumptions.isEmpty())
+        assertEquals(10, backend.stock["12"])
+        assertEquals("Consumo: supera la mitad de lo que lleva ganado hasta ahora.", out.firstError)
     }
 }

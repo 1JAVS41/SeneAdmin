@@ -26,7 +26,9 @@ import org.json.JSONObject
  *   a attendance_days la primera vez que se usa AttendanceStore.
  * - Préstamos (PR) y consumos (CO): OwnerPayrollStore.addEntry, el
  *   almacén real de nómina (tipos PRESTAMO y CONSUMO). El consumo además
- *   baja la existencia del producto.
+ *   baja la existencia del producto. Antes de guardar, el tope del 50%
+ *   (canTakeLoanOrConsumption): solo cabe hasta la mitad de lo que el
+ *   trabajador lleva ganado hasta ahora, menos lo ya tomado en el periodo.
  * - Abonos (AB): solo registro en SeneSyncStore (provisional):
  *   OwnerPayrollStore no tiene tipo de abono; VENTAS tampoco emite AB hoy
  *   (diccionario §6: sin emisor).
@@ -275,6 +277,22 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
     }
 
     // ---- Nómina (OwnerPayrollStore + logs) ----
+
+    /**
+     * Tope 50% de préstamos y consumos (2026-12-01): consulta el devengado
+     * hasta ahora en OwnerPayrollStore (el mismo devengado de la nómina).
+     * Si no hay perfil, si el perfil está incompleto o si no se puede
+     * calcular, no se aplica (false): VENTAS no debió mandar el
+     * préstamo/consumo y el evento queda en ERROR para reintentarse cuando
+     * el perfil y la asistencia ya estén en SeneAdmin.
+     */
+    override fun canTakeLoanOrConsumption(employeeId: String, amountCents: Long, eventDate: String): Boolean {
+        return try {
+            OwnerPayrollStore.canTakeLoanOrConsumptionNow(app, employeeId, amountCents, eventDate)
+        } catch (_: Exception) {
+            false
+        }
+    }
 
     override fun recordLoan(
         event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?

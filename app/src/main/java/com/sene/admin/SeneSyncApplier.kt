@@ -12,6 +12,10 @@ import com.sene.admin.SeneSyncProtocol.SyncPackage
  * - Si un evento falla (inválido o no se pudo guardar), va a ERROR y el
  *   cursor no avanza: el servidor lo vuelve a entregar y se reintenta.
  * - Solo los eventos realmente guardados van en OK del ACK.
+ * - Préstamo (PR) y consumo (CO): solo se aplican si caben en la mitad
+ *   de lo que el trabajador lleva ganado hasta ahora (tope 50% del
+ *   devengado, 2026-12-01). Si no caben, quedan en ERROR, no se guarda
+ *   nada (el consumo tampoco baja existencias) y no se confirman.
  *
  * Para que esto se pueda probar sin teléfono, los efectos sobre los
  * almacenes viven detrás de [SeneSyncBackend] y los IDs ya aplicados detrás
@@ -76,6 +80,16 @@ interface SeneSyncBackend {
 
     /** CO: guarda el consumo ligado al trabajador y al documento D. */
     fun recordConsumption(event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long): Boolean
+
+    /**
+     * Tope 50% de préstamos y consumos (2026-12-01): true si el trabajador
+     * puede tomar `amountCents` en préstamo o consumo a la fecha del
+     * evento (día "yyyy-MM-dd"): cabe en la mitad de lo que lleva ganado
+     * hasta ahora menos lo ya tomado en el periodo. Por defecto true: los
+     * backends que no conocen la nómina no bloquean nada; el backend real
+     * de Android lo cumple consultando OwnerPayrollStore.
+     */
+    fun canTakeLoanOrConsumption(employeeId: String, amountCents: Long, eventDate: String): Boolean = true
 
     /**
      * NP: registra el pago del periodo. Los préstamos y consumos del periodo
@@ -144,7 +158,7 @@ object SeneSyncApplier {
                 if (firstError == null) {
                     val problem = SeneSyncProtocol.validate(event)
                     firstError = if (problem != null) "${plainTypeName(event.type)}: $problem"
-                        else "${plainTypeName(event.type)}: no se pudo guardar."
+                        else capProblem(event, backend) ?: "${plainTypeName(event.type)}: no se pudo guardar."
                 }
             }
         }
@@ -169,6 +183,23 @@ object SeneSyncApplier {
         "NP" -> "Pago de nómina"
         "TR" -> "Perfil de trabajador"
         else -> "Evento"
+    }
+
+    /**
+     * Motivo sencillo cuando un PR/CO se rechaza por el tope del 50% de lo
+     * ganado. Null si el rechazo fue por otra cosa (entonces el mensaje es
+     * el genérico "no se pudo guardar").
+     */
+    private fun capProblem(event: SyncEvent, backend: SeneSyncBackend): String? {
+        if (event.type != "PR" && event.type != "CO") return null
+        val amount = event.money("IMP") ?: return null
+        val employeeId = event.field("EMP") ?: return null
+        return try {
+            if (backend.canTakeLoanOrConsumption(employeeId, amount, SeneSyncProtocol.dayOf(event.tsMillis))) null
+            else "${plainTypeName(event.type)}: supera la mitad de lo que lleva ganado hasta ahora."
+        } catch (_: Exception) {
+            null
+        }
     }
 
     /** Valida y aplica un solo evento. False si no se pudo guardar. */
@@ -207,10 +238,7 @@ object SeneSyncApplier {
                     event, event.field("EMP")!!, SeneSyncProtocol.dayOf(event.tsMillis),
                     event.field("H")!!, event.field("TUR"), event.field("MOT")
                 )
-                "PR" -> backend.recordLoan(
-                    event, event.field("EMP")!!, event.field("D"),
-                    event.money("IMP") ?: 0L, event.field("M")
-                )
+                "PR" -> applyLoan(event, backend)
                 "AB" -> backend.recordLoanPayment(
                     event, event.field("EMP")!!, event.field("D"), event.money("IMP") ?: 0L
                 )
@@ -278,15 +306,32 @@ object SeneSyncApplier {
     }
 
     /**
+     * PR: guarda el préstamo solo si cabe en la mitad de lo que el
+     * trabajador lleva ganado hasta ahora. Si no cabe, queda en ERROR y
+     * no se guarda nada (igual que un consumo de producto desconocido).
+     */
+    private fun applyLoan(event: SyncEvent, backend: SeneSyncBackend): Boolean {
+        val amount = event.money("IMP") ?: return false
+        val employeeId = event.field("EMP") ?: return false
+        if (!backend.canTakeLoanOrConsumption(employeeId, amount, SeneSyncProtocol.dayOf(event.tsMillis))) return false
+        return backend.recordLoan(event, employeeId, event.field("D"), amount, event.field("M"))
+    }
+
+    /**
      * CO: baja la existencia del producto consumido y guarda el consumo
      * ligado al trabajador. Si el producto no existe, el evento queda en
-     * ERROR (no se registra un consumo sin producto).
+     * ERROR (no se registra un consumo sin producto). Si el consumo no
+     * cabe en la mitad de lo que lleva ganado, también queda en ERROR y
+     * la existencia NO se baja: la revisión del tope va antes de tocar
+     * el inventario.
      */
     private fun applyConsumption(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val code = event.field("P") ?: return false
         val qty = event.intField("Q") ?: return false
         val amount = event.money("IMP") ?: return false
         if (!backend.productExists(code)) return false
+        val employeeId = event.field("EMP") ?: return false
+        if (!backend.canTakeLoanOrConsumption(employeeId, amount, SeneSyncProtocol.dayOf(event.tsMillis))) return false
         if (!backend.adjustStock(code, -qty, event.id)) return false
         return backend.recordConsumption(
             event, event.field("EMP")!!, event.field("D"), code, qty, amount

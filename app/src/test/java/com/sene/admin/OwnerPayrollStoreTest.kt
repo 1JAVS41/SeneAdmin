@@ -72,4 +72,35 @@ class OwnerPayrollStoreTest {
         assertEquals("", OwnerPayrollStore.faltaStartDate(noDates, ""))
         assertEquals("", OwnerPayrollStore.faltaStartDate(noDates.copy(createdAt = "No disponible"), ""))
     }
+    // Tope 50% de préstamos y consumos (2026-12-01). Los ejemplos salen
+    // de la cuenta real de nómina: Mónica, sueldo semanal $2,500.00
+    // (250000 centavos), 6 días laborales. Un día trabajado devenga
+    // (250000*1+3)/6 = 41667 centavos ($416.67, igual que una falta de
+    // un día); la mitad es 20833 centavos ($208.33).
+
+    @Test
+    fun loanConsumptionCapIsHalfOfAccrued() {
+        assertEquals(0L, OwnerPayrollStore.loanConsumptionCapCents(0L))
+        assertEquals(20833L, OwnerPayrollStore.loanConsumptionCapCents(41667L))
+        assertEquals(0L, OwnerPayrollStore.loanConsumptionCapCents(-100L))
+    }
+
+    @Test
+    fun loanConsumptionAvailableSubtractsAlreadyTaken() {
+        assertEquals(20833L, OwnerPayrollStore.loanConsumptionAvailableCents(41667L, 0L, 0L))
+        assertEquals(5833L, OwnerPayrollStore.loanConsumptionAvailableCents(41667L, 10000L, 5000L))
+        assertEquals(0L, OwnerPayrollStore.loanConsumptionAvailableCents(41667L, 20833L, 1L))
+        assertEquals(0L, OwnerPayrollStore.loanConsumptionAvailableCents(0L, 0L, 0L))
+    }
+
+    @Test
+    fun canTakeLoanOrConsumptionChecksAmountAgainstAvailable() {
+        assertFalse(OwnerPayrollStore.canTakeLoanOrConsumption(0L, 0L, 0L, 100L))
+        assertFalse(OwnerPayrollStore.canTakeLoanOrConsumption(0L, 0L, 0L, 0L))
+        assertTrue(OwnerPayrollStore.canTakeLoanOrConsumption(41667L, 0L, 0L, 20833L))
+        assertFalse(OwnerPayrollStore.canTakeLoanOrConsumption(41667L, 0L, 0L, 20834L))
+        assertTrue(OwnerPayrollStore.canTakeLoanOrConsumption(41667L, 10000L, 5000L, 5833L))
+        assertFalse(OwnerPayrollStore.canTakeLoanOrConsumption(41667L, 10000L, 5000L, 5834L))
+    }
+
 }

@@ -848,37 +848,37 @@ object OwnerPayrollStore {
         check(saveArray(c,ENTRIES,a)){"No se pudieron sincronizar las faltas de asistencia"}
     }
 
-    fun createOrGetPayroll(c:Context,profileId:String):Payroll{
-        val p=profile(c,profileId)?:throw IllegalStateException("Perfil no encontrado")
-        require(p.name.isNotBlank()) { "Falta el nombre del trabajador" }
-        val phoneDigits = p.phone.filter{it.isDigit()}
-        require(phoneDigits.isEmpty() || phoneDigits.length in 10..15) { "Configura el celular del trabajador antes de generar la nómina" }
-        require(p.weeklySalaryCents>0L) { "El perfil todavía no tiene sueldo semanal configurado" }
-        require(p.hours in 1..24) { "Configura las horas de jornada antes de generar la nómina" }
-        require(p.workDays.isNotBlank()) { "Configura los días laborales antes de generar la nómina" }
-        val payDay = when (p.payDay.trim().lowercase(Locale("es","MX"))) {
-            "domingo" -> Calendar.SUNDAY
-            "lunes" -> Calendar.MONDAY
-            "martes" -> Calendar.TUESDAY
-            "miércoles", "miercoles" -> Calendar.WEDNESDAY
-            "jueves" -> Calendar.THURSDAY
-            "viernes" -> Calendar.FRIDAY
-            "sábado", "sabado" -> Calendar.SATURDAY
-            else -> throw IllegalStateException("Configura un día de pago válido")
-        }
-        val week=Calendar.getInstance().apply {
-            val delta=(payDay-get(Calendar.DAY_OF_WEEK)+7)%7
-            add(Calendar.DAY_OF_YEAR,delta)
-        }.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}
-        val weekStart=try{val d=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(week)!!;Calendar.getInstance().apply{time=d;add(Calendar.DAY_OF_YEAR,-6)}.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}}catch(_:Exception){week}
-        val effectiveStart=payrollStartDate(p)
-        val payableStart=if(effectiveStart.isBlank()||effectiveStart<weekStart)weekStart else effectiveStart
-        val payableDays=scheduledDayCount(payableStart,week,p.workDays)
-        require(payableDays>0) { "Configura días laborales válidos antes de generar la nómina" }
-        val configuredDays=p.workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
-            .replace("á","a").replace("é","e").replace("í","i").replace("ó","o").replace("ú","u")}
-            .filter{it.isNotBlank()}.distinct().size
-        val periodMaximum=if(configuredDays>0)((p.weeklySalaryCents*payableDays+configuredDays/2)/configuredDays).coerceAtMost(p.weeklySalaryCents) else 0L
+    /**
+     * Tope de préstamos y consumos (2026-12-01): un trabajador solo puede
+     * pedir prestado o consumir hasta la mitad de lo que lleva ganado
+     * (devengado) hasta ahora. Todo en centavos enteros, sin decimales.
+     * Si todavía no lleva nada ganado, el tope es 0: no se le permite
+     * pedir prestado ni consumir.
+     */
+    fun loanConsumptionCapCents(accruedGrossCents: Long): Long =
+        accruedGrossCents.coerceAtLeast(0L) / 2L
+
+    /**
+     * Lo que todavía puede pedir prestado o consumir en el periodo:
+     * la mitad de lo devengado menos lo que ya tomó en préstamos y
+     * consumos en ese periodo. Nunca negativo.
+     */
+    fun loanConsumptionAvailableCents(accruedGrossCents: Long, loansTakenCents: Long, consumptionsTakenCents: Long): Long =
+        (loanConsumptionCapCents(accruedGrossCents) - loansTakenCents.coerceAtLeast(0L) - consumptionsTakenCents.coerceAtLeast(0L)).coerceAtLeast(0L)
+
+    /** ¿Cabe `amountCents` en lo que todavía puede pedir prestado o consumir? */
+    fun canTakeLoanOrConsumption(accruedGrossCents: Long, loansTakenCents: Long, consumptionsTakenCents: Long, amountCents: Long): Boolean =
+        amountCents > 0L && amountCents <= loanConsumptionAvailableCents(accruedGrossCents, loansTakenCents, consumptionsTakenCents)
+
+    /**
+     * Devengado hasta ahora para una semana: la misma cuenta que usa
+     * [createOrGetPayroll] (sueldo base por días laborales ya transcurridos
+     * + horas extra + parcial del día en curso si el turno sigue abierto).
+     * Nunca es el sueldo semanal completo: si aún no trabajó nada, es 0.
+     * Se sacó a función propia para que el tope de préstamos y consumos
+     * use exactamente el mismo devengado que la nómina; la cuenta no cambió.
+     */
+    private fun computeAccruedGross(c:Context,p:Profile,profileId:String,week:String,payableStart:String,configuredDays:Int,periodMaximum:Long):Long {
         // El sueldo ganado solo avanza por días laborales ya transcurridos.
         // El día actual se incluye únicamente cuando la jornada ya fue cerrada.
         val todayKey=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
@@ -916,7 +916,97 @@ object OwnerPayrollStore {
             (0 until shifts.length()).sumOf{i->shifts.optJSONObject(i)?.let{workedMillisOfShift(it.optLong("startedAt",0L),it.optLong("closedAt",0L))}?:0L}
         }else 0L
         val partialTodayCents=Math.round(hourlyRate.toDouble()*partialTodayMillis/3600000.0)
-        val accruedGross=baseGross+overtimeCents+partialTodayCents
+        return baseGross+overtimeCents+partialTodayCents
+    }
+
+    /** Préstamos y consumos ya tomados en una semana, sin contar lo ya pagado. */
+    fun loansConsumptionsTakenInPeriod(c:Context,profileId:String,periodWeek:String):Pair<Long,Long> {
+        val p=profile(c,profileId)?:return 0L to 0L
+        val paidPayrollIds=payrolls(c,profileId).filter{it.status=="PAGADA"}.map{it.id}.toSet()
+        val effectiveStart=payrollStartDate(p)
+        var loans=0L
+        var consumptions=0L
+        for(entry in entries(c,profileId)){
+            val entryDate=isoDate(entry.date)
+            if(entry.payrollId in paidPayrollIds)continue
+            if(effectiveStart.isNotBlank()&&(entryDate.isBlank()||entryDate<effectiveStart))continue
+            if(periodForDate(entry.date,payDayNumber(p.payDay))!=periodWeek)continue
+            when(entry.type){
+                "PRESTAMO"->loans+=entry.amountCents
+                "CONSUMO"->consumptions+=entry.amountCents
+            }
+        }
+        return loans to consumptions
+    }
+
+    /**
+     * ¿Puede este trabajador tomar `amountCents` en préstamo o consumo a
+     * la fecha del evento? False si no hay perfil, si el perfil no tiene
+     * sueldo, horas o días laborales, si todavía no lleva nada ganado o
+     * si el monto supera lo disponible (mitad del devengado menos lo ya
+     * tomado en el periodo).
+     *
+     * OJO: esta revisión NO resta faltas ni cierres anticipados. En la
+     * nómina, el mismo tope del 50% se reparte en orden faltas →
+     * cierre anticipado → préstamo → consumo, así que un préstamo que
+     * aquí cabe puede quedar recortado después en nómina si las faltas
+     * se comen el tope; ese resto no se pierde: pasa a la siguiente
+     * semana (carryOverCapRemainder). El orden de los descuentos no se
+     * cambió.
+     */
+    fun canTakeLoanOrConsumptionNow(c:Context,profileId:String,amountCents:Long,eventDate:String):Boolean {
+        if(amountCents<=0L)return false
+        val p=profile(c,profileId)?:return false
+        if(p.weeklySalaryCents<=0L||p.hours !in 1..24||p.workDays.isBlank()||p.payDay.isBlank())return false
+        val day=isoDate(eventDate).takeIf{it.length==10}?:return false
+        val week=periodForDate(day,payDayNumber(p.payDay))
+        if(week.isBlank())return false
+        val weekStart=try{val d=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(week)!!;Calendar.getInstance().apply{time=d;add(Calendar.DAY_OF_YEAR,-6)}.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}}catch(_:Exception){week}
+        val effectiveStart=payrollStartDate(p)
+        val payableStart=if(effectiveStart.isBlank()||effectiveStart<weekStart)weekStart else effectiveStart
+        val payableDays=scheduledDayCount(payableStart,week,p.workDays)
+        if(payableDays<=0)return false
+        val configuredDays=p.workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
+            .replace("á","a").replace("é","e").replace("í","i").replace("ó","o").replace("ú","u")}
+            .filter{it.isNotBlank()}.distinct().size
+        val periodMaximum=if(configuredDays>0)((p.weeklySalaryCents*payableDays+configuredDays/2)/configuredDays).coerceAtMost(p.weeklySalaryCents) else 0L
+        val accrued=computeAccruedGross(c,p,profileId,week,payableStart,configuredDays,periodMaximum)
+        val taken=loansConsumptionsTakenInPeriod(c,profileId,week)
+        return canTakeLoanOrConsumption(accrued,taken.first,taken.second,amountCents)
+    }
+
+    fun createOrGetPayroll(c:Context,profileId:String):Payroll{
+        val p=profile(c,profileId)?:throw IllegalStateException("Perfil no encontrado")
+        require(p.name.isNotBlank()) { "Falta el nombre del trabajador" }
+        val phoneDigits = p.phone.filter{it.isDigit()}
+        require(phoneDigits.isEmpty() || phoneDigits.length in 10..15) { "Configura el celular del trabajador antes de generar la nómina" }
+        require(p.weeklySalaryCents>0L) { "El perfil todavía no tiene sueldo semanal configurado" }
+        require(p.hours in 1..24) { "Configura las horas de jornada antes de generar la nómina" }
+        require(p.workDays.isNotBlank()) { "Configura los días laborales antes de generar la nómina" }
+        val payDay = when (p.payDay.trim().lowercase(Locale("es","MX"))) {
+            "domingo" -> Calendar.SUNDAY
+            "lunes" -> Calendar.MONDAY
+            "martes" -> Calendar.TUESDAY
+            "miércoles", "miercoles" -> Calendar.WEDNESDAY
+            "jueves" -> Calendar.THURSDAY
+            "viernes" -> Calendar.FRIDAY
+            "sábado", "sabado" -> Calendar.SATURDAY
+            else -> throw IllegalStateException("Configura un día de pago válido")
+        }
+        val week=Calendar.getInstance().apply {
+            val delta=(payDay-get(Calendar.DAY_OF_WEEK)+7)%7
+            add(Calendar.DAY_OF_YEAR,delta)
+        }.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}
+        val weekStart=try{val d=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(week)!!;Calendar.getInstance().apply{time=d;add(Calendar.DAY_OF_YEAR,-6)}.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}}catch(_:Exception){week}
+        val effectiveStart=payrollStartDate(p)
+        val payableStart=if(effectiveStart.isBlank()||effectiveStart<weekStart)weekStart else effectiveStart
+        val payableDays=scheduledDayCount(payableStart,week,p.workDays)
+        require(payableDays>0) { "Configura días laborales válidos antes de generar la nómina" }
+        val configuredDays=p.workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
+            .replace("á","a").replace("é","e").replace("í","i").replace("ó","o").replace("ú","u")}
+            .filter{it.isNotBlank()}.distinct().size
+        val periodMaximum=if(configuredDays>0)((p.weeklySalaryCents*payableDays+configuredDays/2)/configuredDays).coerceAtMost(p.weeklySalaryCents) else 0L
+        val accruedGross=computeAccruedGross(c,p,profileId,week,payableStart,configuredDays,periodMaximum)
         val payrollArray=array(c,PAYROLLS)
         // Sincroniza faltas desde el calendario diario antes de calcular los descuentos.
         syncUnrecordedAbsences(c,p,week,weekStart)
@@ -958,6 +1048,14 @@ object OwnerPayrollStore {
         val loan=relevant.filter{it.type=="PRESTAMO"}.sumOf{it.amountCents}
         val consumption=relevant.filter{it.type=="CONSUMO"}.sumOf{it.amountCents}
         // El total de descuentos nunca supera el 50% del sueldo proporcional.
+        // Tope de préstamos y consumos (2026-12-01): el préstamo y el consumo
+        // ya se revisan al llegar por sync contra la mitad de lo devengado
+        // (canTakeLoanOrConsumptionNow), pero aquí el mismo tope del 50% se
+        // reparte en orden faltas → cierre anticipado → préstamo → consumo:
+        // un préstamo que al llegar cabía puede quedar recortado en nómina
+        // si las faltas o los cierres anticipados se comen el tope. Ese resto
+        // no se pierde: pasa a la siguiente semana (carryOverCapRemainder).
+        // El orden de los descuentos no se cambió.
         var discountRoom=accruedGross/2L
         val allowedAbsence=absence.coerceAtMost(discountRoom);discountRoom-=allowedAbsence
         val allowedEarlyExit=earlyExit.coerceAtMost(discountRoom);discountRoom-=allowedEarlyExit
