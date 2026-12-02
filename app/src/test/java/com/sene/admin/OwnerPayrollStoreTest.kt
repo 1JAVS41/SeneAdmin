@@ -257,4 +257,141 @@ class OwnerPayrollStoreTest {
         assertEquals(0L, OwnerPayrollStore.earnedSoFarCents(topeWeeklySalaryCents, topeWorkDays, topeDailyHours, "", emptyList(), topePeriodStart, topeToday))
     }
 
+    // Neto al pagar alineado con VENTAS (2026-12-01): devengado por minutos
+    // realmente trabajados menos los descuentos, en orden faltas → cierre
+    // anticipado → préstamo → consumo, con el tope del 50% del devengado.
+    // Fixture común (Mónica): sueldo $2,500.00 (250000 centavos), 6 días
+    // (lunes a sábado), 8 h/día, día de pago viernes. Semana sábado 28/11
+    // a viernes 04/12/2026. Perfil sin fecha de creación ni primer turno
+    // guardados: el inicio pagable es el inicio de la semana (28/11) y la
+    // primera evidencia es el lunes 30/11.
+
+    @Test
+    fun twoFullDaysRoundPerDay() {
+        // Redondeo por día: 2 días completos son $833.34 (41667 x 2), no
+        // $833.33 como daba el devengado viejo (redondeo sobre el total).
+        val shifts = listOf(
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)),
+            topeShift("2026-12-01", topeAt(2026, Calendar.DECEMBER, 1, 8, 0), topeAt(2026, Calendar.DECEMBER, 1, 16, 0))
+        )
+        assertEquals(83334L, topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 2, 10, 0)))
+    }
+
+    @Test
+    fun splitShiftFourPlusFourEarnsFullDayAndNoEarlyExit() {
+        // Turno partido 4 h + 4 h el mismo lunes: el día suma 8 h, vale el
+        // día completo ($416.67) y el faltante por cierre anticipado es 0.
+        val shifts = listOf(
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 12, 0)),
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 13, 0), topeAt(2026, Calendar.NOVEMBER, 30, 17, 0))
+        )
+        assertEquals(41667L, topeEarned(shifts))
+        assertEquals(0L, OwnerPayrollStore.earlyExitMissingMinutes(8, shifts))
+        assertEquals(0L, OwnerPayrollStore.earlyExitDayDeductionCents(topeWeeklySalaryCents, topeWorkDays, topeDailyHours, 0L))
+    }
+
+    @Test
+    fun earlyExitMissingMinutesPerDay() {
+        // Día cerrado corto (6 de 8 h): faltan 120 minutos -> $104.17.
+        val short = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 14, 0)))
+        assertEquals(120L, OwnerPayrollStore.earlyExitMissingMinutes(8, short))
+        assertEquals(10417L, OwnerPayrollStore.earlyExitDayDeductionCents(topeWeeklySalaryCents, topeWorkDays, topeDailyHours, 120L))
+        // Día con un turno abierto no descuenta nada, aunque el turno
+        // cerrado del mismo día sea corto: sus minutos ya cuentan como
+        // parcial del día en el devengado.
+        val openDay = listOf(
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 12, 0)),
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 13, 0), 0L)
+        )
+        assertEquals(0L, OwnerPayrollStore.earlyExitMissingMinutes(8, openDay))
+        // Día completo no descuenta; día con solo un huérfano tampoco.
+        val full = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)))
+        assertEquals(0L, OwnerPayrollStore.earlyExitMissingMinutes(8, full))
+        val orphan = listOf(topeShift("2026-11-30", 0L, topeAt(2026, Calendar.NOVEMBER, 30, 0, 12)))
+        assertEquals(0L, OwnerPayrollStore.earlyExitMissingMinutes(8, orphan))
+    }
+
+    @Test
+    fun earlyExitSubMinuteTruncates() {
+        // 7 h 59 min 30 s trabajadas: faltan 30 segundos, menos de 1
+        // minuto -> no descuenta nada (truncar, no redondear hacia arriba).
+        val almost = listOf(OwnerPayrollStore.WorkedShift(topeProfileId, "2026-11-30",
+            topeAt(2026, Calendar.NOVEMBER, 30, 8, 0),
+            topeAt(2026, Calendar.NOVEMBER, 30, 15, 59) + 30000L))
+        assertEquals(0L, OwnerPayrollStore.earlyExitMissingMinutes(8, almost))
+        // 7 h 59 min exactos: falta 1 minuto -> $0.87 (un minuto a tarifa).
+        val oneMinute = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 15, 59)))
+        assertEquals(1L, OwnerPayrollStore.earlyExitMissingMinutes(8, oneMinute))
+        assertEquals(87L, OwnerPayrollStore.earlyExitDayDeductionCents(topeWeeklySalaryCents, topeWorkDays, topeDailyHours, 1L))
+    }
+
+    @Test
+    fun absenceDeductionRoundsPerDay() {
+        // Redondeo por día: cada falta vale $416.67 (tarifa diaria
+        // redondeada); 2 faltas son $833.34, no $833.33.
+        assertEquals(41667L, OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 1))
+        assertEquals(83334L, OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 2))
+        assertEquals(125001L, OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3))
+        assertEquals(250000L, OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 6))
+        assertEquals(0L, OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 0))
+    }
+
+    @Test
+    fun payrollNetKeepsDiscountOrderAndFiftyPercentCap() {
+        // Orden faltas → cierre → préstamo → consumo, con el tope del 50%
+        // del devengado: con $1,000.00 devengados y $400.00 de faltas,
+        // $200.00 de cierre, $300.00 de préstamo y $100.00 de consumo, el
+        // tope ($500.00) se come las faltas ($400.00) y $100.00 del cierre;
+        // préstamo y consumo quedan en $0 y el neto es $500.00.
+        val net = OwnerPayrollStore.payrollNetCents(100000L, 40000L, 20000L, 30000L, 10000L)
+        assertEquals(40000L, net.absenceCents)
+        assertEquals(10000L, net.earlyExitCents)
+        assertEquals(0L, net.loanCents)
+        assertEquals(0L, net.consumptionCents)
+        assertEquals(50000L, net.netCents)
+    }
+
+    @Test
+    fun payrollNetCaseA() {
+        // CASO A: semana 28/11–04/12, solo el lunes 30/11 completo (8 h),
+        // nómina el viernes 04/12. Devengado $416.67 (el lunes); faltas
+        // mar–jue (3 días x $416.67 = $1,250.01) recortadas al tope del 50%
+        // ($208.33). Neto $208.34, igual que VENTAS. Antes SeneAdmin daba
+        // $1,041.67 (devengado $2,083.33 por 5 días transcurridos).
+        val shifts = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)))
+        val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 4, 10, 0))
+        assertEquals(41667L, earned)
+        val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
+        assertEquals(125001L, absences)
+        val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
+        assertEquals(20833L, net.absenceCents)
+        assertEquals(20834L, net.netCents)
+    }
+
+    @Test
+    fun payrollNetCaseB() {
+        // CASO B: Mónica 01/12 con el préstamo de $500.00 pendiente y sin
+        // faltas. Nómina generada el martes 01/12 a las 19:21 (cuando el
+        // dueño mandó la captura de VENTAS): lunes 30/11 completo ($416.67)
+        // + martes 01/12 con el turno abierto desde las 18:41, 40 minutos
+        // hasta las 19:21 ($34.72) = devengado $451.39. Tope del 50%:
+        // $225.69; el préstamo queda en $225.69 y el neto es $225.70, con
+        // $274.31 de resto para la siguiente semana. Antes SeneAdmin daba
+        // neto $416.67 con $83.34 de resto (devengado $833.33 por 2 días
+        // transcurridos) y VENTAS mostraba $2,000.00 (sueldo completo menos
+        // el préstamo entero, sin tope).
+        val shifts = listOf(
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)),
+            topeShift("2026-12-01", topeAt(2026, Calendar.DECEMBER, 1, 18, 41), 0L)
+        )
+        val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 1, 19, 21))
+        assertEquals(45139L, earned)
+        val net = OwnerPayrollStore.payrollNetCents(earned, 0L, 0L, 50000L, 0L)
+        assertEquals(22569L, net.loanCents)
+        assertEquals(22570L, net.netCents)
+        // Resto del préstamo que no cupo en el tope: pasa a la siguiente
+        // semana (carryOverCapRemainder), no se pierde.
+        assertEquals(27431L, 50000L - net.loanCents)
+    }
+
 }
