@@ -221,6 +221,24 @@ object AdminProfileSync {
         return sb.toString()
     }
 
+    /**
+     * Línea [EC] de un BT (baja de trabajador, 2026-12-02): avisa a SENE
+     * VENTAS que el patrón borró a un trabajador en SeneAdmin para que
+     * VENTAS desactive su perfil. Solo lleva el id del trabajador (EMP),
+     * como el TR y el PR. Se manda por la misma bandeja de salida que el
+     * TR inverso.
+     */
+    fun workerDeleteEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String
+    ): String {
+        val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=BT")
+        sb.append("|TS=").append(tsMillis)
+        sb.append("|EMP=").append(sanitize(employeeId))
+        return sb.toString()
+    }
+
     /** ID único del evento, mismo formato que VENTAS: E + epoch ms + - + secuencia de 3 dígitos. */
     fun newEventId(tsMillis: Long, seq: Long): String =
         "E" + tsMillis + "-" + String.format(Locale.US, "%03d", seq % 1000)

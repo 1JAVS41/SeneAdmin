@@ -1080,6 +1080,15 @@ class AttendanceActivity : Activity() {
                 .setMessage("¿Deseas eliminar el perfil de ${profile.name}? También se eliminarán sus datos de nómina, movimientos y asistencia guardados en SENE ADMIN. Los reportes importados se conservarán.")
                 .setPositiveButton("ELIMINAR") { _, _ ->
                     if (OwnerPayrollStore.deleteProfile(this, targetId)) {
+                        // Baja de trabajador (2026-12-02): se avisa a SENE
+                        // VENTAS con un evento BT por la bandeja de salida
+                        // (igual que el TR inverso). El borrado local ya
+                        // quedó; si el aviso no se pudo encolar, VENTAS
+                        // conserva el perfil hasta el siguiente aviso.
+                        val queuedDelete = try { SeneSyncReceiver.queueWorkerDelete(this, targetId) } catch (_: Exception) { false }
+                        if (queuedDelete) {
+                            Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+                        }
                         Toast.makeText(this, "Perfil eliminado", Toast.LENGTH_LONG).show()
                         mode = Mode.PANEL; render()
                     } else {

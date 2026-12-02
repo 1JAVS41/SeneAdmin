@@ -271,6 +271,24 @@ class AdminProfileSyncTest {
     }
 
     @Test
+    fun testWorkerDeleteEventLine() {
+        // BT (2026-12-02): la baja de un trabajador solo lleva EMP, el id
+        // del trabajador, y viaja en la misma bandeja que el TR inverso.
+        val line = AdminProfileSync.workerDeleteEventLine(
+            eventId = "E1796000000000-008", tsMillis = 1796000000000L,
+            employeeId = "15"
+        )
+        assertEquals(
+            "[EC] ID=E1796000000000-008|T=BT|TS=1796000000000|EMP=15",
+            line
+        )
+        val pkg = AdminProfileSync.buildPackage(listOf(line), 13L, "inst-abc-123")
+        assertTrue(pkg != null)
+        assertTrue(pkg!!.startsWith("[SYNC]\nV=1\nFROM=SENEADMIN\nTO=VENTAS\nINST=inst-abc-123\nBATCH=000013\nN=1\n"))
+        assertTrue(pkg.endsWith("\n[/SYNC]"))
+    }
+
+    @Test
     fun testNewEventId() {
         assertEquals("E1796000000000-001", AdminProfileSync.newEventId(1796000000000L, 1L))
         assertEquals("E1796000000000-007", AdminProfileSync.newEventId(1796000000000L, 1007L))

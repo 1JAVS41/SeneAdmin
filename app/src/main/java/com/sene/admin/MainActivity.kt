@@ -1630,6 +1630,14 @@ class MainActivity : AppCompatActivity() {
                     .setMessage("¿Deseas eliminar el perfil de "+selected.name+"? También se eliminarán sus datos de nómina, movimientos y asistencia guardados en SENE ADMIN. Los reportes importados se conservarán.")
                     .setPositiveButton("ELIMINAR"){_,_->
                         if(OwnerPayrollStore.deleteProfile(this,selected.id)){
+                            // Baja de trabajador (2026-12-02): se avisa a
+                            // SENE VENTAS con un evento BT por la bandeja
+                            // de salida (igual que el TR inverso). El
+                            // borrado local ya quedó.
+                            val queuedDelete = try { SeneSyncReceiver.queueWorkerDelete(this, selected.id) } catch (_: Exception) { false }
+                            if (queuedDelete) {
+                                Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+                            }
                             Toast.makeText(this,"Perfil eliminado",Toast.LENGTH_LONG).show()
                         }else{
                             info("NO SE PUDO ELIMINAR","No se pudo completar la eliminación del perfil.")

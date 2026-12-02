@@ -287,6 +287,34 @@ object SeneSyncReceiver {
     }
 
     /**
+     * Guarda la baja de un trabajador en la bandeja de salida para
+     * mandarla a SENE VENTAS (paquete [SYNC] con un evento BT que solo
+     * lleva EMP, el id del trabajador). Se llama después de borrar el
+     * perfil en local, desde MODIFICAR PERFIL y desde ADMINISTRAR
+     * TRABAJADORES. VENTAS desactiva el perfil al recibirlo. False si
+     * no hay vínculo o no se pudo guardar el paquete. No llama al
+     * servidor: el envío lo hace [flushAdminOutbox].
+     */
+    fun queueWorkerDelete(context: Context, employeeId: String): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (employeeId.isBlank()) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.workerDeleteEventLine(
+                eventId = eventId, tsMillis = now, employeeId = employeeId
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * Intenta mandar los paquetes de la bandeja de salida a SENE VENTAS.
      * Solo si hay paquetes pendientes y con freno de 2 h entre intentos
      * (ahorro: no se le insiste al servidor a cada rato). Con force=true

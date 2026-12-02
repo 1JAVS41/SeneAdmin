@@ -66,6 +66,12 @@ class SeneSyncApplierTest {
             return true
         }
 
+        override fun deleteProduct(code: String, eventId: String): Boolean {
+            stock.remove(code)
+            prices.remove(code)
+            return true
+        }
+
         override fun recordSale(event: SyncEvent, items: List<Pair<String, Int>>, totalCents: Long): Boolean {
             if (sales.any { it.id == event.id }) return true
             sales.add(event)
@@ -347,6 +353,52 @@ class SeneSyncApplierTest {
         assertTrue(out.errors.isEmpty())
         assertEquals(48, backend.stock["12"])
         assertEquals(2500L, backend.prices["12"])
+    }
+
+    @Test
+    fun productDeleteRemovesItFromInventory() {
+        // PE (2026-12-02): el producto borrado en VENTAS se quita del
+        // inventario local; los demás quedan igual.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PE|TS=1732958400000|P=18"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(listOf("E1"), out.ok)
+        assertFalse(backend.productExists("18"))
+        assertTrue(backend.productExists("12"))
+        assertEquals(10, backend.stock["12"])
+    }
+
+    @Test
+    fun productDeleteOfMissingProductIsOk() {
+        // PE de un producto que ya no está: no va a ERROR ni bloquea el
+        // paquete; el resto del paquete se guarda igual.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PE|TS=1732958400000|P=99",
+            "[EC] ID=E2|T=IE|TS=1732958400000|P=12|Q=5|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(listOf("E1", "E2"), out.ok)
+        assertEquals(15, backend.stock["12"])
+    }
+
+    @Test
+    fun productDeleteWithoutCodeIsNotSaved() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PE|TS=1732958400000"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.productExists("12"))
+        assertTrue(backend.productExists("18"))
     }
 
     @Test

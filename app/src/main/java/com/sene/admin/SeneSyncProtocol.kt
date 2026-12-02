@@ -31,12 +31,14 @@ object SeneSyncProtocol {
     const val SYNC_CLOSE = "[/SYNC]"
     const val EVENT_PREFIX = "[EC]"
 
-    /** Los 15 tipos del diccionario v1 (§5). TR llegó después: perfil de
+    /** Los 16 tipos del diccionario v1 (§5). TR llegó después: perfil de
      * trabajador (registro o actualización) para que el trabajador exista
-     * en SeneAdmin sin depender del reporte de turno. */
+     * en SeneAdmin sin depender del reporte de turno. PE (2026-12-02):
+     * producto eliminado en VENTAS (SOY PATRÓN): SeneAdmin lo quita de
+     * su inventario local. */
     val KNOWN_TYPES = setOf(
         "V", "IE", "IS", "SI", "MC", "PD", "CA", "CC",
-        "AE", "AS", "PR", "AB", "CO", "NP", "TR"
+        "AE", "AS", "PR", "AB", "CO", "NP", "TR", "PE"
     )
 
     data class SyncEvent(
@@ -264,6 +266,8 @@ object SeneSyncProtocol {
                 ?: if (f["PRC"] == null && f["CAT"].isNullOrBlank()) "MC sin PRC ni CAT."
                 else f["PRC"]?.let { needMoney("PRC") }
             "PD" -> needSingleProduct() ?: needQty("Q")
+            // PE: solo el código del producto borrado en VENTAS.
+            "PE" -> needSingleProduct()
             "CA" -> need("TUR") ?: needMoney("INI")
             // F-05: ESP puede ser negativa. La caja esperada es aritmética
             // (apertura + ventas − préstamos − pagos) y un desembolso mayor

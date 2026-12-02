@@ -36,6 +36,9 @@ import org.json.JSONObject
  *   OwnerPayrollStore (nombre, teléfono, sueldo, día de pago, días
  *   laborales, horas, fecha de creación y puesto). Sin reactivar perfiles
  *   dados de baja (igual que importProfile con los reportes).
+ * - Producto eliminado (PE): quita el producto del inventario local
+ *   (InventoryLocalStore). Si no existe, no hace nada y el evento se
+ *   confirma igual.
  * - Pago de nómina (NP): registro en SeneSyncStore; la nómina local para
  *   ese trabajador y periodo se CREA si no existe (createOrGetPayroll) y
  *   se marca PAGADA con el neto recibido. El desglose (bruto, faltas,
@@ -171,6 +174,25 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         }
         if (!saveSnapshot(snapshot)) return false
         return logCatalog(eventId, code, null, priceCents, category, null)
+    }
+
+    /**
+     * PE: quita el producto del inventario local. Si no hay inventario o
+     * el producto no está, no hace nada y devuelve true (el evento se
+     * confirma y no bloquea el paquete). Quitar dos veces deja lo mismo.
+     */
+    override fun deleteProduct(code: String, eventId: String): Boolean {
+        val base = try { currentSnapshot() } catch (_: Exception) { null } ?: return true
+        val index = findItem(base, code)
+        if (index < 0) return true
+        val items = base.items.toMutableList()
+        items.removeAt(index)
+        val next = base.copy(
+            fileName = "SYNC-$eventId",
+            updated = SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
+            items = items
+        )
+        return saveSnapshot(next)
     }
 
     // ---- Ventas, dañados y caja (logs en SeneSyncStore) ----

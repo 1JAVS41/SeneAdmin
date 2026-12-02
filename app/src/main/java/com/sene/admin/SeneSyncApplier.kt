@@ -42,6 +42,15 @@ interface SeneSyncBackend {
     /** MC: actualiza precio y/o categoría; crea el producto si no existe. */
     fun updateCatalog(code: String, priceCents: Long?, category: String?, eventId: String): Boolean
 
+    /**
+     * PE: quita el producto del inventario local. Si el producto no
+     * existe, no hace nada y devuelve true (el evento no va a ERROR ni
+     * bloquea el paquete). Implementación por defecto: sin efecto (los
+     * backends de pruebas no guardan inventario real); el backend real
+     * de Android lo sobrescribe.
+     */
+    fun deleteProduct(code: String, eventId: String): Boolean = true
+
     /** V: registra la venta (documento D, productos, total, vendedor, turno). */
     fun recordSale(event: SyncEvent, items: List<Pair<String, Int>>, totalCents: Long): Boolean
 
@@ -173,6 +182,7 @@ object SeneSyncApplier {
         "SI" -> "Alta de producto"
         "MC" -> "Cambio de producto"
         "PD" -> "Producto dañado"
+        "PE" -> "Producto eliminado"
         "CA" -> "Apertura de caja"
         "CC" -> "Cierre de caja"
         "AE" -> "Entrada de trabajador"
@@ -226,6 +236,10 @@ object SeneSyncApplier {
                     eventId = event.id
                 )
                 "PD" -> applyDamaged(event, backend)
+                // PE: quita el producto del inventario local. Si no
+                // existe, el backend devuelve true y el evento se
+                // confirma (no va a ERROR ni bloquea el paquete).
+                "PE" -> backend.deleteProduct(code = event.field("P")!!, eventId = event.id)
                 "CA" -> backend.recordCashOpen(event, event.field("TUR")!!, event.money("INI") ?: 0L)
                 "CC" -> backend.recordCashClose(
                     event, event.field("TUR")!!, event.money("ESP") ?: 0L, event.money("CON")
