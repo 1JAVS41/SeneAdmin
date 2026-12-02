@@ -443,15 +443,25 @@ class AttendanceActivity : Activity() {
                     }
                     .setNegativeButton("CANCELAR", null).show()
             }
-            val statusOptions = arrayOf("Todos", "En curso", "Retardo", "Falta", "Sin registro", "Salido")
-            button("Estado: $filterStatus") {
-                val checked = statusOptions.indexOf(filterStatus).coerceAtLeast(0)
-                AlertDialog.Builder(this)
-                    .setTitle("Filtrar por estado")
-                    .setSingleChoiceItems(statusOptions, checked) { dialog, which ->
-                        filterStatus = statusOptions[which]; dialog.dismiss(); render()
-                    }
-                    .setNegativeButton("CANCELAR", null).show()
+            // Cambio 2 (2026-12-01): con un trabajador elegido, el botón
+            // de estado muestra SU estado de ese día (EN CURSO o FALTÓ) y
+            // abre su detalle; sin trabajador elegido sigue siendo el
+            // filtro de estado de siempre.
+            val chosenWorker = filterWorkerId?.takeIf { it.isNotBlank() }?.let { id -> all.firstOrNull { it.id == id } }
+            if (chosenWorker != null) {
+                val status = workerStatusLabel(chosenWorker, daysByWorker[chosenWorker.id])
+                button("Estado: $status") { detailWorkerId = chosenWorker.id; mode = Mode.DETAIL; render() }
+            } else {
+                val statusOptions = arrayOf("Todos", "En curso", "Retardo", "Falta", "Sin registro", "Salido")
+                button("Estado: $filterStatus") {
+                    val checked = statusOptions.indexOf(filterStatus).coerceAtLeast(0)
+                    AlertDialog.Builder(this)
+                        .setTitle("Filtrar por estado")
+                        .setSingleChoiceItems(statusOptions, checked) { dialog, which ->
+                            filterStatus = statusOptions[which]; dialog.dismiss(); render()
+                        }
+                        .setNegativeButton("CANCELAR", null).show()
+                }
             }
 
             sectionTitle("TRABAJADORES")
@@ -503,6 +513,15 @@ class AttendanceActivity : Activity() {
             "Salido" -> shifts.any { it.outTs > 0L } && shifts.none { it.status == AttendanceCore.SHIFT_EN_CURSO }
             else -> true
         }
+    }
+
+    /** Estado del trabajador elegido para el botón de estado (cambio 2,
+     * 2026-12-01): EN CURSO si tiene turno abierto, FALTÓ si es falta;
+     * si no, la misma línea del día (Salió HH:mm, Permiso, Descanso...). */
+    private fun workerStatusLabel(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): String {
+        if (dayStatus(profile, day) == AttendanceCore.DAY_FALTA) return "FALTÓ"
+        if (day?.shifts?.any { it.status == AttendanceCore.SHIFT_EN_CURSO } == true) return "EN CURSO"
+        return dayLine(profile, day)
     }
 
     /** Línea principal del trabajador para el día (nombre + estado). */
