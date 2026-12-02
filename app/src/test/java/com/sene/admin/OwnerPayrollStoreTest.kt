@@ -376,7 +376,10 @@ class OwnerPayrollStoreTest {
         // + martes 01/12 con el turno abierto desde las 18:41, 40 minutos
         // hasta las 19:21 ($34.72) = devengado $451.39. Tope del 50%:
         // $225.69; el préstamo queda en $225.69 y el neto es $225.70, con
-        // $274.31 de resto para la siguiente semana. Antes SeneAdmin daba
+        // $274.31 de resto que NO pasa a la siguiente semana: se descuenta
+        // solo hasta el tope y el resto queda fuera de la nómina, sin deuda
+        // pendiente; al pagar, el ciclo queda cerrado y el siguiente empieza
+        // en cero (decisión del dueño 2026-12-01). Antes SeneAdmin daba
         // neto $416.67 con $83.34 de resto (devengado $833.33 por 2 días
         // transcurridos) y VENTAS mostraba $2,000.00 (sueldo completo menos
         // el préstamo entero, sin tope).
@@ -389,8 +392,8 @@ class OwnerPayrollStoreTest {
         val net = OwnerPayrollStore.payrollNetCents(earned, 0L, 0L, 50000L, 0L)
         assertEquals(22569L, net.loanCents)
         assertEquals(22570L, net.netCents)
-        // Resto del préstamo que no cupo en el tope: pasa a la siguiente
-        // semana (carryOverCapRemainder), no se pierde.
+        // Resto del préstamo que no cupo en el tope: no pasa a la siguiente
+        // semana ni se cobra después; solo se descuenta hasta el tope.
         assertEquals(27431L, 50000L - net.loanCents)
     }
 
@@ -444,9 +447,9 @@ class OwnerPayrollStoreTest {
         // Préstamo $500.00 (50000 centavos) pendiente, pedido 18:53.
         // Sin consumos, sin faltas, sin cierres anticipados (turno
         // abierto = $0 de cierre anticipado). Devengado $451.39; tope
-        // del 50% $225.69; neto $225.70 con $274.31 de resto para la
-        // siguiente semana. Este $225.70 reemplaza al $2,000.00 que el
-        // dueño ya vio en VENTAS.
+        // del 50% $225.69; neto $225.70. Los $274.31 que no cupieron no
+        // pasan a la siguiente semana ni se cobran después. Este $225.70
+        // reemplaza al $2,000.00 que el dueño ya vio en VENTAS.
         val shifts = listOf(
             topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)),
             topeShift("2026-12-01", topeAt(2026, Calendar.DECEMBER, 1, 18, 41), 0L)
@@ -480,6 +483,71 @@ class OwnerPayrollStoreTest {
         assertEquals(22569L, 45139L / 2L)
         assertEquals(20833L, OwnerPayrollStore.loanConsumptionCapCents(41667L))
         assertEquals(22569L, OwnerPayrollStore.loanConsumptionCapCents(45139L))
+    }
+
+    @Test
+    fun fixtureCompartidoSemanaCompletaPrestamoCabeEntero() {
+        // CASO SEMANA COMPLETA (fixture compartido con VENTAS): trabaja
+        // los 6 días, lun 30/11 a sáb 05/12, 8 h cada día, evaluado el
+        // sábado 05/12 a las 17:00 (después del cierre). Devengado con
+        // tope en el sueldo semanal = $2,500.00 (250000); tope del 50% =
+        // $1,250.00 (125000); el préstamo de $500.00 cabe entero y el
+        // neto es $2,000.00 (200000).
+        val shifts = listOf(
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)),
+            topeShift("2026-12-01", topeAt(2026, Calendar.DECEMBER, 1, 8, 0), topeAt(2026, Calendar.DECEMBER, 1, 16, 0)),
+            topeShift("2026-12-02", topeAt(2026, Calendar.DECEMBER, 2, 8, 0), topeAt(2026, Calendar.DECEMBER, 2, 16, 0)),
+            topeShift("2026-12-03", topeAt(2026, Calendar.DECEMBER, 3, 8, 0), topeAt(2026, Calendar.DECEMBER, 3, 16, 0)),
+            topeShift("2026-12-04", topeAt(2026, Calendar.DECEMBER, 4, 8, 0), topeAt(2026, Calendar.DECEMBER, 4, 16, 0)),
+            topeShift("2026-12-05", topeAt(2026, Calendar.DECEMBER, 5, 8, 0), topeAt(2026, Calendar.DECEMBER, 5, 16, 0))
+        )
+        val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 5, 17, 0))
+        assertEquals(250000L, earned)
+        val net = OwnerPayrollStore.payrollNetCents(earned, 0L, 0L, 50000L, 0L)
+        assertEquals(50000L, net.loanCents)
+        assertEquals(200000L, net.netCents)
+    }
+
+    @Test
+    fun fixtureCompartidoSoloLunesSabadoRestoNoPasa() {
+        // CASO SOLO EL LUNES (fixture compartido con VENTAS): solo el
+        // lunes 30/11 completo, evaluado el sábado 05/12 a las 17:00,
+        // después del cierre. Devengado $416.67 (41667). Faltas según la
+        // regla de SeneAdmin (desde el día de creación del perfil,
+        // 01/12: mar–sáb = 5 faltas x $416.67 = $2,083.35), recortadas
+        // al tope del 50% ($208.33). Las faltas se comen todo el tope,
+        // así que el préstamo de $500.00 se descuenta $0 y el neto es
+        // $208.34 (20834). El resto del préstamo ($500.00) NO pasa a la
+        // siguiente semana: no se cobra después ni queda como deuda
+        // pendiente; al pagar el sábado el ciclo queda cerrado y el
+        // siguiente empieza en cero (decisión del dueño 2026-12-01).
+        // VENTAS cuenta 4 faltas en este caso (no cuenta el día de
+        // creación), pero el neto es el mismo $208.34 porque el tope
+        // lo absorbe; esa diferencia no se toca aquí.
+        val shifts = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)))
+        val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 5, 17, 0))
+        assertEquals(41667L, earned)
+        val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 5)
+        assertEquals(208335L, absences)
+        val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 50000L, 0L)
+        assertEquals(20833L, net.absenceCents)
+        assertEquals(0L, net.loanCents)
+        assertEquals(20834L, net.netCents)
+        // Todo el préstamo quedó fuera del descuento de esta semana.
+        assertEquals(50000L, 50000L - net.loanCents)
+    }
+
+    @Test
+    fun restoAcarreadoViejoSeReconocePorSuId() {
+        // Los restos viejos con id "carry-..." (de cuando el resto pasaba
+        // a la siguiente semana) se reconocen por su id para no
+        // descontarlos en ninguna nómina ni contarlos para el tope; el
+        // siguiente ciclo empieza en cero. Un movimiento normal nunca
+        // lleva ese prefijo.
+        assertTrue(OwnerPayrollStore.isCarriedOverRemainder("carry-abc123-PRESTAMO"))
+        assertTrue(OwnerPayrollStore.isCarriedOverRemainder("carry-abc123-CONSUMO"))
+        assertFalse(OwnerPayrollStore.isCarriedOverRemainder("orden-123"))
+        assertFalse(OwnerPayrollStore.isCarriedOverRemainder(""))
     }
 
 }

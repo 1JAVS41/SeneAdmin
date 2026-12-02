@@ -930,9 +930,11 @@ object OwnerPayrollStore {
      * realmente trabajados menos los descuentos, en orden faltas → cierre
      * anticipado → préstamo → consumo, con el tope del 50% del devengado:
      * los descuentos juntos nunca pasan de la mitad de lo realmente
-     * trabajado. Un préstamo que no cabe entero queda recortado y su
-     * resto pasa a la siguiente semana (carryOverCapRemainder). Lógica
-     * pura, sin teléfono: se prueba sin Context.
+     * trabajado. Un préstamo o consumo que no cabe entero queda
+     * recortado: se descuenta solo hasta el tope y el resto no se cobra
+     * después ni pasa a la siguiente semana; al pagar el sábado el ciclo
+     * queda cerrado y el siguiente empieza en cero (decisión del dueño
+     * 2026-12-01). Lógica pura, sin teléfono: se prueba sin Context.
      */
     fun payrollNetCents(grossCents: Long, absenceCents: Long, earlyExitCents: Long, loanCents: Long, consumptionCents: Long): PayrollNet {
         val gross = grossCents.coerceAtLeast(0L)
@@ -1018,6 +1020,17 @@ object OwnerPayrollStore {
     // usaba.
 
 
+    /**
+     * ¿Es un resto acarreado de una semana anterior? Las versiones
+     * anteriores guardaban el resto que no cupo en el tope como un
+     * movimiento con id "carry-..." para cobrarlo la semana siguiente.
+     * Desde 2026-12-01 nada pasa a la siguiente semana (decisión del
+     * dueño): esos restos viejos ya no se descuentan en ninguna nómina
+     * ni cuentan para el tope. Lógica pura, sin teléfono.
+     */
+    fun isCarriedOverRemainder(entryId: String): Boolean =
+        entryId.startsWith("carry-")
+
     /** Préstamos y consumos ya tomados en una semana, sin contar lo ya pagado. */
     fun loansConsumptionsTakenInPeriod(c:Context,profileId:String,periodWeek:String):Pair<Long,Long> {
         val p=profile(c,profileId)?:return 0L to 0L
@@ -1026,6 +1039,9 @@ object OwnerPayrollStore {
         var loans=0L
         var consumptions=0L
         for(entry in entries(c,profileId)){
+            // Un resto viejo con id "carry-..." ya no cuenta: desde
+            // 2026-12-01 nada pasa a la siguiente semana.
+            if(isCarriedOverRemainder(entry.id))continue
             val entryDate=isoDate(entry.date)
             if(entry.payrollId in paidPayrollIds)continue
             if(effectiveStart.isNotBlank()&&(entryDate.isBlank()||entryDate<effectiveStart))continue
@@ -1051,8 +1067,9 @@ object OwnerPayrollStore {
      * hasta ahora. Las faltas y los cierres anticipados ya vienen
      * restados dentro de ese devengado. La nómina al pagar usa este mismo
      * devengado desde 2026-12-01 ([createOrGetPayroll]) y el mismo orden
-     * de descuentos; el resto del tope sigue pasando a la siguiente semana
-     * (carryOverCapRemainder).
+     * de descuentos; el resto que no cupo en el tope no pasa a la
+     * siguiente semana: al pagar, el ciclo queda cerrado y el siguiente
+     * empieza en cero (decisión del dueño 2026-12-01).
      */
     fun canTakeLoanOrConsumptionNow(c:Context,profileId:String,amountCents:Long,eventDate:String):Boolean {
         if(amountCents<=0L)return false
@@ -1159,7 +1176,10 @@ object OwnerPayrollStore {
             val entryDate=isoDate(it.date)
             val onOrAfterStart=effectiveStart.isBlank() || entryDate.isNotBlank() && entryDate>=effectiveStart
             val belongsToPeriod=periodForDate(it.date,payDay)==week
-            onOrAfterStart && it.payrollId !in paidPayrollIds &&
+            // Un resto viejo con id "carry-..." (de cuando el resto pasaba
+            // a la siguiente semana) ya no se descuenta en esta nómina:
+            // desde 2026-12-01 nada pasa a la siguiente semana.
+            !isCarriedOverRemainder(it.id) && onOrAfterStart && it.payrollId !in paidPayrollIds &&
                 (belongsToPeriod || it.payrollId in pendingPayrollIds && entryDate>=weekStart && entryDate<=week)
         }
         val absence=relevant.filter{it.type=="FALTA"}.sumOf{it.amountCents}
@@ -1174,8 +1194,10 @@ object OwnerPayrollStore {
         // mismo tope del 50% se reparte sobre el devengado de la nómina, en
         // orden faltas → cierre anticipado → préstamo → consumo: un préstamo
         // que al llegar cabía puede quedar recortado en nómina si las faltas
-        // o los cierres anticipados se comen el tope. Ese resto no se pierde:
-        // pasa a la siguiente semana (carryOverCapRemainder).
+        // o los cierres anticipados se comen el tope. Ese resto no se cobra
+        // después: no pasa a la siguiente semana; al pagar el sábado el
+        // ciclo queda cerrado y el siguiente empieza en cero (decisión
+        // del dueño 2026-12-01).
         // El orden de los descuentos no se cambió. La cuenta vive en
         // [payrollNetCents] (lógica pura, con pruebas).
         val netResult=payrollNetCents(accruedGross,absence,earlyExit,loan,consumption)
@@ -1215,53 +1237,13 @@ object OwnerPayrollStore {
             val ownerProfile=profile(c,o.optString("profileId")) ?: return false
             if(!isPayDay(ownerProfile))return false
             if(o.optString("status")=="PAGADA")return false
-            // El resto de préstamo y consumo que no cupo en el tope del 50%
-            // queda pendiente para la siguiente semana; si no se guarda, no se paga.
-            if(!carryOverCapRemainder(c,o))return false
+            // Al pagar el sábado el ciclo queda cerrado: el resto de
+            // préstamo o consumo que no cupo en el tope del 50% no se cobra
+            // después ni pasa a la siguiente semana; el siguiente ciclo
+            // empieza en cero (decisión del dueño 2026-12-01).
             o.put("status","PAGADA").put("paidAt",SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())).put("delivered",deliveredCents);found=true;break
         }}
         return found&&saveArray(c,PAYROLLS,a)
-    }
-    /** El resto de préstamo y consumo que el tope del 50% no dejó descontar
-     *  esta semana queda como movimiento pendiente para la siguiente semana,
-     *  con su cantidad exacta y por separado. Antes, al pagar la nómina, ese
-     *  resto se perdía: el movimiento quedaba ligado a una nómina PAGADA y
-     *  nunca se volvía a cobrar. La siguiente semana se descuenta dentro del
-     *  tope, en el mismo orden. El identificador fijo evita duplicarlo si el
-     *  pago se reintenta. */
-    private fun carryOverCapRemainder(c:Context,payroll:JSONObject):Boolean{
-        val profileId=payroll.optString("profileId")
-        val period=payroll.optString("period")
-        if(profileId.isBlank()||period.isBlank())return true
-        val nextPeriod=try{
-            val d=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(period)!!
-            Calendar.getInstance().apply{time=d;add(Calendar.DAY_OF_YEAR,7)}.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}
-        }catch(_:Exception){return true}
-        val attached=entries(c,profileId).filter{it.payrollId==payroll.optString("id")}
-        val remainderLoan=(attached.filter{it.type=="PRESTAMO"}.sumOf{it.amountCents}-payroll.optLong("loan")).coerceAtLeast(0L)
-        val remainderConsumption=(attached.filter{it.type=="CONSUMO"}.sumOf{it.amountCents}-payroll.optLong("consumption")).coerceAtLeast(0L)
-        if(remainderLoan<=0L&&remainderConsumption<=0L)return true
-        val entryArray=array(c,ENTRIES)
-        var changed=false
-        if(remainderLoan>0L){
-            val carryId="carry-"+payroll.optString("id")+"-PRESTAMO"
-            if((0 until entryArray.length()).none{entryArray.optJSONObject(it)?.optString("id")==carryId}){
-                entryArray.put(JSONObject().put("id",carryId).put("profileId",profileId).put("type","PRESTAMO")
-                    .put("date",nextPeriod).put("description","Resto pendiente de préstamo de la semana del "+period)
-                    .put("amount",remainderLoan).put("payrollId",""))
-                changed=true
-            }
-        }
-        if(remainderConsumption>0L){
-            val carryId="carry-"+payroll.optString("id")+"-CONSUMO"
-            if((0 until entryArray.length()).none{entryArray.optJSONObject(it)?.optString("id")==carryId}){
-                entryArray.put(JSONObject().put("id",carryId).put("profileId",profileId).put("type","CONSUMO")
-                    .put("date",nextPeriod).put("description","Resto pendiente de consumo de la semana del "+period)
-                    .put("amount",remainderConsumption).put("payrollId",""))
-                changed=true
-            }
-        }
-        return !changed||saveArray(c,ENTRIES,entryArray)
     }
     /** Importa órdenes cifradas recibidas desde la pantalla SOLICITA de SENE VENTAS. */
     fun importOrder(c:Context, report:SeneReport):Boolean {
