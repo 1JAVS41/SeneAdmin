@@ -96,4 +96,18 @@ object SeneSyncApi {
         if (!response.optBoolean("ok", false)) return AckResult(false, -1)
         return AckResult(ok = true, stillPending = response.optInt("still_pending", -1))
     }
+
+    /**
+     * Camino inverso (cambio 6): sube un paquete [SYNC] de SeneAdmin a
+     * SENE VENTAS con POST /sync/upload. Hoy el servidor lo rechaza
+     * (FROM debe ser VENTAS): false en ese caso y el paquete queda en la
+     * bandeja de salida para reintentarlo luego. True solo con ok:true.
+     */
+    fun uploadAdminPackage(installationId: String, packageText: String): Boolean {
+        val payload = JSONObject()
+            .put("installation_id", installationId)
+            .put("package", packageText)
+        val response = post("/sync/upload", payload) ?: return false
+        return response.optBoolean("ok", false)
+    }
 }

@@ -95,6 +95,11 @@ object SeneSyncReceiver {
                 message = "SeneAdmin aún no está vinculado con SENE VENTAS. " +
                     "Escanea el QR en SENE VENTAS. Los datos pasan solos a SeneAdmin."
             )
+        // Camino inverso (cambio 6): si hay cambios de perfil pendientes
+        // de mandar a SENE VENTAS, se intentan ahora (con freno de 2 h).
+        // Nunca interrumpe la bajada: si algo falla, el paquete queda en
+        // la bandeja y se reintenta en el próximo ciclo.
+        try { flushAdminOutbox(app) } catch (_: Exception) { }
         val pending = SeneSyncApi.fetchPending(installation, SYNC_LIMIT)
         if (!pending.ok) {
             return SyncResult(
@@ -185,5 +190,65 @@ object SeneSyncReceiver {
             ackSent = ack.ok,
             message = message
         )
+    }
+
+    // ---- Camino inverso SeneAdmin -> SENE VENTAS (cambio 6, 2026-12-01) ----
+
+    /**
+     * Guarda el perfil actualizado en la bandeja de salida para mandarlo a
+     * SENE VENTAS (paquete [SYNC] con un evento TR). El PIN nunca viaja.
+     * False si no hay vínculo (no hay a dónde mandarlo) o no se pudo
+     * guardar el paquete. No llama al servidor: el envío lo hace
+     * [flushAdminOutbox].
+     */
+    fun queueProfileUpdate(
+        context: Context,
+        profile: OwnerPayrollStore.Profile,
+        schedule: AttendanceCore.Schedule?
+    ): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.profileEventLine(
+                eventId = eventId, tsMillis = now,
+                employeeId = profile.id, name = profile.name, phone = profile.phone,
+                salaryCents = profile.weeklySalaryCents, payDayName = profile.payDay,
+                dailyHours = profile.hours, workDaysRaw = profile.workDays,
+                createdAtRaw = profile.createdAt, position = profile.puesto,
+                entryHour = schedule?.entryHour, exitHour = schedule?.exitHour,
+                toleranceMin = schedule?.toleranceMin
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Intenta mandar los paquetes de la bandeja de salida a SENE VENTAS.
+     * Solo si hay paquetes pendientes y con freno de 2 h entre intentos
+     * (ahorro: el servidor hoy los rechaza y no se le insiste a cada
+     * rato). Con force=true (al guardar el perfil) se intenta aunque no
+     * hayan pasado las 2 h. Nunca lanza excepciones.
+     */
+    fun flushAdminOutbox(context: Context, force: Boolean = false) {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return
+        val packages = try { SeneSyncStore.readAdminOutbox(app) } catch (_: Exception) { return }
+        if (packages.isEmpty()) return
+        val now = System.currentTimeMillis()
+        if (!force && now - SeneSyncStore.lastAdminUploadAttempt(app) < 2L * 60L * 60L * 1000L) return
+        SeneSyncStore.recordAdminUploadAttempt(app, now)
+        for (pkg in packages) {
+            val sent = try { SeneSyncApi.uploadAdminPackage(installation, pkg) } catch (_: Exception) { false }
+            if (sent) {
+                try { SeneSyncStore.removeAdminPackage(app, pkg) } catch (_: Exception) { }
+            }
+        }
     }
 }

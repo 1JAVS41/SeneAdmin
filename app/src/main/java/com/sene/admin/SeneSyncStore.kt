@@ -57,6 +57,12 @@ object SeneSyncStore {
 
     private const val KEEP_IDS = 1000
     private const val KEEP_LOG = 500
+    /** Tope de la bandeja de salida del camino inverso (paquetes a SENE VENTAS). */
+    private const val KEEP_OUTBOX = 50
+    private const val KEY_ADMIN_OUTBOX = "admin_outbox_packages"
+    private const val KEY_ADMIN_EVENT_SEQ = "admin_event_seq"
+    private const val KEY_ADMIN_BATCH = "admin_batch"
+    private const val KEY_ADMIN_LAST_ATTEMPT = "admin_last_upload_attempt"
     /**
      * Tope propio de las marcas de movimientos de nómina (F-19): no se
      * olvidan con el ACK como los ids (la F-18 las usa de cruce exacto y
@@ -259,5 +265,53 @@ object SeneSyncStore {
     fun appliedIds(c: Context): SeneSyncAppliedIds = object : SeneSyncAppliedIds {
         override fun hasApplied(eventId: String): Boolean = this@SeneSyncStore.hasApplied(c, eventId)
         override fun markApplied(eventId: String): Boolean = this@SeneSyncStore.markApplied(c, eventId)
+    }
+
+    // ---- Camino inverso SeneAdmin -> SENE VENTAS (cambio 6, 2026-12-01) ----
+    //
+    // Bandeja de salida: paquetes [SYNC] con el perfil actualizado, listos
+    // para mandarse al servidor. El servidor hoy los rechaza (exige
+    // FROM=VENTAS), así que quedan guardados y se reintentan con freno
+    // hasta que el servidor acepte el camino inverso.
+
+    /** Guarda un paquete inverso en la bandeja de salida (sin duplicar). */
+    @Synchronized fun enqueueAdminPackage(c: Context, packageText: String): Boolean {
+        if (packageText.isBlank()) return false
+        val list = readList(c, KEY_ADMIN_OUTBOX)
+        if (packageText in list) return true
+        list.add(packageText)
+        return writeList(c, KEY_ADMIN_OUTBOX, list.takeLast(KEEP_OUTBOX))
+    }
+
+    /** Paquetes inversos pendientes de envío, en orden. */
+    @Synchronized fun readAdminOutbox(c: Context): List<String> = readList(c, KEY_ADMIN_OUTBOX)
+
+    /** Quita un paquete de la bandeja (ya se mandó). */
+    @Synchronized fun removeAdminPackage(c: Context, packageText: String): Boolean {
+        val list = readList(c, KEY_ADMIN_OUTBOX)
+        if (packageText !in list) return true
+        return writeList(c, KEY_ADMIN_OUTBOX, list - packageText)
+    }
+
+    /** Siguiente secuencia de evento inverso (persistente). */
+    @Synchronized fun nextAdminEventSeq(c: Context): Long {
+        val n = prefs(c).getLong(KEY_ADMIN_EVENT_SEQ, 0L) + 1
+        prefs(c).edit().putLong(KEY_ADMIN_EVENT_SEQ, n).apply()
+        return n
+    }
+
+    /** Siguiente número de paquete inverso (persistente, 1, 2, 3...). */
+    @Synchronized fun nextAdminBatch(c: Context): Long {
+        val n = prefs(c).getLong(KEY_ADMIN_BATCH, 0L) + 1
+        prefs(c).edit().putLong(KEY_ADMIN_BATCH, n).apply()
+        return n
+    }
+
+    /** Último intento de envío del camino inverso (freno: como mucho una vez cada 2 h). */
+    fun lastAdminUploadAttempt(c: Context): Long =
+        prefs(c).getLong(KEY_ADMIN_LAST_ATTEMPT, 0L)
+
+    fun recordAdminUploadAttempt(c: Context, atMillis: Long) {
+        prefs(c).edit().putLong(KEY_ADMIN_LAST_ATTEMPT, atMillis).apply()
     }
 }
