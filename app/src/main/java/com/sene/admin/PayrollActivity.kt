@@ -292,10 +292,51 @@ class PayrollActivity : Activity() {
                     setOnClickListener {
                         AlertDialog.Builder(this@PayrollActivity)
                             .setTitle("AUTORIZAR $kind")
-                            .setMessage("La autorización se enviará al servidor. El descuento de nómina y, en consumos, el movimiento de inventario solo se aplicarán cuando el servidor confirme la decisión.")
+                            .setMessage(if(request.type=="PRESTAMO") "Al autorizar, el dinero se le entrega al trabajador y el préstamo se descuenta en la nómina. Se avisa a SENE VENTAS. Si ya no cabe en la mitad de lo que lleva ganado hasta ahora, queda pendiente. Si la caja no alcanza o todavía no llegó el dato de caja, tampoco se autoriza y queda pendiente. Si la semana del préstamo ya se pagó, tampoco se autoriza hasta el siguiente ciclo y queda pendiente." else if(request.type=="CONSUMO") "Al autorizar, el consumo se descuenta en la nómina y se baja del inventario. Se avisa a SENE VENTAS. Si ya no cabe en la mitad de lo que lleva ganado hasta ahora, queda pendiente. Si la semana del consumo ya se pagó, tampoco se autoriza hasta el siguiente ciclo y queda pendiente. Un consumo es producto, no dinero de caja: la caja no se revisa." else "La autorización se enviará al servidor. El descuento de nómina y, en consumos, el movimiento de inventario solo se aplicarán cuando el servidor confirme la decisión.")
                             .setPositiveButton("CONFIRMAR") { _, _ ->
                                 requireOwnerPin {
-                                    if(OwnerPayrollStore.queueRequestDecision(this@PayrollActivity,request.id,true)) {
+                                    if(request.type=="PRESTAMO"||request.type=="CONSUMO") {
+                                        // Préstamo o consumo por sync: la decisión es local
+                                        // (órdenes del dueño 2026-12-02 00:37 CST préstamo,
+                                        // 2026-12-02 11:09 CST consumo). Al autorizar ya queda
+                                        // descontado (y en consumos se baja del inventario);
+                                        // el aviso a VENTAS sale por la bandeja. En el
+                                        // préstamo VENTAS entrega el dinero al recibirlo
+                                        // (corrección del dueño 2026-12-02 00:48 CST: el
+                                        // dinero no sale de caja al pedirlo, solo al
+                                        // autorizar). El consumo no toca la caja.
+                                        val isLoan=request.type=="PRESTAMO"
+                                        when(OwnerPayrollStore.decideLocalRequest(this@PayrollActivity,request.id,true)) {
+                                            OwnerPayrollStore.LocalRequestDecision.APPROVED -> {
+                                                val queued=if(isLoan) SeneSyncReceiver.queueLoanDecision(this@PayrollActivity,request,true)
+                                                    else SeneSyncReceiver.queueConsumptionDecision(this@PayrollActivity,request,true)
+                                                Thread { try { SeneSyncReceiver.flushAdminOutbox(this@PayrollActivity, force=true) } catch (_: Exception) { } }.start()
+                                                val okMsg=if(isLoan) "Préstamo autorizado. El dinero se entrega ahora y ya se descuenta en la nómina. Se avisó a SENE VENTAS."
+                                                    else "Consumo autorizado. Ya se descuenta en la nómina y se baja del inventario. Se avisó a SENE VENTAS."
+                                                val pendingMsg=if(isLoan) "Préstamo autorizado y descontado en la nómina. El dinero sale de caja cuando SENE VENTAS reciba el aviso; se reintentará solo."
+                                                    else "Consumo autorizado y descontado en la nómina. No se pudo avisar a SENE VENTAS todavía; se reintentará solo."
+                                                Toast.makeText(this@PayrollActivity,if(queued) okMsg else pendingMsg,Toast.LENGTH_LONG).show()
+                                            }
+                                            OwnerPayrollStore.LocalRequestDecision.CAP_EXCEEDED ->
+                                                Toast.makeText(this@PayrollActivity,"No cabe en la mitad de lo que lleva ganado hasta ahora. Queda pendiente: se puede autorizar después.",Toast.LENGTH_LONG).show()
+                                            OwnerPayrollStore.LocalRequestDecision.CASH_SHORT -> {
+                                                // Caja insuficiente (decisión del dueño 2026-12-02
+                                                // 00:56 CST): no se autoriza y queda PENDIENTE.
+                                                // Se muestra el saldo guardado y de cuándo es,
+                                                // para que el patrón sepa cuánto falta. Solo
+                                                // pasa en préstamos: un consumo no revisa la caja.
+                                                val cash=OwnerPayrollStore.lastCashBalance(this@PayrollActivity)
+                                                val detail=if(cash!=null)" En caja hay ${OwnerPayrollStore.money(cash.cents)} (dato del ${SeneSyncProtocol.dateTimeOf(cash.tsMillis)})." else ""
+                                                Toast.makeText(this@PayrollActivity,"La caja no alcanza para este préstamo.$detail No se puede autorizar hasta que haya caja. Queda pendiente.",Toast.LENGTH_LONG).show()
+                                            }
+                                            OwnerPayrollStore.LocalRequestDecision.CASH_UNKNOWN ->
+                                                Toast.makeText(this@PayrollActivity,"Todavía no llegó el dato de caja de SENE VENTAS. No se puede autorizar todavía. Queda pendiente.",Toast.LENGTH_LONG).show()
+                                            OwnerPayrollStore.LocalRequestDecision.WEEK_PAID ->
+                                                Toast.makeText(this@PayrollActivity,if(isLoan) "La semana de este préstamo ya se pagó. No se puede autorizar hasta el siguiente ciclo. Queda pendiente." else "La semana de este consumo ya se pagó. No se puede autorizar hasta el siguiente ciclo. Queda pendiente.",Toast.LENGTH_LONG).show()
+                                            else ->
+                                                Toast.makeText(this@PayrollActivity,"No se pudo autorizar. Inténtalo de nuevo.",Toast.LENGTH_LONG).show()
+                                        }
+                                    } else if(OwnerPayrollStore.queueRequestDecision(this@PayrollActivity,request.id,true)) {
                                         Toast.makeText(this@PayrollActivity,"Autorización guardada. Se enviará al servidor en unos segundos, junto con otras decisiones pendientes.",Toast.LENGTH_LONG).show()
                                         scheduleDecisionSync()
                                     }
@@ -311,7 +352,28 @@ class PayrollActivity : Activity() {
                         AlertDialog.Builder(this@PayrollActivity).setTitle("RECHAZAR $kind").setView(reason)
                             .setPositiveButton("CONFIRMAR") { _, _ ->
                                 requireOwnerPin {
-                                    if(OwnerPayrollStore.queueRequestDecision(this@PayrollActivity,request.id,false,reason.text.toString())) {
+                                    if(request.type=="PRESTAMO"||request.type=="CONSUMO") {
+                                        // Préstamo o consumo por sync: el rechazo es local y
+                                        // no descuenta nada (órdenes del dueño 2026-12-02
+                                        // 00:37 CST préstamo, 2026-12-02 11:09 CST consumo).
+                                        // En un consumo tampoco se baja nada del inventario.
+                                        // El aviso a VENTAS sale por la bandeja de salida.
+                                        val isLoan=request.type=="PRESTAMO"
+                                        when(OwnerPayrollStore.decideLocalRequest(this@PayrollActivity,request.id,false,reason.text.toString())) {
+                                            OwnerPayrollStore.LocalRequestDecision.REJECTED -> {
+                                                val queued=if(isLoan) SeneSyncReceiver.queueLoanDecision(this@PayrollActivity,request,false,reason.text.toString())
+                                                    else SeneSyncReceiver.queueConsumptionDecision(this@PayrollActivity,request,false,reason.text.toString())
+                                                Thread { try { SeneSyncReceiver.flushAdminOutbox(this@PayrollActivity, force=true) } catch (_: Exception) { } }.start()
+                                                val okMsg=if(isLoan) "Préstamo rechazado. No sale dinero de caja ni se descuenta nada. Se avisó a SENE VENTAS."
+                                                    else "Consumo rechazado. No se descuenta nada ni se baja del inventario. Se avisó a SENE VENTAS."
+                                                val pendingMsg=if(isLoan) "Préstamo rechazado. No sale dinero de caja ni se descuenta nada. No se pudo avisar a SENE VENTAS todavía; se reintentará solo."
+                                                    else "Consumo rechazado. No se descuenta nada ni se baja del inventario. No se pudo avisar a SENE VENTAS todavía; se reintentará solo."
+                                                Toast.makeText(this@PayrollActivity,if(queued) okMsg else pendingMsg,Toast.LENGTH_LONG).show()
+                                            }
+                                            else ->
+                                                Toast.makeText(this@PayrollActivity,"No se pudo rechazar. Inténtalo de nuevo.",Toast.LENGTH_LONG).show()
+                                        }
+                                    } else if(OwnerPayrollStore.queueRequestDecision(this@PayrollActivity,request.id,false,reason.text.toString())) {
                                         Toast.makeText(this@PayrollActivity,"Rechazo guardado. Se enviará al servidor en unos segundos, junto con otras decisiones pendientes.",Toast.LENGTH_LONG).show()
                                         scheduleDecisionSync()
                                     }

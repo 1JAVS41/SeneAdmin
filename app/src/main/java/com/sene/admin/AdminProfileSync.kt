@@ -42,6 +42,24 @@ import javax.crypto.spec.PBEKeySpec
  * bandeja de salida local y se reintenta con freno (como mucho una vez
  * cada 2 h y una vez al guardar el perfil).
  *
+ * Decisión de préstamo (orden del dueño 2026-12-02 00:37 CST): cuando
+ * el patrón autoriza o rechaza un préstamo, la decisión viaja a VENTAS
+ * como un PR con R=S/R=N (loanDecisionEventLine). Es el mismo tipo PR
+ * de la solicitud, reutilizado para la vuelta: lo que lo distingue es
+ * el campo R. No se crea un tipo de evento nuevo y el servidor ya
+ * acepta PR (precedente VAC/PER dentro del TR, punto 6). Formato exacto
+ * según el diccionario (ventas/docs/DICCIONARIO-SYNC-v1.md, § PR
+ * decisión) y la nota del servidor (server/SIN-CAMBIO-servidor.md),
+ * preparados en paralelo por el lado VENTAS.
+ *
+ * Decisión de consumo (orden del dueño 2026-12-02 11:09 CST, igual que
+ * el préstamo): cuando el patrón autoriza o rechaza un consumo, la
+ * decisión viaja a VENTAS como un CO con R=S/R=N
+ * (consumptionDecisionEventLine). Es el mismo tipo CO de la solicitud,
+ * reutilizado para la vuelta. Sin tipo nuevo y sin cambio en el
+ * servidor: CO ya está en SYNC_EVENT_TYPES (server-sene/worker.js,
+ * verificado 2026-12-02) y el servidor solo revisa ID, T y TS.
+ *
  * Todo en este archivo es Kotlin puro (sin Android) para poder probarlo
  * en JVM sin teléfono.
  */
@@ -218,6 +236,107 @@ object AdminProfileSync {
         sb.append("|EMP=").append(sanitize(employeeId))
         if (vacationPeriods.isNotBlank()) sb.append("|VAC=").append(sanitize(vacationPeriods))
         if (permissionPeriods.isNotBlank()) sb.append("|PER=").append(sanitize(permissionPeriods))
+        return sb.toString()
+    }
+
+    /**
+     * Línea [EC] de un PR que lleva la decisión de un préstamo a SENE
+     * VENTAS (orden del dueño 2026-12-02 00:37 CST). Es el MISMO tipo
+     * PR de la solicitud, reutilizado para la vuelta: lo que lo
+     * distingue es el campo R (R=S autoriza, R=N rechaza). Sin tipo
+     * nuevo y sin cambio en el servidor, que ya acepta PR (precedente
+     * VAC/PER dentro del TR, punto 6). Formato exacto según el
+     * diccionario (ventas/docs/DICCIONARIO-SYNC-v1.md, § PR decisión)
+     * y la nota del servidor (server/SIN-CAMBIO-servidor.md),
+     * preparados en paralelo por el lado VENTAS; este constructor
+     * emite exactamente eso:
+     * [EC] ID=E...|T=PR|TS=...|D=<id del préstamo>|EMP=<trabajador>|R=S
+     * [EC] ID=E...|T=PR|TS=...|D=<id del préstamo>|EMP=<trabajador>|R=N|M=<motivo>
+     *
+     * D es OBLIGATORIO: es el id del préstamo en VENTAS (el mismo D de
+     * la solicitud); VENTAS busca el préstamo por D y sin D rechaza la
+     * decisión (ERROR) y el servidor no la vuelve a mandar. Por eso
+     * quien llama debe pasar el D guardado en la solicitud
+     * (Request.docId) y no mandar nada si viene vacío (lo revisa
+     * SeneSyncReceiver.queueLoanDecision). M es el motivo del patrón
+     * (opcional, sobre todo al rechazar); se muestra al trabajador en
+     * MIS SOLICITUDES. No lleva IMP: VENTAS ya conoce el importe por D.
+     * Tampoco lleva LREF: el enlace es D, no el id del evento.
+     *
+     * La autorización (R=S) es además la señal para que VENTAS entregue
+     * el dinero: el efectivo no sale de caja al pedir el préstamo, sale
+     * solo cuando SeneAdmin autoriza (corrección del dueño 2026-12-02
+     * 00:48 CST); con R=N no sale nada. SeneAdmin no maneja la caja.
+     */
+    fun loanDecisionEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        docId: String,
+        approved: Boolean,
+        reason: String? = null
+    ): String = requestDecisionEventLine(
+        type = "PR", eventId = eventId, tsMillis = tsMillis,
+        employeeId = employeeId, docId = docId, approved = approved, reason = reason
+    )
+
+    /**
+     * Línea [EC] de un CO que lleva la decisión de un consumo a SENE
+     * VENTAS (orden del dueño 2026-12-02 11:09 CST, igual que el
+     * préstamo). Es el MISMO tipo CO de la solicitud, reutilizado para
+     * la vuelta: lo que lo distingue es el campo R (R=S autoriza, R=N
+     * rechaza). Sin tipo nuevo y sin cambio en el servidor, que ya
+     * acepta CO (SYNC_EVENT_TYPES, server-sene/worker.js). Formato:
+     * [EC] ID=E...|T=CO|TS=...|D=<id del consumo>|EMP=<trabajador>|R=S
+     * [EC] ID=E...|T=CO|TS=...|D=<id del consumo>|EMP=<trabajador>|R=N|M=<motivo>
+     *
+     * D es OBLIGATORIO: es el id del consumo en VENTAS (el mismo D de
+     * la solicitud); VENTAS busca el consumo por D y sin D rechaza la
+     * decisión (ERROR) y el servidor no la vuelve a mandar. Por eso
+     * quien llama debe pasar el D guardado en la solicitud
+     * (Request.docId) y no mandar nada si viene vacío (lo revisa
+     * SeneSyncReceiver.queueConsumptionDecision). M es el motivo del
+     * patrón (opcional, sobre todo al rechazar); se muestra al
+     * trabajador en MIS SOLICITUDES. No lleva IMP ni P/Q: VENTAS ya
+     * conoce el consumo por D. Tampoco lleva LREF: el enlace es D,
+     * no el id del evento.
+     *
+     * La autorización (R=S) confirma el consumo en VENTAS (descuento
+     * en nómina y baja de inventario); con R=N el consumo no se
+     * descuenta ni se baja. Un consumo es producto, no dinero de caja:
+     * la decisión no mueve efectivo.
+     */
+    fun consumptionDecisionEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        docId: String,
+        approved: Boolean,
+        reason: String? = null
+    ): String = requestDecisionEventLine(
+        type = "CO", eventId = eventId, tsMillis = tsMillis,
+        employeeId = employeeId, docId = docId, approved = approved, reason = reason
+    )
+
+    /**
+     * Constructor común de la decisión de una solicitud (PR o CO):
+     * mismo tipo de la solicitud, con R=S/R=N y D obligatorio.
+     */
+    private fun requestDecisionEventLine(
+        type: String,
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        docId: String,
+        approved: Boolean,
+        reason: String? = null
+    ): String {
+        val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=").append(type)
+        sb.append("|TS=").append(tsMillis)
+        sb.append("|D=").append(sanitize(docId))
+        sb.append("|EMP=").append(sanitize(employeeId))
+        sb.append("|R=").append(if (approved) "S" else "N")
+        if (!approved && !reason.isNullOrBlank()) sb.append("|M=").append(sanitize(reason))
         return sb.toString()
     }
 

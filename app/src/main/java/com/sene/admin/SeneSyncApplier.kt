@@ -12,10 +12,25 @@ import com.sene.admin.SeneSyncProtocol.SyncPackage
  * - Si un evento falla (inválido o no se pudo guardar), va a ERROR y el
  *   cursor no avanza: el servidor lo vuelve a entregar y se reintenta.
  * - Solo los eventos realmente guardados van en OK del ACK.
- * - Préstamo (PR) y consumo (CO): solo se aplican si caben en la mitad
- *   de lo que el trabajador lleva ganado hasta ahora (tope 50% del
- *   devengado, 2026-12-01). Si no caben, quedan en ERROR, no se guarda
- *   nada (el consumo tampoco baja existencias) y no se confirman.
+ * - Préstamo (PR, orden del dueño 2026-12-02 00:37 CST): ya NO se
+ *   descuenta directo. El aplicador solo lo guarda como solicitud
+ *   pendiente (el backend decide dónde); el descuento llega solo
+ *   cuando el patrón lo autoriza en SeneAdmin. El tope del 50% del
+ *   devengado se revisa al autorizar, no al llegar el evento.
+ * - Consumo (CO, orden del dueño 2026-12-02 11:09 CST): igual que el
+ *   préstamo: ya NO se descuenta directo en nómina ni se baja del
+ *   inventario al llegar. El aplicador solo lo guarda como solicitud
+ *   pendiente (el backend decide dónde); el descuento y la baja de
+ *   existencia llegan solo cuando el patrón lo autoriza en SeneAdmin.
+ *   El tope del 50% del devengado se revisa al autorizar, no al llegar.
+ *   Si el producto no existe en el inventario local, queda en ERROR
+ *   y no se guarda nada.
+ * - Producto eliminado (PE): quita el producto del inventario local.
+ *   Si no existe, no hace nada y el evento se confirma igual.
+ * - Saldo de caja (CAJ, decisión del dueño 2026-12-02 00:56 CST):
+ *   cada evento [EC] que trae CAJ deja anotado el último saldo de
+ *   caja conocido (ver recordCashBalance): no es un efecto del
+ *   evento, solo un dato para revisar antes de autorizar préstamos.
  *
  * Para que esto se pueda probar sin teléfono, los efectos sobre los
  * almacenes viven detrás de [SeneSyncBackend] y los IDs ya aplicados detrás
@@ -81,22 +96,49 @@ interface SeneSyncBackend {
      */
     fun recordAttendanceOut(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, motive: String?): Boolean
 
-    /** PR: guarda el préstamo ligado al trabajador y al documento D. */
+    /**
+     * PR: guarda el préstamo como solicitud pendiente de autorizar
+     * (orden del dueño 2026-12-02 00:37 CST). NO crea ningún descuento
+     * en nómina: el descuento llega solo al autorizar. True si la
+     * solicitud quedó guardada (o ya estaba guardada o decidida).
+     */
     fun recordLoan(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?): Boolean
 
     /** AB: guarda el abono al préstamo D del trabajador. */
     fun recordLoanPayment(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long): Boolean
 
-    /** CO: guarda el consumo ligado al trabajador y al documento D. */
+    /**
+     * CO: guarda el consumo como solicitud pendiente de autorizar
+     * (orden del dueño 2026-12-02 11:09 CST, igual que el préstamo).
+     * NO crea ningún descuento en nómina ni baja la existencia: el
+     * descuento y la baja llegan solo al autorizar. True si la
+     * solicitud quedó guardada (o ya estaba guardada o decidida).
+     */
     fun recordConsumption(event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long): Boolean
 
     /**
-     * Tope 50% de préstamos y consumos (2026-12-01): true si el trabajador
-     * puede tomar `amountCents` en préstamo o consumo a la fecha del
-     * evento (día "yyyy-MM-dd"): cabe en la mitad de lo que lleva ganado
-     * hasta ahora menos lo ya tomado en el periodo. Por defecto true: los
-     * backends que no conocen la nómina no bloquean nada; el backend real
-     * de Android lo cumple consultando OwnerPayrollStore.
+     * Saldo de caja (campo CAJ, decisión del dueño 2026-12-02 00:56
+     * CST): VENTAS manda el saldo de caja en cada evento [EC] cuando
+     * hay turno abierto. El aplicador lo pasa aquí en cada evento que
+     * lo trae, para que el backend recuerde el último saldo conocido
+     * y la pantalla de autorización pueda revisar si la caja alcanza
+     * antes de autorizar un préstamo. Por defecto no hace nada: los
+     * backends que no conocen la caja no bloquean nada; el backend
+     * real de Android lo guarda en SeneSyncStore (solo si el TS del
+     * evento es más nuevo que el guardado). Nunca debe fallar el
+     * evento: el saldo es un dato para avisar, no parte del evento.
+     */
+    fun recordCashBalance(balanceCents: Long, tsMillis: Long): Boolean = true
+
+    /**
+     * Tope 50% (2026-12-01): true si el trabajador puede tomar
+     * `amountCents` a la fecha dada (día "yyyy-MM-dd"): cabe en la mitad
+     * de lo que lleva ganado hasta ahora menos lo ya tomado en el
+     * periodo. Se usa al autorizar un préstamo (PR) o un consumo (CO):
+     * una solicitud pendiente no quita tope hasta que se autoriza.
+     * El aplicador ya no lo consulta al llegar el evento. Por defecto
+     * true: los backends que no conocen la nómina no bloquean nada; el
+     * backend real de Android lo cumple consultando OwnerPayrollStore.
      */
     fun canTakeLoanOrConsumption(employeeId: String, amountCents: Long, eventDate: String): Boolean = true
 
@@ -167,7 +209,7 @@ object SeneSyncApplier {
                 if (firstError == null) {
                     val problem = SeneSyncProtocol.validate(event)
                     firstError = if (problem != null) "${plainTypeName(event.type)}: $problem"
-                        else capProblem(event, backend) ?: "${plainTypeName(event.type)}: no se pudo guardar."
+                        else "${plainTypeName(event.type)}: no se pudo guardar."
                 }
             }
         }
@@ -195,27 +237,25 @@ object SeneSyncApplier {
         else -> "Evento"
     }
 
-    /**
-     * Motivo sencillo cuando un PR/CO se rechaza por el tope del 50% de lo
-     * ganado. Null si el rechazo fue por otra cosa (entonces el mensaje es
-     * el genérico "no se pudo guardar").
-     */
-    private fun capProblem(event: SyncEvent, backend: SeneSyncBackend): String? {
-        if (event.type != "PR" && event.type != "CO") return null
-        val amount = event.money("IMP") ?: return null
-        val employeeId = event.field("EMP") ?: return null
-        return try {
-            if (backend.canTakeLoanOrConsumption(employeeId, amount, SeneSyncProtocol.dayOf(event.tsMillis))) null
-            else "${plainTypeName(event.type)}: supera la mitad de lo que lleva ganado hasta ahora."
-        } catch (_: Exception) {
-            null
-        }
-    }
-
     /** Valida y aplica un solo evento. False si no se pudo guardar. */
     fun applyOne(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val problem = SeneSyncProtocol.validate(event)
         if (problem != null) return false
+        // Saldo de caja (CAJ, decisión del dueño 2026-12-02 00:56 CST):
+        // VENTAS lo manda en cada evento [EC] solo cuando hay turno
+        // abierto; sin turno abierto no viene el campo y no se toca lo
+        // guardado. Se anota antes de aplicar el evento y aunque el
+        // evento luego falle: el saldo es el último dato de caja que
+        // mandó VENTAS, y un reintento no lo pisa (el backend solo
+        // guarda si el TS es más nuevo). Si el saldo no se pudo
+        // guardar, el evento sigue su camino: el saldo es un aviso,
+        // no parte del evento, y nunca debe dejarlo en ERROR.
+        event.money("CAJ")?.let { balance ->
+            try {
+                backend.recordCashBalance(balance, event.tsMillis)
+            } catch (_: Exception) {
+            }
+        }
         return try {
             when (event.type) {
                 "V" -> applySale(event, backend)
@@ -327,24 +367,38 @@ object SeneSyncApplier {
     }
 
     /**
-     * PR: guarda el préstamo solo si cabe en la mitad de lo que el
-     * trabajador lleva ganado hasta ahora. Si no cabe, queda en ERROR y
-     * no se guarda nada (igual que un consumo de producto desconocido).
+     * PR (orden del dueño 2026-12-02 00:37 CST): el préstamo NO se
+     * descuenta al llegar. Solo se guarda como solicitud pendiente para
+     * que el patrón lo autorice o lo rechace; el backend (recordLoan)
+     * decide dónde guardarla y no crea ningún descuento. Sin revisión
+     * del tope aquí: el tope del 50% se revisa al autorizar, con lo
+     * ganado hasta ese momento. El evento se confirma (OK) cuando la
+     * solicitud quedó guardada: el servidor no lo vuelve a mandar.
+     * Si no se pudo guardar la solicitud, queda en ERROR y se reintenta.
+     * El dinero no sale de caja al pedirlo: lo entrega VENTAS solo
+     * cuando recibe la autorización (corrección del dueño 2026-12-02
+     * 00:48 CST); si se rechaza, no sale nada. SeneAdmin no toca la caja.
      */
     private fun applyLoan(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val amount = event.money("IMP") ?: return false
         val employeeId = event.field("EMP") ?: return false
-        if (!backend.canTakeLoanOrConsumption(employeeId, amount, SeneSyncProtocol.dayOf(event.tsMillis))) return false
         return backend.recordLoan(event, employeeId, event.field("D"), amount, event.field("M"))
     }
 
     /**
-     * CO: baja la existencia del producto consumido y guarda el consumo
-     * ligado al trabajador. Si el producto no existe, el evento queda en
-     * ERROR (no se registra un consumo sin producto). Si el consumo no
-     * cabe en la mitad de lo que lleva ganado, también queda en ERROR y
-     * la existencia NO se baja: la revisión del tope va antes de tocar
-     * el inventario.
+     * CO (orden del dueño 2026-12-02 11:09 CST, igual que el préstamo):
+     * el consumo NO se descuenta al llegar ni se baja la existencia.
+     * Solo se guarda como solicitud pendiente para que el patrón lo
+     * autorice o lo rechace; el backend (recordConsumption) decide
+     * dónde guardarla. Sin revisión del tope aquí: el tope del 50% se
+     * revisa al autorizar, con lo ganado hasta ese momento. Al
+     * autorizar se crea el descuento y se baja la existencia del
+     * producto; al rechazar no se descuenta nada ni se baja nada. El
+     * evento se confirma (OK) cuando la solicitud quedó guardada: el
+     * servidor no lo vuelve a mandar. Si no se pudo guardar la
+     * solicitud, queda en ERROR y se reintenta. Si el producto no
+     * existe en el inventario local, también queda en ERROR: no se
+     * guarda un consumo sin producto.
      */
     private fun applyConsumption(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val code = event.field("P") ?: return false
@@ -352,8 +406,6 @@ object SeneSyncApplier {
         val amount = event.money("IMP") ?: return false
         if (!backend.productExists(code)) return false
         val employeeId = event.field("EMP") ?: return false
-        if (!backend.canTakeLoanOrConsumption(employeeId, amount, SeneSyncProtocol.dayOf(event.tsMillis))) return false
-        if (!backend.adjustStock(code, -qty, event.id)) return false
         return backend.recordConsumption(
             event, event.field("EMP")!!, event.field("D"), code, qty, amount
         )

@@ -492,7 +492,11 @@ object OwnerPayrollStore {
         val id:String,val profileId:String,val type:String,val date:String,val description:String,
         val amountCents:Long,val productCode:String="",val quantity:Int=0,val status:String="PENDING",
         val decidedBy:String="",val decidedAt:Long=0L,val rejectionReason:String="",
-        val ownerDecision:String="",val ownerDecisionReason:String=""
+        val ownerDecision:String="",val ownerDecisionReason:String="",
+        // Id del préstamo en VENTAS (campo D del evento PR). Lo necesita la
+        // decisión de vuelta: VENTAS busca el préstamo por D (sin D la
+        // rechaza). Vacío en solicitudes viejas o del servidor.
+        val docId:String=""
     )
     private const val REQUESTS="server_payroll_requests"
 
@@ -540,13 +544,15 @@ object OwnerPayrollStore {
         return Request(id,profileId,o.optString("type"),o.optString("date"),o.optString("description"),
             o.optLong("amountCents").coerceAtLeast(0L),o.optString("productCode"),o.optInt("quantity").coerceAtLeast(0),
             o.optString("status","PENDING"),o.optString("decidedBy"),o.optLong("decidedAt"),
-            o.optString("rejectionReason"),o.optString("ownerDecision"),o.optString("ownerDecisionReason"))
+            o.optString("rejectionReason"),o.optString("ownerDecision"),o.optString("ownerDecisionReason"),
+            o.optString("docId"))
     }
     private fun requestJson(r:Request)=JSONObject().put("id",r.id).put("profileId",r.profileId)
         .put("type",r.type).put("date",r.date).put("description",r.description).put("amountCents",r.amountCents)
         .put("productCode",r.productCode).put("quantity",r.quantity).put("status",r.status)
         .put("decidedBy",r.decidedBy).put("decidedAt",r.decidedAt).put("rejectionReason",r.rejectionReason)
         .put("ownerDecision",r.ownerDecision).put("ownerDecisionReason",r.ownerDecisionReason)
+        .put("docId",r.docId)
 
     fun requests(c:Context,profileId:String?=null):List<Request> {
         cleanupExpiredPayrollCycles(c)
@@ -576,6 +582,283 @@ object OwnerPayrollStore {
         return saveArray(c,REQUESTS,a)
     }
     fun decisionsPendingSync(c:Context):List<Request> = requests(c).filter{it.status in setOf("PENDING","APPROVED","REJECTED")&&it.ownerDecision.isNotBlank()}
+
+    // ---- Préstamos por sync ([EC] PR) con autorización del patrón ----
+    // Orden del dueño 2026-12-02 00:37 CST: el préstamo que llega por
+    // sync ya NO se descuenta directo. Queda como solicitud PENDING y
+    // solo se descuenta cuando el patrón lo autoriza; al rechazarlo no
+    // se descuenta nada. La decisión es local (el patrón decide en este
+    // teléfono, con su PIN): no espera confirmación del servidor. El
+    // servidor solo recibe el aviso para SENE VENTAS por el camino
+    // inverso (PR con R=S/R=N, SeneSyncReceiver.queueLoanDecision).
+    // El canal viejo del servidor (AdminPayrollRequestSync, ruta
+    // /admin/payroll/requests/sync, muerta) NO se toca: queda para las
+    // solicitudes que algún día lleguen del servidor, si llegan.
+
+    /** Resultado de decidir una solicitud en este teléfono (préstamo o consumo). */
+    enum class LocalRequestDecision {
+        /** Se autorizó: el descuento ya quedó en la nómina. */
+        APPROVED,
+        /** Se rechazó: no se descuenta nada. */
+        REJECTED,
+        /** No cabe en la mitad de lo ganado hasta ahora: sigue pendiente. */
+        CAP_EXCEEDED,
+        /**
+         * La caja no alcanza para el préstamo (decisión del dueño
+         * 2026-12-02 00:56 CST): sigue pendiente, no se autoriza.
+         */
+        CASH_SHORT,
+        /**
+         * Todavía no llegó ningún dato de caja de SENE VENTAS: no se
+         * puede autorizar todavía, sigue pendiente.
+         */
+        CASH_UNKNOWN,
+        /**
+         * La semana de esta solicitud ya se pagó y todavía estamos en
+         * esa misma semana (decisión del dueño 2026-12-02 01:49 CST:
+         * "No permite hasta el siguiente ciclo"): no se autoriza y
+         * sigue pendiente. En el ciclo siguiente sí se puede autorizar
+         * (ver [RequestWeekPaidStatus]).
+         */
+        WEEK_PAID,
+        /** Ya no estaba pendiente (ya se decidió antes). */
+        NOT_PENDING,
+        /** No existe esa solicitud. */
+        NOT_FOUND,
+        /** No se pudo guardar el descuento: sigue pendiente. */
+        FAILED
+    }
+
+    /**
+     * Último saldo de caja que mandó SENE VENTAS (campo CAJ de los
+     * eventos [EC], decisión del dueño 2026-12-02 00:56 CST), o null
+     * si todavía no llegó ninguno. SeneAdmin no tiene almacén de caja:
+     * esto solo recuerda el último dato que llegó, con la fecha/hora
+     * del evento que lo trajo. Lo usa la pantalla al autorizar y al
+     * avisar por qué no se puede autorizar.
+     */
+    fun lastCashBalance(c:Context):SeneSyncStore.CashBalance? {
+        return try {
+            SeneSyncStore.lastCashBalance(c)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Guarda un préstamo que llegó por sync ([EC] PR) como solicitud
+     * pendiente de autorizar. El id de la solicitud es el id del evento:
+     * si el servidor lo vuelve a mandar, no se duplica. False si el
+     * trabajador no existe o se dio de baja, si el monto no es válido,
+     * si la fecha no es válida o si no se pudo guardar: el evento queda
+     * en ERROR y se reintenta. Una solicitud ya autorizada o rechazada
+     * no se toca (upsertServerRequest la conserva).
+     */
+    @Synchronized fun createLoanRequestFromSync(c:Context,eventId:String,profileId:String,date:String,amountCents:Long,description:String,docId:String=""):Boolean {
+        if(eventId.isBlank()||profileId.isBlank()||amountCents<=0L)return false
+        if(profile(c,profileId)==null||isDeletedProfile(c,profileId))return false
+        if(isoDate(date).length!=10)return false
+        // D es el id del préstamo en VENTAS (campo D del evento PR). Sin él
+        // no se puede avisar la decisión a VENTAS (la rechaza por falta de
+        // D), así que se guarda desde el primer momento.
+        return upsertServerRequest(c,Request(eventId,profileId,"PRESTAMO",isoDate(date),description,amountCents,docId=docId))
+    }
+
+    /**
+     * Guarda un consumo que llegó por sync ([EC] CO) como solicitud
+     * pendiente de autorizar (orden del dueño 2026-12-02 11:09 CST,
+     * igual que el préstamo). El id de la solicitud es el id del
+     * evento: si el servidor lo vuelve a mandar, no se duplica. El
+     * código del producto y la cantidad se guardan en la solicitud:
+     * al autorizar, con ellos se baja la existencia. False si el
+     * trabajador no existe o se dio de baja, si el monto no es válido,
+     * si la fecha no es válida, si no trae producto o cantidad, o si
+     * no se pudo guardar: el evento queda en ERROR y se reintenta.
+     * Una solicitud ya autorizada o rechazada no se toca
+     * (upsertServerRequest la conserva).
+     */
+    @Synchronized fun createConsumptionRequestFromSync(c:Context,eventId:String,profileId:String,date:String,amountCents:Long,description:String,docId:String="",productCode:String="",quantity:Int=0):Boolean {
+        if(eventId.isBlank()||profileId.isBlank()||amountCents<=0L)return false
+        if(profile(c,profileId)==null||isDeletedProfile(c,profileId))return false
+        if(isoDate(date).length!=10)return false
+        if(productCode.isBlank()||quantity<=0)return false
+        // D es el id del consumo en VENTAS (campo D del evento CO). Sin él
+        // no se puede avisar la decisión a VENTAS (la rechaza por falta de
+        // D), así que se guarda desde el primer momento.
+        return upsertServerRequest(c,Request(eventId,profileId,"CONSUMO",isoDate(date),description,amountCents,productCode=productCode,quantity=quantity,docId=docId))
+    }
+
+    /**
+     * Crea el descuento de una solicitud autorizada en local (préstamo
+     * o consumo). No usa finishApprovedRequest: ese busca por contenido
+     * un descuento que ya exista por sync (cruce F-18 entre dos vías),
+     * y aquí la solicitud solo llegó por una vía; buscar por contenido
+     * podría enlazar el descuento viejo de otra solicitud igual (mismo
+     * trabajador, monto, fecha y motivo) y la nueva quedaría sin
+     * descontar. El descuento se crea con el id de la solicitud, así
+     * que un reintento o la otra vía lo encuentran por id exacto y no
+     * lo duplican. En un consumo, primero se baja la existencia del
+     * producto (applyApprovedConsumption, idempotente por id de la
+     * solicitud); en un préstamo no hace nada.
+     */
+    private fun finishLocalApproval(c:Context,r:Request):Boolean {
+        if(!SharedInventoryManager.applyApprovedConsumption(c,r))return false
+        val movementType=if(r.type=="PRESTAMO")"PRESTAMO" else "CONSUMO"
+        if(!entries(c,r.profileId).any{it.id==r.id}) {
+            if(!addEntryWithId(c,r.id,r.profileId,movementType,r.amountCents,r.description,r.date))return false
+        }
+        return recordApprovedMovement(c,r)
+    }
+
+    /**
+     * En qué quedó la semana de una solicitud: si ya se pagó o no.
+     * Lógica pura (sin teléfono), para poder probarla sin Context.
+     */
+    enum class RequestWeekPaidStatus {
+        /** La semana de la solicitud no se ha pagado todavía. */
+        NOT_PAID,
+        /**
+         * La semana ya se pagó y hoy todavía es esa misma semana: no
+         * se puede autorizar hasta el siguiente ciclo.
+         */
+        PAID_CURRENT_WEEK,
+        /**
+         * La semana ya se pagó pero hoy ya es el ciclo siguiente: sí
+         * se puede autorizar, en el ciclo de hoy.
+         */
+        PAID_EARLIER_WEEK
+    }
+
+    /**
+     * ¿Ya se pagó la semana de una solicitud? Lógica pura (sin teléfono).
+     *
+     * Cómo se sabe que la semana ya se pagó (sin inventar nada): la
+     * nómina de cada semana queda guardada con `period` = fecha del
+     * día de pago de esa semana y `status` = "PAGADA" (solo lo pone
+     * [markPaid] al pagar, y solo en día de pago). La fecha de la
+     * solicitud dice a qué semana pertenece ([periodForDate] busca el
+     * siguiente día de pago). Si hay una nómina PAGADA con ese
+     * `period`, la semana ya se pagó. Es la misma comprobación que ya
+     * usan [importAttendance], [importEarlyExit] e
+     * [importPayrollRequests] para no meter descuentos en una semana
+     * pagada; aquí solo se reutiliza al autorizar.
+     *
+     * Por qué se distingue la semana de hoy: la fecha de la solicitud no
+     * cambia nunca. Si se bloqueara siempre que su semana esté
+     * pagada, la solicitud quedaría bloqueada para siempre y nunca se
+     * podría autorizar en el siguiente ciclo, como ordenó el dueño.
+     * Por eso solo se bloquea mientras hoy siga siendo esa misma
+     * semana; en el ciclo siguiente el resultado es PAID_EARLIER_WEEK
+     * y autorizar sí vale, en el ciclo de hoy.
+     *
+     * @param paidPeriods los `period` de las nóminas PAGADA de este
+     * trabajador (solo sus nóminas, nunca las de otro).
+     * @param requestDate fecha de la solicitud ("yyyy-MM-dd").
+     * @param payDay día de pago como número de Calendar (7 = sábado).
+     * @param today fecha de hoy ("yyyy-MM-dd").
+     */
+    fun requestWeekPaidStatus(paidPeriods: List<String>, requestDate: String, payDay: Int, today: String): RequestWeekPaidStatus {
+        val requestWeek = periodForDate(requestDate, payDay)
+        if (requestWeek.isBlank() || requestWeek !in paidPeriods) return RequestWeekPaidStatus.NOT_PAID
+        val currentWeek = periodForDate(today, payDay)
+        // Hoy en la misma semana que la solicitud (o fecha de hoy
+        // inválida, o solicitud con fecha futura): no se autoriza. Solo
+        // cuando hoy ya es una semana posterior vale autorizar.
+        return if (currentWeek.isBlank() || currentWeek <= requestWeek) RequestWeekPaidStatus.PAID_CURRENT_WEEK
+            else RequestWeekPaidStatus.PAID_EARLIER_WEEK
+    }
+
+    /**
+     * Decide una solicitud pendiente en este teléfono (el patrón ya puso
+     * su PIN en la pantalla): un préstamo o un consumo. Al autorizar:
+     * PRIMERO se revisa si la semana de la solicitud ya se pagó
+     * (decisión del dueño 2026-12-02 01:49 CST: "No permite hasta el
+     * siguiente ciclo"): si ya se pagó y todavía estamos en esa semana,
+     * NO se autoriza y queda PENDING; si ya estamos en el ciclo
+     * siguiente, sí se puede autorizar, con el descuento en la nómina
+     * de este ciclo (fecha de hoy) y el tope del 50% de este ciclo.
+     * Después, SOLO EN UN PRÉSTAMO, se revisa la CAJA con el último
+     * saldo que mandó SENE VENTAS (decisión del dueño 2026-12-02
+     * 00:56 CST): si no hay dato de caja todavía, o el saldo no
+     * alcanza para el préstamo, NO se autoriza y queda PENDING (no se
+     * crea descuento y no se manda nada a VENTAS). Un consumo es
+     * producto, no dinero de caja: al autorizarlo NO se revisa la caja
+     * (orden del dueño 2026-12-02 11:09 CST). Después se revisa el
+     * tope del 50% con lo ganado hasta AHORA (no con lo ganado cuando
+     * llegó la solicitud); si cabe, se crea el descuento en la nómina
+     * (y en un consumo se baja la existencia del producto) y la
+     * solicitud queda APPROVED. Si no cabe, queda PENDING y el patrón
+     * puede autorizarla después, cuando el trabajador haya ganado más
+     * o cuando haya caja. Al rechazar: no se crea ningún descuento (ni
+     * se baja nada) y queda REJECTED con el motivo. El aviso a SENE
+     * VENTAS (PR o CO con R=S/R=N) lo manda aparte quien llama, por
+     * la bandeja de salida; esta función solo decide en local.
+     * Vale para PRESTAMO y CONSUMO. Una solicitud de otro tipo, o que
+     * llegue por el canal viejo del servidor, sigue por ese canal
+     * (queueRequestDecision).
+     */
+    @Synchronized fun decideLocalRequest(c:Context,id:String,approve:Boolean,reason:String=""):LocalRequestDecision {
+        if(id.isBlank())return LocalRequestDecision.NOT_FOUND
+        val a=array(c,REQUESTS)
+        val index=(0 until a.length()).firstOrNull{a.optJSONObject(it)?.optString("id")==id}?:return LocalRequestDecision.NOT_FOUND
+        val old=decodeRequest(a.optJSONObject(index)!!)?:return LocalRequestDecision.NOT_FOUND
+        if(old.status!="PENDING"||old.type !in setOf("PRESTAMO","CONSUMO"))return LocalRequestDecision.NOT_PENDING
+        val now=System.currentTimeMillis()
+        if(approve) {
+            // Semana ya pagada, antes que nada (decisión del dueño
+            // 2026-12-02 01:49 CST: "No permite hasta el siguiente
+            // ciclo"): si la semana de la solicitud ya se pagó y todavía
+            // estamos en esa misma semana, NO se autoriza y queda
+            // PENDING. Si ya estamos en el ciclo siguiente, sí se puede
+            // autorizar: el descuento se crea con la fecha de hoy y el
+            // tope se revisa con el ciclo de hoy (sin arrastre de la
+            // semana cerrada). La fecha de la solicitud no se toca: sigue
+            // en la solicitud tal cual.
+            val today=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
+            val weekProfile=profile(c,old.profileId)
+            val paidPeriods=payrolls(c,old.profileId).filter{it.status=="PAGADA"}.map{it.period}
+            val weekStatus=if(weekProfile==null)RequestWeekPaidStatus.NOT_PAID
+                else requestWeekPaidStatus(paidPeriods,old.date,payDayNumber(weekProfile.payDay),today)
+            if(weekStatus==RequestWeekPaidStatus.PAID_CURRENT_WEEK)return LocalRequestDecision.WEEK_PAID
+            // Fecha efectiva del descuento: hoy cuando la semana de la
+            // solicitud ya se pagó y estamos en el ciclo siguiente, para
+            // que el descuento caiga en la nómina de este ciclo (con la
+            // fecha vieja no caería en ninguna nómina: la nómina solo
+            // toma movimientos de su propia semana). Si no, la fecha
+            // de la solicitud, como antes.
+            val effectiveDate=if(weekStatus==RequestWeekPaidStatus.PAID_EARLIER_WEEK)today else old.date
+            // Caja SOLO en préstamos (decisión del dueño 2026-12-02
+            // 00:56 CST, corrige la de las 00:54 CST de
+            // aprobado-sin-entregar): el dinero sale de caja al
+            // autorizar, así que si la caja no alcanza no se autoriza y
+            // el préstamo queda PENDIENTE. El saldo es el último que
+            // mandó VENTAS (campo CAJ); si nunca llegó ninguno, tampoco
+            // se autoriza. Un consumo NO revisa la caja: es producto,
+            // no dinero (orden del dueño 2026-12-02 11:09 CST).
+            if(old.type=="PRESTAMO") {
+                val cash=lastCashBalance(c)
+                if(cash==null)return LocalRequestDecision.CASH_UNKNOWN
+                if(cash.cents<old.amountCents)return LocalRequestDecision.CASH_SHORT
+            }
+            // Tope del 50% al autorizar (2026-12-01, movido aquí el
+            // 2026-12-02): lo ya tomado son solo descuentos reales; una
+            // solicitud pendiente no quita tope hasta que se autoriza.
+            if(!canTakeLoanOrConsumptionNow(c,old.profileId,old.amountCents,effectiveDate))return LocalRequestDecision.CAP_EXCEEDED
+            if(!finishLocalApproval(c,old.copy(date=effectiveDate)))return LocalRequestDecision.FAILED
+            // El descuento ya existe: la marca del cruce F-18 evita que
+            // otra vía (servidor o reintento) lo vuelva a crear.
+            SeneSyncStore.markPayrollMove(c,old.id)
+            val updated=old.copy(status="APPROVED",decidedBy="Patrón",decidedAt=now)
+            a.put(index,requestJson(updated))
+            if(!saveArray(c,REQUESTS,a))return LocalRequestDecision.FAILED
+            return LocalRequestDecision.APPROVED
+        }
+        val updated=old.copy(status="REJECTED",decidedBy="Patrón",decidedAt=now,rejectionReason=reason.trim())
+        a.put(index,requestJson(updated))
+        if(!saveArray(c,REQUESTS,a))return LocalRequestDecision.FAILED
+        return LocalRequestDecision.REJECTED
+    }
+
 
     // F-18: cruce entre las dos vías de préstamos/consumos. El mismo préstamo
     // puede llegar por sync ([EC] PR/CO, descuento directo) y como solicitud

@@ -24,11 +24,29 @@ import org.json.JSONObject
  *   panel, retardos, faltas y nómina leen de ahí. El log provisional de
  *   SeneSyncStore solo queda como rastro crudo y se migra una sola vez
  *   a attendance_days la primera vez que se usa AttendanceStore.
- * - Préstamos (PR) y consumos (CO): OwnerPayrollStore.addEntry, el
- *   almacén real de nómina (tipos PRESTAMO y CONSUMO). El consumo además
- *   baja la existencia del producto. Antes de guardar, el tope del 50%
- *   (canTakeLoanOrConsumption): solo cabe hasta la mitad de lo que el
- *   trabajador lleva ganado hasta ahora, menos lo ya tomado en el periodo.
+ * - Préstamos (PR, orden del dueño 2026-12-02 00:37 CST): ya NO se
+ *   descuentan al llegar. Se guardan como solicitud pendiente en
+ *   OwnerPayrollStore (REQUESTS, tipo PRESTAMO, estado PENDING) y el
+ *   patrón los autoriza o rechaza en "Solicitudes de trabajadores".
+ *   Solo al autorizar se crea el descuento (y se revisa el tope del
+ *   50% con lo ganado hasta ese momento). El rechazo no descuenta nada.
+ *   El dinero tampoco sale al pedirlo: lo entrega VENTAS al recibir la
+ *   autorización (R=S); si se rechaza, no sale nada (corrección del
+ *   dueño 2026-12-02 00:48 CST). SeneAdmin no maneja la caja: el
+ *   efectivo está solo en VENTAS, aquí no hay ningún movimiento de caja
+ *   por préstamos. Lo único de caja que se guarda es el ÚLTIMO SALDO
+ *   que VENTAS manda en los eventos (campo CAJ, decisión del dueño
+ *   2026-12-02 00:56 CST): solo para revisar si la caja alcanza antes
+ *   de autorizar; si no alcanza, no se autoriza (recordCashBalance).
+ * - Consumos (CO, orden del dueño 2026-12-02 11:09 CST, igual que el
+ *   préstamo): ya NO se descuentan al llegar ni se baja la existencia.
+ *   Se guardan como solicitud pendiente en OwnerPayrollStore (REQUESTS,
+ *   tipo CONSUMO, estado PENDING) y el patrón los autoriza o rechaza en
+ *   "Solicitudes de trabajadores". Solo al autorizar se crea el
+ *   descuento en la nómina y se baja la existencia del producto (y se
+ *   revisa el tope del 50% con lo ganado hasta ese momento). El rechazo
+ *   no descuenta nada ni baja nada. Un consumo es producto, no dinero
+ *   de caja: al autorizarlo NO se revisa la caja.
  * - Abonos (AB): solo registro en SeneSyncStore (provisional):
  *   OwnerPayrollStore no tiene tipo de abono; VENTAS tampoco emite AB hoy
  *   (diccionario §6: sin emisor).
@@ -269,6 +287,26 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_CASH, record)
     }
 
+    /**
+     * Saldo de caja (CAJ, decisión del dueño 2026-12-02 00:56 CST):
+     * SeneAdmin no tiene almacén de caja ni mueve efectivo; solo
+     * recuerda el último saldo que mandó VENTAS en los eventos [EC],
+     * para revisar antes de autorizar un préstamo. Se guarda en
+     * SeneSyncStore con su TS: solo se actualiza si el evento es más
+     * nuevo que el saldo guardado, así un paquete viejo re-entregado
+     * no pisa un saldo más nuevo.
+     */
+    override fun recordCashBalance(balanceCents: Long, tsMillis: Long): Boolean {
+        return try {
+            SeneSyncStore.recordCashBalance(app, balanceCents, tsMillis)
+        } catch (_: Exception) {
+            // El saldo es solo un dato para avisar: si no se pudo
+            // guardar, el evento sigue su camino y la autorización
+            // pedirá el dato de nuevo (quedará como "todavía no llegó").
+            true
+        }
+    }
+
     // ---- Asistencias (AttendanceStore: attendance_days) ----
 
     override fun recordAttendanceIn(
@@ -317,30 +355,55 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         }
     }
 
+    /**
+     * PR (orden del dueño 2026-12-02 00:37 CST): el préstamo NO se
+     * descuenta al llegar. Se guarda como solicitud pendiente en
+     * OwnerPayrollStore (id = id del evento) para que el patrón lo
+     * autorice o lo rechace en "Solicitudes de trabajadores". Solo al
+     * autorizar se crea el descuento (decideLocalRequest).
+     *
+     * No se marca el movimiento de nómina (markPayrollMove) al guardar
+     * la solicitud: esa marca significa "el descuento ya existe", y la
+     * usa el cruce F-18 (finishApprovedRequest y el reintento de
+     * recordLoan) para no crear el descuento dos veces. Si se marcara
+     * ahora, al autorizar se saltaría la creación del descuento y el
+     * préstamo nunca se descontaría. La marca se pone al autorizar,
+     * después de crear el descuento.
+     */
     override fun recordLoan(
         event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?
     ): Boolean {
+        // Corrección al rebasar a 64d3fe72: un préstamo viejo ya
+        // descontado directo (id al azar, no el id del evento) también
+        // deja la marca del movimiento; si el servidor lo vuelve a
+        // mandar, se confirma sin crear otra solicitud pendiente.
         if (SeneSyncStore.hasPayrollMove(app, event.id)) return true
-        // F-18: este préstamo ya se descontó por la vía del servidor: la
-        // solicitud aprobada crea el movimiento con el id de la solicitud,
-        // que es el id del evento sync o el id del registro D de VENTAS.
+        // F-18: este préstamo ya se descontó (por la vía vieja directa o
+        // por una autorización): la solicitud aprobada crea el movimiento
+        // con el id del evento sync o el id del registro D de VENTAS.
         // Se marca el evento como aplicado para que no se reintente.
         if (OwnerPayrollStore.entries(app, employeeId).any { it.id == event.id || (!doc.isNullOrBlank() && it.id == doc) }) {
             return SeneSyncStore.markPayrollMove(app, event.id)
         }
+        // Ya estaba guardada: si ya se decidió, no se crea nada más.
+        // Un rechazo anterior no descuenta y el evento se confirma para
+        // que el servidor no lo vuelva a mandar. Una autorización
+        // anterior ya creó el descuento (lo cubre el chequeo de arriba);
+        // si no hay descuento visible, se confirma igual sin inventar
+        // ninguno: el faltante se ve en Nómina.
+        val existing = OwnerPayrollStore.requests(app).firstOrNull { it.id == event.id }
+        if (existing != null && existing.status != "PENDING") return true
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
         // La descripción visible no lleva códigos internos (auditoría,
-        // hallazgo 14): el código del evento se guarda aparte, en
-        // SeneSyncStore (markPayrollMove), no en el texto que ve el dueño.
+        // hallazgo 14): el código del evento se guarda aparte, en el id
+        // de la solicitud, no en el texto que ve el dueño.
         val description = "Préstamo · " + OwnerPayrollStore.money(amountCents) +
             (if (!motive.isNullOrBlank()) " · $motive" else "")
-        val saved = try {
-            OwnerPayrollStore.addEntry(app, employeeId, "PRESTAMO", amountCents, description, date)
+        return try {
+            OwnerPayrollStore.createLoanRequestFromSync(app, event.id, employeeId, date, amountCents, description, doc.orEmpty())
         } catch (_: Exception) {
             false
         }
-        if (!saved) return false
-        return SeneSyncStore.markPayrollMove(app, event.id)
     }
 
     override fun recordLoanPayment(
@@ -359,26 +422,55 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_LOAN_PAYMENTS, record)
     }
 
+    /**
+     * CO (orden del dueño 2026-12-02 11:09 CST, igual que el préstamo):
+     * el consumo NO se descuenta al llegar ni se baja la existencia.
+     * Se guarda como solicitud pendiente en OwnerPayrollStore (id = id
+     * del evento, con el código del producto y la cantidad) para que el
+     * patrón lo autorice o lo rechace en "Solicitudes de trabajadores".
+     * Solo al autorizar se crea el descuento y se baja la existencia
+     * (decideLocalRequest → finishLocalApproval).
+     *
+     * No se marca el movimiento de nómina (markPayrollMove) al guardar
+     * la solicitud: esa marca significa "el descuento ya existe", y la
+     * usa el cruce F-18 para no crear el descuento dos veces. La marca
+     * se pone al autorizar, después de crear el descuento.
+     */
     override fun recordConsumption(
         event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long
     ): Boolean {
+        // Un consumo viejo ya descontado directo (id al azar, no el id
+        // del evento) deja la marca del movimiento; si el servidor lo
+        // vuelve a mandar, se confirma sin crear otra solicitud.
         if (SeneSyncStore.hasPayrollMove(app, event.id)) return true
-        // F-18: este consumo ya se descontó por la vía del servidor (mismo
-        // cruce que en recordLoan: id de la solicitud = id del evento sync
-        // o id del registro D de VENTAS). La baja de existencia ya se hizo
-        // antes de llegar aquí, así que solo se evita el segundo descuento.
+        // F-18: este consumo ya se descontó (por la vía vieja directa o
+        // por una autorización): la solicitud aprobada crea el
+        // descuento con el id del evento sync o el id del registro D
+        // de VENTAS. Se marca el evento como aplicado para que no se
+        // reintente.
         if (OwnerPayrollStore.entries(app, employeeId).any { it.id == event.id || (!doc.isNullOrBlank() && it.id == doc) }) {
             return SeneSyncStore.markPayrollMove(app, event.id)
         }
+        // Ya estaba guardada: si ya se decidió, no se crea nada más.
+        // Un rechazo anterior no descuenta ni baja nada y el evento se
+        // confirma para que el servidor no lo vuelva a mandar. Una
+        // autorización anterior ya creó el descuento (lo cubre el
+        // chequeo de arriba); si no hay descuento visible, se confirma
+        // igual sin inventar ninguno: el faltante se ve en Nómina.
+        val existing = OwnerPayrollStore.requests(app).firstOrNull { it.id == event.id }
+        if (existing != null && existing.status != "PENDING") return true
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
+        // La descripción visible no lleva códigos internos (auditoría,
+        // hallazgo 14): el código del evento se guarda aparte, en el
+        // código del producto de la solicitud, no solo en el texto.
         val description = "Consumo · $code x$qty · " + OwnerPayrollStore.money(amountCents)
-        val saved = try {
-            OwnerPayrollStore.addEntry(app, employeeId, "CONSUMO", amountCents, description, date)
+        return try {
+            OwnerPayrollStore.createConsumptionRequestFromSync(
+                app, event.id, employeeId, date, amountCents, description, doc.orEmpty(), code, qty
+            )
         } catch (_: Exception) {
             false
         }
-        if (!saved) return false
-        return SeneSyncStore.markPayrollMove(app, event.id)
     }
 
     override fun recordPayrollPayment(

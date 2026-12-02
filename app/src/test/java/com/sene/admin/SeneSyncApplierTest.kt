@@ -132,6 +132,8 @@ class SeneSyncApplierTest {
             return true
         }
 
+        // En el backend real, "loans" ya no es el descuento: es la
+        // solicitud pendiente guardada (el descuento llega al autorizar).
         override fun recordLoan(
             event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?
         ): Boolean {
@@ -167,9 +169,34 @@ class SeneSyncApplierTest {
         }
 
         override fun canTakeLoanOrConsumption(employeeId: String, amountCents: Long, eventDate: String): Boolean {
-            val taken = loans.sumOf { it.money("IMP") ?: 0L } + consumptions.sumOf { it.money("IMP") ?: 0L }
-            val available = (accruedGrossCents / 2L - taken).coerceAtLeast(0L)
+            // El aplicador ya no consulta el tope al llegar el evento
+            // (órdenes del dueño 2026-12-02 00:37 CST préstamo,
+            // 2026-12-02 11:09 CST consumo): el tope del 50% se revisa
+            // al autorizar, en OwnerPayrollStore.decideLocalRequest,
+            // que necesita Context y queda para prueba en el teléfono.
+            // El falso solo modela que con lo ganado hasta ahora cabe
+            // hasta la mitad: las solicitudes pendientes de este falso
+            // no son descuentos, así que no quitan tope.
+            val available = (accruedGrossCents / 2L).coerceAtLeast(0L)
             return amountCents > 0L && amountCents <= available
+        }
+
+        // Saldo de caja (CAJ, decisión del dueño 2026-12-02 00:56 CST):
+        // el falso guarda el último saldo igual que el almacén real
+        // (SeneSyncStore.recordCashBalance): solo si el TS del evento
+        // es más nuevo que el guardado. Así se comprueba que el
+        // aplicador pasa el CAJ y que un paquete viejo no pisa un
+        // saldo más nuevo.
+        var lastCashCents: Long? = null
+        var lastCashTs: Long = 0L
+        var cashBalanceCalls: Int = 0
+
+        override fun recordCashBalance(balanceCents: Long, tsMillis: Long): Boolean {
+            cashBalanceCalls++
+            if (tsMillis <= lastCashTs) return true
+            lastCashCents = balanceCents
+            lastCashTs = tsMillis
+            return true
         }
 
         override fun recordWorkerProfile(
@@ -356,52 +383,6 @@ class SeneSyncApplierTest {
     }
 
     @Test
-    fun productDeleteRemovesItFromInventory() {
-        // PE (2026-12-02): el producto borrado en VENTAS se quita del
-        // inventario local; los demás quedan igual.
-        val backend = FakeBackend()
-        val ids = FakeIds()
-        val pkg = packageOf(
-            "[EC] ID=E1|T=PE|TS=1732958400000|P=18"
-        )
-        val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertTrue(out.errors.isEmpty())
-        assertEquals(listOf("E1"), out.ok)
-        assertFalse(backend.productExists("18"))
-        assertTrue(backend.productExists("12"))
-        assertEquals(10, backend.stock["12"])
-    }
-
-    @Test
-    fun productDeleteOfMissingProductIsOk() {
-        // PE de un producto que ya no está: no va a ERROR ni bloquea el
-        // paquete; el resto del paquete se guarda igual.
-        val backend = FakeBackend()
-        val ids = FakeIds()
-        val pkg = packageOf(
-            "[EC] ID=E1|T=PE|TS=1732958400000|P=99",
-            "[EC] ID=E2|T=IE|TS=1732958400000|P=12|Q=5|EMP=15"
-        )
-        val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertTrue(out.errors.isEmpty())
-        assertEquals(listOf("E1", "E2"), out.ok)
-        assertEquals(15, backend.stock["12"])
-    }
-
-    @Test
-    fun productDeleteWithoutCodeIsNotSaved() {
-        val backend = FakeBackend()
-        val ids = FakeIds()
-        val pkg = packageOf(
-            "[EC] ID=E1|T=PE|TS=1732958400000"
-        )
-        val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertEquals(listOf("E1"), out.errors)
-        assertTrue(backend.productExists("12"))
-        assertTrue(backend.productExists("18"))
-    }
-
-    @Test
     fun damagedLowersStockAndIsRecorded() {
         val backend = FakeBackend()
         val ids = FakeIds()
@@ -471,11 +452,13 @@ class SeneSyncApplierTest {
         assertTrue(out.errors.isEmpty())
         assertEquals(1, backend.loans.size)
         assertEquals(1, backend.consumptions.size)
-        assertEquals(9, backend.stock["12"])
+        // El consumo ya no baja la existencia al llegar: se baja solo
+        // al autorizar (orden del dueño 2026-12-02 11:09 CST).
+        assertEquals(10, backend.stock["12"])
         SeneSyncApplier.apply(pkg, backend, ids)
         assertEquals(1, backend.loans.size)
         assertEquals(1, backend.consumptions.size)
-        assertEquals(9, backend.stock["12"])
+        assertEquals(10, backend.stock["12"])
     }
 
     @Test
@@ -572,7 +555,10 @@ class SeneSyncApplierTest {
     // 20833 centavos ($208.33).
 
     @Test
-    fun loanOverHalfOfOneWorkedDayIsRejected() {
+    fun loanOverCapIsStoredAsPendingRequest() {
+        // Orden del dueño 2026-12-02 00:37 CST: el préstamo ya no se
+        // rechaza al llegar por el tope. Se guarda pendiente y el tope
+        // se revisa al autorizar.
         val backend = FakeBackend()
         backend.accruedGrossCents = 41667L
         val ids = FakeIds()
@@ -580,10 +566,9 @@ class SeneSyncApplierTest {
             "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=300.00|M=emergencia"
         )
         val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertEquals(listOf("E1"), out.errors)
-        assertTrue(backend.loans.isEmpty())
-        assertFalse(ids.hasApplied("E1"))
-        assertEquals("Préstamo: supera la mitad de lo que lleva ganado hasta ahora.", out.firstError)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.loans.size)
+        assertTrue(ids.hasApplied("E1"))
     }
 
     @Test
@@ -600,7 +585,9 @@ class SeneSyncApplierTest {
     }
 
     @Test
-    fun loanOneCentOverHalfIsRejected() {
+    fun loanOneCentOverHalfIsStoredAsPendingRequest() {
+        // Un centavo arriba de la mitad también se guarda pendiente:
+        // el tope se revisa al autorizar, no al llegar.
         val backend = FakeBackend()
         backend.accruedGrossCents = 41667L
         val ids = FakeIds()
@@ -608,12 +595,15 @@ class SeneSyncApplierTest {
             "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=208.34|M=emergencia"
         )
         val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertEquals(listOf("E1"), out.errors)
-        assertTrue(backend.loans.isEmpty())
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.loans.size)
     }
 
     @Test
-    fun zeroAccruedRejectsAnyLoanOrConsumption() {
+    fun zeroAccruedStillStoresLoanAndConsumptionPending() {
+        // Sin nada ganado, el préstamo y el consumo se guardan
+        // pendientes (el tope se revisa al autorizar, cuando ya haya
+        // ganado algo). Ninguno descuenta ni baja existencias al llegar.
         val backend = FakeBackend()
         backend.accruedGrossCents = 0L
         val ids = FakeIds()
@@ -622,15 +612,16 @@ class SeneSyncApplierTest {
             "[EC] ID=E2|T=CO|TS=1732958400000|D=doc-2|EMP=15|P=12|Q=1|IMP=1.00"
         )
         val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertEquals(listOf("E1", "E2"), out.errors)
-        assertTrue(backend.loans.isEmpty())
-        assertTrue(backend.consumptions.isEmpty())
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.loans.size)
+        assertEquals(1, backend.consumptions.size)
         assertEquals(10, backend.stock["12"])
     }
 
     @Test
-    fun loansAlreadyTakenReduceAvailable() {
-        // Disponible al inicio: 20833. Préstamo de $100.00 lo baja a 10833.
+    fun pendingRequestsDoNotReduceAvailable() {
+        // Una solicitud pendiente no es un descuento todavía: no quita
+        // tope ni baja existencias. El tope se revisa al autorizar cada una.
         val backend = FakeBackend()
         backend.accruedGrossCents = 41667L
         val ids = FakeIds()
@@ -638,27 +629,30 @@ class SeneSyncApplierTest {
             "[EC] ID=E1|T=PR|TS=1732958400000|D=doc-1|EMP=15|IMP=100.00|M=emergencia"
         )
         assertTrue(SeneSyncApplier.apply(first, backend, ids).errors.isEmpty())
-        val over = packageOf(
+        val second = packageOf(
             "[EC] ID=E2|T=PR|TS=1732958401000|D=doc-2|EMP=15|IMP=150.00|M=emergencia"
         )
-        assertEquals(listOf("E2"), SeneSyncApplier.apply(over, backend, ids).errors)
-        assertEquals(1, backend.loans.size)
-        // Consumo por el resto exacto ($108.33) sí cabe y baja la existencia.
-        val exact = packageOf(
-            "[EC] ID=E3|T=CO|TS=1732958402000|D=doc-3|EMP=15|P=12|Q=1|IMP=108.33"
+        assertTrue(SeneSyncApplier.apply(second, backend, ids).errors.isEmpty())
+        assertEquals(2, backend.loans.size)
+        // Un consumo por encima de la mitad ($300.00) también se guarda
+        // pendiente: el tope se revisa al autorizar, no al llegar.
+        val over = packageOf(
+            "[EC] ID=E3|T=CO|TS=1732958402000|D=doc-3|EMP=15|P=12|Q=1|IMP=300.00"
         )
-        assertTrue(SeneSyncApplier.apply(exact, backend, ids).errors.isEmpty())
-        assertEquals(9, backend.stock["12"])
-        // Ya no queda nada disponible: ni un centavo más.
-        val none = packageOf(
-            "[EC] ID=E4|T=CO|TS=1732958403000|D=doc-4|EMP=15|P=12|Q=1|IMP=0.01"
-        )
-        assertEquals(listOf("E4"), SeneSyncApplier.apply(none, backend, ids).errors)
-        assertEquals(9, backend.stock["12"])
+        assertTrue(SeneSyncApplier.apply(over, backend, ids).errors.isEmpty())
+        assertEquals(1, backend.consumptions.size)
+        assertEquals(10, backend.stock["12"])
+        // Re-entrega: no se duplica nada.
+        SeneSyncApplier.apply(first, backend, ids)
+        assertEquals(2, backend.loans.size)
+        assertEquals(10, backend.stock["12"])
     }
 
     @Test
-    fun consumptionOverCapDoesNotLowerStock() {
+    fun consumptionOverCapIsStoredAsPendingRequest() {
+        // Orden del dueño 2026-12-02 11:09 CST: el consumo ya no se
+        // rechaza al llegar por el tope. Se guarda pendiente y el tope
+        // se revisa al autorizar; la existencia no se baja todavía.
         val backend = FakeBackend()
         backend.accruedGrossCents = 41667L
         val ids = FakeIds()
@@ -666,9 +660,139 @@ class SeneSyncApplierTest {
             "[EC] ID=E1|T=CO|TS=1732958400000|D=doc-1|EMP=15|P=12|Q=1|IMP=300.00"
         )
         val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.consumptions.size)
+        assertEquals(10, backend.stock["12"])
+        assertTrue(ids.hasApplied("E1"))
+    }
+
+    @Test
+    fun consumptionOfUnknownProductIsError() {
+        // Consumo de un producto que no está en el inventario local:
+        // no se guarda la solicitud y el evento queda en ERROR para
+        // reintentarse cuando el producto ya esté en SeneAdmin.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=CO|TS=1732958400000|D=doc-1|EMP=15|P=99|Q=1|IMP=35.00"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
         assertEquals(listOf("E1"), out.errors)
         assertTrue(backend.consumptions.isEmpty())
+        assertFalse(ids.hasApplied("E1"))
+    }
+
+    @Test
+    fun productDeleteRemovesItFromInventory() {
+        // PE (2026-12-02): el producto borrado en VENTAS se quita del
+        // inventario local; los demás quedan igual.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PE|TS=1732958400000|P=18"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(listOf("E1"), out.ok)
+        assertFalse(backend.productExists("18"))
+        assertTrue(backend.productExists("12"))
         assertEquals(10, backend.stock["12"])
-        assertEquals("Consumo: supera la mitad de lo que lleva ganado hasta ahora.", out.firstError)
+    }
+
+    @Test
+    fun productDeleteOfMissingProductIsOk() {
+        // PE de un producto que ya no está: no va a ERROR ni bloquea el
+        // paquete; el resto del paquete se guarda igual.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PE|TS=1732958400000|P=99",
+            "[EC] ID=E2|T=IE|TS=1732958400000|P=12|Q=5|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(listOf("E1", "E2"), out.ok)
+        assertEquals(15, backend.stock["12"])
+    }
+
+    @Test
+    fun productDeleteWithoutCodeIsNotSaved() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=PE|TS=1732958400000"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1"), out.errors)
+        assertTrue(backend.productExists("12"))
+        assertTrue(backend.productExists("18"))
+    }
+
+    // Saldo de caja (CAJ, decisión del dueño 2026-12-02 00:56 CST):
+    // VENTAS manda el saldo en cada evento [EC] cuando hay turno
+    // abierto; SeneAdmin solo recuerda el último, para revisar si la
+    // caja alcanza antes de autorizar un préstamo.
+
+    @Test
+    fun cashBalanceFromEventIsSaved() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:1|TOT=100.00|EMP=15|TUR=08|CAJ=1234.56"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(123456L, backend.lastCashCents)
+        assertEquals(1732958400000L, backend.lastCashTs)
+        assertEquals(1, backend.cashBalanceCalls)
+    }
+
+    @Test
+    fun olderCashBalanceDoesNotOverwriteNewer() {
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val newer = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958401000|D=T1|P=12:1|TOT=100.00|EMP=15|TUR=08|CAJ=2000.00"
+        )
+        assertTrue(SeneSyncApplier.apply(newer, backend, ids).errors.isEmpty())
+        assertEquals(200000L, backend.lastCashCents)
+        // Paquete viejo re-entregado (TS menor): el evento se aplica
+        // pero el saldo no se pisa.
+        val older = packageOf(
+            "[EC] ID=E2|T=V|TS=1732958400000|D=T2|P=12:1|TOT=50.00|EMP=15|TUR=08|CAJ=500.00"
+        )
+        assertTrue(SeneSyncApplier.apply(older, backend, ids).errors.isEmpty())
+        assertEquals(200000L, backend.lastCashCents)
+        assertEquals(1732958401000L, backend.lastCashTs)
+    }
+
+    @Test
+    fun eventWithoutCashBalanceLeavesItUntouched() {
+        // Sin turno abierto VENTAS no manda CAJ: no se toca lo guardado
+        // (aquí, que nunca llegó nada, sigue sin haber saldo).
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:1|TOT=100.00|EMP=15|TUR=08"
+        )
+        assertTrue(SeneSyncApplier.apply(pkg, backend, ids).errors.isEmpty())
+        assertEquals(null, backend.lastCashCents)
+        assertEquals(0, backend.cashBalanceCalls)
+    }
+
+    @Test
+    fun invalidCashBalanceIsIgnoredAndEventStillApplies() {
+        // Un CAJ que no es dinero no rompe el evento: se ignora el
+        // saldo y la venta se guarda igual.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:1|TOT=100.00|EMP=15|TUR=08|CAJ=no-es-dinero"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.sales.size)
+        assertEquals(null, backend.lastCashCents)
+        assertEquals(0, backend.cashBalanceCalls)
     }
 }

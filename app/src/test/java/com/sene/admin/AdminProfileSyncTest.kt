@@ -289,8 +289,106 @@ class AdminProfileSyncTest {
     }
 
     @Test
+    fun testConsumptionDecisionApprovedLine() {
+        // Decisión de consumo (orden del dueño 2026-12-02 11:09 CST):
+        // mismo tipo CO de la solicitud, con R=S. Sin tipo nuevo y sin
+        // cambio en el servidor (CO ya está en SYNC_EVENT_TYPES).
+        val line = AdminProfileSync.consumptionDecisionEventLine(
+            eventId = "E1796250000000-001", tsMillis = 1796250000000L,
+            employeeId = "15", docId = "550e8400-e29b",
+            approved = true
+        )
+        assertEquals(
+            "[EC] ID=E1796250000000-001|T=CO|TS=1796250000000|D=550e8400-e29b|EMP=15|R=S",
+            line
+        )
+    }
+
+    @Test
+    fun testConsumptionDecisionRejectedLineCarriesReason() {
+        val line = AdminProfileSync.consumptionDecisionEventLine(
+            eventId = "E1796250000000-002", tsMillis = 1796250000000L,
+            employeeId = "15", docId = "550e8400-e29b",
+            approved = false, reason = "No cabe en el tope"
+        )
+        assertEquals(
+            "[EC] ID=E1796250000000-002|T=CO|TS=1796250000000|D=550e8400-e29b|EMP=15|R=N|M=No cabe en el tope",
+            line
+        )
+    }
+
+    @Test
+    fun testConsumptionDecisionLineParsesAsCoEvent() {
+        // La línea debe poder leerse con el mismo parser del protocolo,
+        // como evento CO con R/D/EMP y sin P/Q/IMP (VENTAS ya conoce el
+        // consumo por D).
+        val line = AdminProfileSync.consumptionDecisionEventLine(
+            eventId = "E1796250000000-001", tsMillis = 1796250000000L,
+            employeeId = "15", docId = "550e8400-e29b",
+            approved = true
+        )
+        val event = SeneSyncProtocol.parseEventLine(line)
+        assertTrue(event != null)
+        assertEquals("CO", event!!.type)
+        assertEquals("S", event.field("R"))
+        assertEquals("550e8400-e29b", event.field("D"))
+        assertEquals("15", event.field("EMP"))
+        assertFalse(line.contains("LDEC"))
+        assertFalse(line.contains("IMP="))
+        assertFalse(line.contains("|P="))
+        assertFalse(line.contains("|Q="))
+    }
+
+    @Test
     fun testNewEventId() {
         assertEquals("E1796000000000-001", AdminProfileSync.newEventId(1796000000000L, 1L))
         assertEquals("E1796000000000-007", AdminProfileSync.newEventId(1796000000000L, 1007L))
+    }
+
+    @Test
+    fun testLoanDecisionApprovedLine() {
+        // Decisión de préstamo (orden del dueño 2026-12-02 00:37 CST):
+        // mismo tipo PR de la solicitud, con R=S. Formato exacto del
+        // diccionario (ventas/docs/DICCIONARIO-SYNC-v1.md, § PR decisión).
+        val line = AdminProfileSync.loanDecisionEventLine(
+            eventId = "E1796250000000-001", tsMillis = 1796250000000L,
+            employeeId = "15", docId = "550e8400-e29b",
+            approved = true
+        )
+        assertEquals(
+            "[EC] ID=E1796250000000-001|T=PR|TS=1796250000000|D=550e8400-e29b|EMP=15|R=S",
+            line
+        )
+    }
+
+    @Test
+    fun testLoanDecisionRejectedLineCarriesReason() {
+        val line = AdminProfileSync.loanDecisionEventLine(
+            eventId = "E1796250000000-002", tsMillis = 1796250000000L,
+            employeeId = "15", docId = "550e8400-e29b",
+            approved = false, reason = "No cabe en el tope"
+        )
+        assertEquals(
+            "[EC] ID=E1796250000000-002|T=PR|TS=1796250000000|D=550e8400-e29b|EMP=15|R=N|M=No cabe en el tope",
+            line
+        )
+    }
+
+    @Test
+    fun testLoanDecisionLineParsesAsPrEvent() {
+        // La línea debe poder leerse con el mismo parser del protocolo.
+        val line = AdminProfileSync.loanDecisionEventLine(
+            eventId = "E1796250000000-001", tsMillis = 1796250000000L,
+            employeeId = "15", docId = "550e8400-e29b",
+            approved = true
+        )
+        val event = SeneSyncProtocol.parseEventLine(line)
+        assertTrue(event != null)
+        assertEquals("PR", event!!.type)
+        assertEquals("S", event.field("R"))
+        assertEquals("550e8400-e29b", event.field("D"))
+        assertEquals("15", event.field("EMP"))
+        assertFalse(line.contains("LDEC"))
+        assertFalse(line.contains("IMP="))
     }
 }

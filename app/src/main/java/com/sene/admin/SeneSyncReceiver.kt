@@ -287,6 +287,87 @@ object SeneSyncReceiver {
     }
 
     /**
+     * Guarda la decisión de un préstamo en la bandeja de salida para
+     * avisar a SENE VENTAS (orden del dueño 2026-12-02 00:37 CST).
+     * Viaja como un PR con R=S/R=N (ver AdminProfileSync
+     * .loanDecisionEventLine): el mismo canal inverso del cambio 6,
+     * sin tipo de evento nuevo. False si no hay vínculo, si la
+     * solicitud no trae D (sin D, VENTAS rechaza la decisión) o si no
+     * se pudo guardar el paquete. No llama al servidor: el envío lo
+     * hace [flushAdminOutbox] (al decidir se fuerza el envío; si no,
+     * sale en el próximo ciclo de sync).
+     */
+    fun queueLoanDecision(
+        context: Context,
+        request: OwnerPayrollStore.Request,
+        approved: Boolean,
+        reason: String? = null
+    ): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (request.id.isBlank() || request.profileId.isBlank()) return false
+        // D es obligatorio para VENTAS (busca el préstamo por D): sin él
+        // la decisión cae en ERROR y se pierde. No se manda nada incompleto.
+        if (request.docId.isBlank()) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.loanDecisionEventLine(
+                eventId = eventId, tsMillis = now,
+                employeeId = request.profileId, docId = request.docId,
+                approved = approved, reason = reason
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Guarda la decisión de un consumo en la bandeja de salida para
+     * avisar a SENE VENTAS (orden del dueño 2026-12-02 11:09 CST,
+     * igual que el préstamo). Viaja como un CO con R=S/R=N (ver
+     * AdminProfileSync.consumptionDecisionEventLine): el mismo canal
+     * inverso del cambio 6, sin tipo de evento nuevo. CO ya está en
+     * SYNC_EVENT_TYPES del servidor, así que no hace falta tocarlo.
+     * False si no hay vínculo, si la solicitud no trae D (sin D,
+     * VENTAS rechaza la decisión) o si no se pudo guardar el paquete.
+     * No llama al servidor: el envío lo hace [flushAdminOutbox] (al
+     * decidir se fuerza el envío; si no, sale en el próximo ciclo).
+     */
+    fun queueConsumptionDecision(
+        context: Context,
+        request: OwnerPayrollStore.Request,
+        approved: Boolean,
+        reason: String? = null
+    ): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (request.id.isBlank() || request.profileId.isBlank()) return false
+        // D es obligatorio para VENTAS (busca el consumo por D): sin él
+        // la decisión cae en ERROR y se pierde. No se manda nada incompleto.
+        if (request.docId.isBlank()) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.consumptionDecisionEventLine(
+                eventId = eventId, tsMillis = now,
+                employeeId = request.profileId, docId = request.docId,
+                approved = approved, reason = reason
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
      * Guarda la baja de un trabajador en la bandeja de salida para
      * mandarla a SENE VENTAS (paquete [SYNC] con un evento BT que solo
      * lleva EMP, el id del trabajador). Se llama después de borrar el

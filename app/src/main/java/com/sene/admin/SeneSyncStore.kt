@@ -25,6 +25,13 @@ import org.json.JSONObject
  *   Préstamos (PR) y consumos (CO) van además a OwnerPayrollStore, que es
  *   el almacén real de nómina.
  * - El resultado del último sync (batch, OK, ERROR) para depuración.
+ * - El último saldo de caja que mandó SENE VENTAS (campo CAJ de los
+ *   eventos [EC], decisión del dueño 2026-12-02 00:56 CST): SeneAdmin
+ *   NO tiene almacén de caja ni mueve efectivo; solo recuerda el último
+ *   saldo que le llegó, para revisar antes de autorizar un préstamo
+ *   (si la caja no alcanza, no se autoriza). Solo se guarda si el TS
+ *   del evento es más nuevo que el guardado: un paquete viejo
+ *   re-entregado no pisa un saldo más nuevo.
  *
  * La fecha/hora de la última sincronización con éxito NO vive aquí: se
  * guarda en `sene_admin_payroll_sync` / `last_success`, que es la MISMA
@@ -63,6 +70,14 @@ object SeneSyncStore {
     private const val KEY_ADMIN_EVENT_SEQ = "admin_event_seq"
     private const val KEY_ADMIN_BATCH = "admin_batch"
     private const val KEY_ADMIN_LAST_ATTEMPT = "admin_last_upload_attempt"
+    /**
+     * Último saldo de caja conocido (campo CAJ, decisión del dueño
+     * 2026-12-02 00:56 CST): saldo en centavos + TS del evento que lo
+     * trajo. VENTAS solo manda CAJ cuando hay turno abierto; sin turno
+     * abierto no viene el campo y no se toca lo guardado.
+     */
+    private const val KEY_LAST_CASH_CENTS = "last_cash_balance_cents"
+    private const val KEY_LAST_CASH_TS = "last_cash_balance_ts"
     /**
      * Tope propio de las marcas de movimientos de nómina (F-19): no se
      * olvidan con el ACK como los ids (la F-18 las usa de cruce exacto y
@@ -312,5 +327,41 @@ object SeneSyncStore {
 
     fun recordAdminUploadAttempt(c: Context, atMillis: Long) {
         prefs(c).edit().putLong(KEY_ADMIN_LAST_ATTEMPT, atMillis).apply()
+    }
+
+    // ---- Último saldo de caja conocido (campo CAJ) ----
+    //
+    // Decisión del dueño 2026-12-02 00:56 CST: si al autorizar un
+    // préstamo la caja no alcanza, SeneAdmin no autoriza. SeneAdmin no
+    // tiene almacén de caja: el saldo llega dentro de cada evento [EC]
+    // que manda VENTAS (campo CAJ, solo con turno abierto) y aquí solo
+    // se recuerda el último. La revisión al autorizar vive en
+    // OwnerPayrollStore.decideLocalRequest.
+
+    /** Saldo de caja en centavos + TS del evento que lo trajo. */
+    data class CashBalance(val cents: Long, val tsMillis: Long)
+
+    /**
+     * Guarda el saldo de caja de un evento [EC]. Solo se actualiza si
+     * el TS es más nuevo que el guardado: un paquete viejo re-entregado
+     * no pisa un saldo más nuevo. Un TS inválido o un evento más viejo
+     * no son fallo: se ignoran y se devuelve true.
+     */
+    @Synchronized fun recordCashBalance(c: Context, cents: Long, tsMillis: Long): Boolean {
+        if (tsMillis <= 0L) return true
+        val p = prefs(c)
+        if (tsMillis <= p.getLong(KEY_LAST_CASH_TS, 0L)) return true
+        return p.edit()
+            .putLong(KEY_LAST_CASH_CENTS, cents)
+            .putLong(KEY_LAST_CASH_TS, tsMillis)
+            .commit()
+    }
+
+    /** Último saldo de caja conocido, o null si nunca llegó ninguno. */
+    fun lastCashBalance(c: Context): CashBalance? {
+        val p = prefs(c)
+        val ts = p.getLong(KEY_LAST_CASH_TS, 0L)
+        if (ts <= 0L) return null
+        return CashBalance(p.getLong(KEY_LAST_CASH_CENTS, 0L), ts)
     }
 }
