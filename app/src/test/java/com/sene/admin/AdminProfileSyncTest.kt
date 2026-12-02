@@ -175,6 +175,102 @@ class AdminProfileSyncTest {
     }
 
     @Test
+    fun testMergeDaysToPeriods() {
+        // Días seguidos se juntan; un hueco parte el periodo.
+        assertEquals(
+            listOf("2026-12-20" to "2026-12-22", "2026-12-24" to "2026-12-24"),
+            AdminProfileSync.mergeDaysToPeriods(listOf("2026-12-20", "2026-12-21", "2026-12-22", "2026-12-24"))
+        )
+        // Desordenados y con fecha mala: se ordenan y la mala se ignora.
+        assertEquals(
+            listOf("2026-12-20" to "2026-12-21"),
+            AdminProfileSync.mergeDaysToPeriods(listOf("2026-12-21", "basura", "2026-12-20"))
+        )
+        assertEquals(emptyList<Pair<String, String>>(), AdminProfileSync.mergeDaysToPeriods(emptyList()))
+        assertEquals(
+            listOf("2026-12-31" to "2027-01-01"),
+            AdminProfileSync.mergeDaysToPeriods(listOf("2026-12-31", "2027-01-01"))
+        )
+        // Año bisiesto: 28 y 29 de febrero son seguidos.
+        assertEquals(
+            listOf("2024-02-28" to "2024-02-29"),
+            AdminProfileSync.mergeDaysToPeriods(listOf("2024-02-28", "2024-02-29"))
+        )
+    }
+
+    @Test
+    fun testTimeOffFields() {
+        // Vacaciones y permisos se separan; lo pasado no se manda.
+        val days = mapOf(
+            "2026-11-20" to "VACACIONES", // periodo pasado: no viaja
+            "2026-11-21" to "VACACIONES",
+            "2026-12-20" to "VACACIONES",
+            "2026-12-21" to "VACACIONES",
+            "2026-12-24" to "PERMISO"
+        )
+        val (vac, per) = AdminProfileSync.timeOffFields(days, "2026-12-01")
+        assertEquals("2026-12-20/2026-12-21", vac)
+        assertEquals("2026-12-24/2026-12-24", per)
+        // Sin nada: "-" en los dos (la lista vacía sí viaja, para borrar).
+        assertEquals("-" to "-", AdminProfileSync.timeOffFields(emptyMap(), "2026-12-01"))
+        // Un periodo que sigue vigente (empezó antes, termina después) sí viaja.
+        val ongoing = mapOf("2026-11-30" to "VACACIONES", "2026-12-01" to "VACACIONES", "2026-12-02" to "VACACIONES")
+        assertEquals("2026-11-30/2026-12-02" to "-", AdminProfileSync.timeOffFields(ongoing, "2026-12-01"))
+    }
+
+    @Test
+    fun testProfileEventLineWithTimeOff() {
+        val line = AdminProfileSync.profileEventLine(
+            eventId = "E1796000000000-004", tsMillis = 1796000000000L,
+            employeeId = "15", name = "Mónica", phone = "",
+            salaryCents = 200000, payDayName = "sábado", dailyHours = 9,
+            workDaysRaw = "lunes,martes,miércoles,jueves,viernes",
+            createdAtRaw = "2026-12-01", position = "Vendedora",
+            entryHour = null, exitHour = null, toleranceMin = null,
+            vacationPeriods = "2026-12-20/2026-12-27", permissionPeriods = "2026-12-24/2026-12-24"
+        )
+        assertTrue(line.contains("|VAC=2026-12-20/2026-12-27"))
+        assertTrue(line.contains("|PER=2026-12-24/2026-12-24"))
+        // Lista vacía ("-") también viaja: así VENTAS borra lo aprobado.
+        val empty = AdminProfileSync.profileEventLine(
+            eventId = "E1796000000000-005", tsMillis = 1796000000000L,
+            employeeId = "15", name = "Mónica", phone = "",
+            salaryCents = 200000, payDayName = "", dailyHours = 0,
+            workDaysRaw = "", createdAtRaw = "", position = "",
+            entryHour = null, exitHour = null, toleranceMin = null,
+            vacationPeriods = "-", permissionPeriods = "-"
+        )
+        assertTrue(empty.contains("|VAC=-"))
+        assertTrue(empty.contains("|PER=-"))
+        // Sin periodos (null): no hay VAC/PER y VENTAS conserva su lista.
+        val without = AdminProfileSync.profileEventLine(
+            eventId = "E1796000000000-006", tsMillis = 1796000000000L,
+            employeeId = "15", name = "Mónica", phone = "",
+            salaryCents = 200000, payDayName = "", dailyHours = 0,
+            workDaysRaw = "", createdAtRaw = "", position = "",
+            entryHour = null, exitHour = null, toleranceMin = null
+        )
+        assertFalse(without.contains("VAC="))
+        assertFalse(without.contains("PER="))
+    }
+
+    @Test
+    fun testTimeOffEventLine() {
+        // El TR de vacaciones/permisos solo lleva EMP + VAC/PER.
+        val line = AdminProfileSync.timeOffEventLine(
+            eventId = "E1796000000000-007", tsMillis = 1796000000000L,
+            employeeId = "15", vacationPeriods = "2026-12-20/2026-12-27",
+            permissionPeriods = "-"
+        )
+        assertTrue(line.startsWith("[EC] ID=E1796000000000-007|T=TR|TS=1796000000000|EMP=15"))
+        assertTrue(line.contains("|VAC=2026-12-20/2026-12-27"))
+        assertTrue(line.contains("|PER=-"))
+        assertFalse(line.contains("NOM="))
+        assertFalse(line.contains("SUE="))
+        assertFalse(line.contains("PSL="))
+    }
+
+    @Test
     fun testNewEventId() {
         assertEquals("E1796000000000-001", AdminProfileSync.newEventId(1796000000000L, 1L))
         assertEquals("E1796000000000-007", AdminProfileSync.newEventId(1796000000000L, 1007L))

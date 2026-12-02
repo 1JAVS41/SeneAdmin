@@ -215,6 +215,7 @@ object SeneSyncReceiver {
             val now = System.currentTimeMillis()
             val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
             val pinPair = if (!newPin.isNullOrBlank()) AdminProfileSync.ventasPinSaltAndHash(newPin) else null
+            val timeOff = currentTimeOffFields(app, profile.id)
             val line = AdminProfileSync.profileEventLine(
                 eventId = eventId, tsMillis = now,
                 employeeId = profile.id, name = profile.name, phone = profile.phone,
@@ -223,7 +224,57 @@ object SeneSyncReceiver {
                 createdAtRaw = profile.createdAt, position = profile.puesto,
                 entryHour = schedule?.entryHour, exitHour = schedule?.exitHour,
                 toleranceMin = schedule?.toleranceMin,
-                pinSalt = pinPair?.first, pinHash = pinPair?.second
+                pinSalt = pinPair?.first, pinHash = pinPair?.second,
+                vacationPeriods = timeOff.first, permissionPeriods = timeOff.second
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Listas VAC y PER actuales de un trabajador (para el TR): se leen
+     * sus días guardados con excepción PERMISO o VACACIONES. Solo
+     * periodos vigentes o futuros; "-" si no hay de ese tipo.
+     */
+    fun currentTimeOffFields(context: Context, employeeId: String): Pair<String, String> {
+        val app = context.applicationContext
+        return try {
+            val days = AttendanceStore.loadDays(app, employeeId)
+                .filter { it.value.exception == AttendanceCore.EXCEPTION_PERMISO ||
+                    it.value.exception == AttendanceCore.EXCEPTION_VACACIONES }
+                .mapValues { it.value.exception }
+            AdminProfileSync.timeOffFields(days, AttendanceStore.today())
+        } catch (_: Exception) {
+            "-" to "-"
+        }
+    }
+
+    /**
+     * Guarda un cambio de vacaciones/permisos en la bandeja de salida
+     * para mandarlo a SENE VENTAS (paquete [SYNC] con un evento TR que
+     * solo lleva EMP + VAC/PER: la lista completa aprobada). Se llama
+     * al aprobar y al quitar una excepción. VENTAS conserva todo lo
+     * demás del perfil. False si no hay vínculo o no se pudo guardar
+     * el paquete. No llama al servidor: el envío lo hace
+     * [flushAdminOutbox].
+     */
+    fun queueTimeOffUpdate(context: Context, employeeId: String): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (employeeId.isBlank()) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val timeOff = currentTimeOffFields(app, employeeId)
+            val line = AdminProfileSync.timeOffEventLine(
+                eventId = eventId, tsMillis = now,
+                employeeId = employeeId,
+                vacationPeriods = timeOff.first, permissionPeriods = timeOff.second
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation

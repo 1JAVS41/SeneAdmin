@@ -21,6 +21,14 @@ import javax.crypto.spec.PBEKeySpec
  * formato. Si no se cambió el PIN, no se mandan PSL/PPH y VENTAS conserva
  * el suyo.
  *
+ * Vacaciones/permisos (orden del dueño 2026-12-01 23:28 CST): los días
+ * APROBADOS también viajan a VENTAS dentro del mismo TR (campos VAC y
+ * PER, lista completa por trabajador; "-" = sin nada aprobado). VENTAS
+ * guarda esa lista y no deja iniciar turno en esos días; un día aprobado
+ * nunca es falta y no suma tiempo trabajado. No es un tipo de evento
+ * nuevo (el servidor solo acepta los tipos de su lista y no se tocó):
+ * el TR ya estaba aceptado y los campos nuevos viajan dentro de la línea.
+ *
  * Campos nuevos (propuesta de extensión del diccionario, opcionales): el
  * horario del trabajador, que el TR original no trae: HE = hora de entrada
  * (HH:mm), HX = hora de salida (HH:mm), TOL = tolerancia en minutos.
@@ -122,6 +130,94 @@ object AdminProfileSync {
         }
     }
 
+    // ---- Vacaciones/permisos aprobados (orden del dueño 2026-12-01) ----
+    // Viajan dentro del TR (VAC/PER): la lista COMPLETA de lo aprobado
+    // para ese trabajador. Solo los APROBADOS; los pendientes o
+    // cancelados no viajan. Los periodos ya pasados no se mandan (no
+    // pueden bloquear nada y acortan la línea: cada valor se recorta
+    // a 120 caracteres en el TR).
+
+    private val DATE_FMT = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+        timeZone = java.util.TimeZone.getTimeZone("UTC")
+        isLenient = false
+    }
+
+    /** "2026-12-20" a día epoch (días desde 1970-01-01, UTC). Null si no es fecha. */
+    fun dateToDay(fecha: String): Long? {
+        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(fecha.trim())) return null
+        return try {
+            val ms = DATE_FMT.parse(fecha.trim())?.time ?: return null
+            ms / 86400000L
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /** Día epoch a "yyyy-MM-dd". */
+    fun dayToDate(day: Long): String = DATE_FMT.format(java.util.Date(day * 86400000L))
+
+    /**
+     * Agrupa días sueltos en periodos inicio/fin (días consecutivos se
+     * juntan). Las fechas malas se ignoran. Pura.
+     */
+    fun mergeDaysToPeriods(dates: List<String>): List<Pair<String, String>> {
+        val days = dates.mapNotNull { dateToDay(it) }.toSortedSet()
+        if (days.isEmpty()) return emptyList()
+        val out = mutableListOf<Pair<String, String>>()
+        var start = days.first()
+        var prev = start
+        for (d in days.drop(1)) {
+            if (d == prev + 1) {
+                prev = d
+            } else {
+                out.add(dayToDate(start) to dayToDate(prev))
+                start = d
+                prev = d
+            }
+        }
+        out.add(dayToDate(start) to dayToDate(prev))
+        return out
+    }
+
+    /** Periodos a texto "ini/fin,ini/fin"; "-" si no hay ninguno. */
+    fun serializePeriods(periods: List<Pair<String, String>>): String =
+        if (periods.isEmpty()) "-" else periods.joinToString(",") { it.first + "/" + it.second }
+
+    /**
+     * Listas VAC y PER para el TR a partir de los días con excepción
+     * (fecha -> "PERMISO" o "VACACIONES"). Solo periodos que terminan
+     * hoy o después (los ya pasados no se mandan). Devuelve
+     * (vacaciones, permisos), "-" si no hay de ese tipo. Pura.
+     */
+    fun timeOffFields(days: Map<String, String>, today: String): Pair<String, String> {
+        val todayDay = dateToDay(today) ?: Long.MAX_VALUE
+        val vacDates = days.filter { it.value == "VACACIONES" }.keys.toList()
+        val perDates = days.filter { it.value == "PERMISO" }.keys.toList()
+        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
+        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
+        return serializePeriods(vac) to serializePeriods(per)
+    }
+
+    /**
+     * Línea [EC] de un TR que solo lleva vacaciones/permisos (sin
+     * campos de perfil): se usa cuando se aprueba o se quita una
+     * excepción. VENTAS conserva todo lo demás del perfil.
+     */
+    fun timeOffEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        vacationPeriods: String,
+        permissionPeriods: String
+    ): String {
+        val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
+        sb.append("|TS=").append(tsMillis)
+        sb.append("|EMP=").append(sanitize(employeeId))
+        if (vacationPeriods.isNotBlank()) sb.append("|VAC=").append(sanitize(vacationPeriods))
+        if (permissionPeriods.isNotBlank()) sb.append("|PER=").append(sanitize(permissionPeriods))
+        return sb.toString()
+    }
+
     /** ID único del evento, mismo formato que VENTAS: E + epoch ms + - + secuencia de 3 dígitos. */
     fun newEventId(tsMillis: Long, seq: Long): String =
         "E" + tsMillis + "-" + String.format(Locale.US, "%03d", seq % 1000)
@@ -153,7 +249,9 @@ object AdminProfileSync {
         exitHour: String?,
         toleranceMin: Int?,
         pinSalt: String? = null,
-        pinHash: String? = null
+        pinHash: String? = null,
+        vacationPeriods: String? = null,
+        permissionPeriods: String? = null
     ): String {
         val fields = mutableListOf<Pair<String, String>>()
         fields.add("EMP" to employeeId)
@@ -175,6 +273,8 @@ object AdminProfileSync {
             fields.add("PSL" to pinSalt!!.trim())
             fields.add("PPH" to pinHash!!.trim())
         }
+        if (!vacationPeriods.isNullOrBlank()) fields.add("VAC" to vacationPeriods.trim())
+        if (!permissionPeriods.isNullOrBlank()) fields.add("PER" to permissionPeriods.trim())
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
         for ((k, v) in fields) if (v.isNotBlank()) sb.append("|").append(k).append("=").append(sanitize(v))

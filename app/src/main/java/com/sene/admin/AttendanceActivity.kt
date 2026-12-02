@@ -1029,6 +1029,16 @@ class AttendanceActivity : Activity() {
             cardLine(info, "$label el $existingDate" + motiveSuffix(existing.exceptionMotive))
             smallButton(info, "QUITAR EXCEPCIÓN") {
                 val ok = try { AttendanceStore.clearException(this, targetId, existingDate) } catch (_: Exception) { false }
+                if (ok) {
+                    // Cambio 6 + vacaciones/permisos: el cambio también
+                    // viaja a SENE VENTAS (TR con la lista VAC/PER
+                    // actualizada, sin ese día).
+                    try {
+                        if (SeneSyncReceiver.queueTimeOffUpdate(this, targetId)) {
+                            Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+                        }
+                    } catch (_: Exception) { }
+                }
                 toast(if (ok) "Excepción quitada." else "No se pudo quitar la excepción.")
                 render()
             }
@@ -1045,6 +1055,14 @@ class AttendanceActivity : Activity() {
                 AttendanceStore.setException(this, targetId, date, exceptionType, motive, "patron")
             } catch (_: Exception) { false }
             if (!ok) { toast("No se pudo guardar."); return@button }
+            // Cambio 6 + vacaciones/permisos: el día aprobado también
+            // viaja a SENE VENTAS (TR con la lista VAC/PER actualizada)
+            // para que no deje iniciar turno ese día.
+            try {
+                if (SeneSyncReceiver.queueTimeOffUpdate(this, targetId)) {
+                    Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+                }
+            } catch (_: Exception) { }
             toast("Guardado.")
             mode = Mode.DETAIL; render()
         }
