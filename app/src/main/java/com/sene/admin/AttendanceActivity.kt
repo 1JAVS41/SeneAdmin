@@ -64,7 +64,6 @@ class AttendanceActivity : Activity() {
     private var reportStart = ""
     private var reportEnd = ""
     private var reportWorkerId = ""
-    private var reportRange = "Semana"
 
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
@@ -505,7 +504,17 @@ class AttendanceActivity : Activity() {
         // eventos de SENE VENTAS; el patrón no las registra a mano.
         // (El registro por PIN — Mode.PIN y Mode.REGISTER — sigue en el
         // código, pero ya no tiene entrada desde este panel.)
-        button("REPORTE") { startReport() }
+        // Cambio 4 (2026-12-01): el reporte es la semana completa que
+        // corresponde, del trabajador seleccionado en el panel. Sin
+        // trabajador elegido no se abre el reporte.
+        button("REPORTE") {
+            val chosen = filterWorkerId?.takeIf { it.isNotBlank() }
+            if (chosen == null) {
+                toast("Elige un trabajador para ver su reporte.")
+            } else {
+                startReport(chosen, panelDate)
+            }
+        }
     }
 
     private fun passesStatusFilter(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): Boolean {
@@ -1060,10 +1069,8 @@ class AttendanceActivity : Activity() {
 
     // ---- Reporte ----
 
-    private fun startReport(workerId: String = "") {
-        reportRange = "Semana"
-        val today = AttendanceStore.today()
-        reportStart = weekMonday(today)
+    private fun startReport(workerId: String, baseDate: String = AttendanceStore.today()) {
+        reportStart = weekMonday(baseDate)
         reportEnd = addDays(reportStart, 6)
         reportWorkerId = workerId
         refreshReportText()
@@ -1079,49 +1086,12 @@ class AttendanceActivity : Activity() {
 
     private fun renderReport() {
         sectionTitle("REPORTE DE ASISTENCIAS")
-        val rangeOptions = arrayOf("Día", "Semana", "Quincena", "Mes")
-        button("Rango: $reportRange ($reportStart a $reportEnd)") {
-            val checked = rangeOptions.indexOf(reportRange).coerceAtLeast(0)
-            AlertDialog.Builder(this)
-                .setTitle("Rango del reporte")
-                .setSingleChoiceItems(rangeOptions, checked) { dialog, which ->
-                    reportRange = rangeOptions[which]
-                    val base = AttendanceStore.today()
-                    when (reportRange) {
-                        "Día" -> { reportStart = base; reportEnd = base }
-                        "Semana" -> { reportStart = weekMonday(base); reportEnd = addDays(reportStart, 6) }
-                        "Quincena" -> { reportStart = base.substring(0, 8) + "01"; reportEnd = base.substring(0, 8) + "15" }
-                        "Mes" -> {
-                            reportStart = base.substring(0, 8) + "01"
-                            reportEnd = addDays(base.substring(0, 8) + "01", 30)
-                            // Fin de mes real: último día antes del día 1 del mes siguiente.
-                            val nextMonthFirst = try {
-                                val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(reportStart)!!
-                                val cal = Calendar.getInstance().apply { time = parsed; add(Calendar.MONTH, 1) }
-                                SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
-                            } catch (_: Exception) { reportEnd }
-                            reportEnd = prevDay(nextMonthFirst)
-                        }
-                    }
-                    refreshReportText()
-                    dialog.dismiss(); render()
-                }
-                .setNegativeButton("CANCELAR", null).show()
-        }
-        val all = profiles()
-        button("Trabajador: ${if (reportWorkerId.isBlank()) "Todos" else profileName(reportWorkerId)}") {
-            val names = listOf("Todos") + all.map { it.name }
-            val ids = listOf("") + all.map { it.id }
-            val checked = ids.indexOf(reportWorkerId).coerceAtLeast(0)
-            AlertDialog.Builder(this)
-                .setTitle("Trabajador del reporte")
-                .setSingleChoiceItems(names.toTypedArray(), checked) { dialog, which ->
-                    reportWorkerId = ids[which]
-                    refreshReportText()
-                    dialog.dismiss(); render()
-                }
-                .setNegativeButton("CANCELAR", null).show()
-        }
+        // Cambio 4 (2026-12-01): el reporte es siempre la semana completa
+        // que corresponde, del trabajador seleccionado. Ya no se elige
+        // rango ni trabajador aquí: eso se eligió en el panel.
+        val headCard = card()
+        cardTitle(headCard, profileName(reportWorkerId))
+        cardLine(headCard, "Semana del $reportStart al $reportEnd", bold = true)
         val reportCard = card()
         if (reportText.isBlank()) {
             cardLine(reportCard, "Sin datos para ese rango.")
