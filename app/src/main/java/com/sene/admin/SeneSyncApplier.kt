@@ -106,7 +106,7 @@ interface SeneSyncBackend {
     fun recordWorkerProfile(
         event: SyncEvent, employeeId: String, name: String, phone: String?,
         salaryCents: Long, payDay: String, workDays: String, hours: Int,
-        createdAt: String, position: String?
+        createdAt: String, position: String?, active: Boolean? = null
     ): Boolean
 }
 
@@ -251,7 +251,14 @@ object SeneSyncApplier {
                     event.field("TEL"), event.money("SUE") ?: 0L,
                     event.field("DIA")!!, event.field("DLAB")!!,
                     event.intField("HOR") ?: 0, event.field("FCH")!!,
-                    event.field("PUE")
+                    event.field("PUE"),
+                    // ACT (decisión del dueño 2026-12-02): "1" activo,
+                    // "0" desactivado; si no viene, se conserva lo que había.
+                    when (event.field("ACT")?.trim()) {
+                        "1" -> true
+                        "0" -> false
+                        else -> null
+                    }
                 )
                 else -> false
             }

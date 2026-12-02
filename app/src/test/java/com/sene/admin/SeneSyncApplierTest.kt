@@ -169,7 +169,7 @@ class SeneSyncApplierTest {
         override fun recordWorkerProfile(
             event: SyncEvent, employeeId: String, name: String, phone: String?,
             salaryCents: Long, payDay: String, workDays: String, hours: Int,
-            createdAt: String, position: String?
+            createdAt: String, position: String?, active: Boolean?
         ): Boolean {
             if (profiles.any { it.id == event.id }) return true
             profiles.add(event)

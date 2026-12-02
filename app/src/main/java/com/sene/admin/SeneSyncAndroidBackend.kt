@@ -405,7 +405,7 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
     override fun recordWorkerProfile(
         event: SyncEvent, employeeId: String, name: String, phone: String?,
         salaryCents: Long, payDay: String, workDays: String, hours: Int,
-        createdAt: String, position: String?
+        createdAt: String, position: String?, active: Boolean?
     ): Boolean {
         // Un perfil dado de baja por el dueño nunca resucita por sync
         // (igual que importProfile con los reportes).
@@ -427,7 +427,10 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
             hours,
             createdAt.ifBlank { old?.createdAt.orEmpty() },
             old?.firstShiftAt.orEmpty(),
-            position ?: old?.puesto.orEmpty()
+            position ?: old?.puesto.orEmpty(),
+            // ACT (decisión del dueño 2026-12-02): si el TR no lo trae,
+            // se conserva lo que había; los perfiles viejos son activos.
+            active ?: old?.active ?: true
         )
         return try {
             OwnerPayrollStore.upsertProfile(app, profile)

@@ -10,7 +10,7 @@ import java.util.Locale
 import java.util.UUID
 
 object OwnerPayrollStore {
-    data class Profile(val id:String,val name:String,val phone:String,val weeklySalaryCents:Long,val payDay:String,val workDays:String,val hours:Int,val createdAt:String="",val firstShiftAt:String="",val puesto:String="")
+    data class Profile(val id:String,val name:String,val phone:String,val weeklySalaryCents:Long,val payDay:String,val workDays:String,val hours:Int,val createdAt:String="",val firstShiftAt:String="",val puesto:String="",val active:Boolean=true)
     data class Entry(val id:String,val profileId:String,val type:String,val date:String,val description:String,val amountCents:Long,val payrollId:String)
     data class Payroll(val id:String,val profileId:String,val period:String,val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,val loanCents:Long,val consumptionCents:Long,val netCents:Long,val status:String,val createdAt:String,val paidAt:String,val deliveredCents:Long)
     /**
@@ -37,7 +37,7 @@ object OwnerPayrollStore {
     private fun saveArray(c:Context,key:String,a:JSONArray)=prefs(c).edit().putString(key,a.toString()).commit()
 
     fun profiles(c:Context):List<Profile>{
-        val a=array(c,PROFILES);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);Profile(o.getString("id"),o.getString("name"),o.optString("phone"),o.optLong("salary"),o.optString("payDay"),o.optString("workDays"),o.optInt("hours",0),o.optString("createdAt"),o.optString("firstShiftAt"),o.optString("puesto"))}catch(_:Exception){null}}
+        val a=array(c,PROFILES);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);Profile(o.getString("id"),o.getString("name"),o.optString("phone"),o.optLong("salary"),o.optString("payDay"),o.optString("workDays"),o.optInt("hours",0),o.optString("createdAt"),o.optString("firstShiftAt"),o.optString("puesto"),o.optBoolean("active",true))}catch(_:Exception){null}}
     }
     fun profile(c:Context,id:String)=profiles(c).firstOrNull{it.id==id}
 
@@ -118,7 +118,7 @@ object OwnerPayrollStore {
         if(!replaced)a.put(profileJson(normalized))
         return saveArray(c,PROFILES,a)
     }
-    private fun profileJson(p:Profile)=JSONObject().put("id",p.id).put("name",p.name).put("phone",p.phone).put("salary",p.weeklySalaryCents).put("payDay",p.payDay).put("workDays",p.workDays).put("hours",p.hours).put("createdAt",p.createdAt).put("firstShiftAt",p.firstShiftAt).put("puesto",p.puesto)
+    private fun profileJson(p:Profile)=JSONObject().put("id",p.id).put("name",p.name).put("phone",p.phone).put("salary",p.weeklySalaryCents).put("payDay",p.payDay).put("workDays",p.workDays).put("hours",p.hours).put("createdAt",p.createdAt).put("firstShiftAt",p.firstShiftAt).put("puesto",p.puesto).put("active",p.active)
 
     private fun reportValue(lines:List<String>,vararg labels:String):String {
         val line=lines.firstOrNull { raw ->

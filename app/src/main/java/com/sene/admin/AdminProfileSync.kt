@@ -33,6 +33,8 @@ import javax.crypto.spec.PBEKeySpec
  * horario del trabajador, que el TR original no trae: HE = hora de entrada
  * (HH:mm), HX = hora de salida (HH:mm), TOL = tolerancia en minutos.
  * Si no hay horario, se omiten y VENTAS conserva el suyo.
+ * ACT = trabajador activo (decisión del dueño 2026-12-02): "1" activo,
+ * "0" desactivado. Si no se manda, VENTAS conserva lo que tenía.
  *
  * Estado del servidor: desde el 2026-12-02 el servidor ya acepta el
  * camino inverso (FROM=SENEADMIN, TO=VENTAS) con cola por dirección y
@@ -252,7 +254,8 @@ object AdminProfileSync {
         pinSalt: String? = null,
         pinHash: String? = null,
         vacationPeriods: String? = null,
-        permissionPeriods: String? = null
+        permissionPeriods: String? = null,
+        active: Boolean? = null
     ): String {
         val fields = mutableListOf<Pair<String, String>>()
         fields.add("EMP" to employeeId)
@@ -276,6 +279,7 @@ object AdminProfileSync {
         }
         if (!vacationPeriods.isNullOrBlank()) fields.add("VAC" to vacationPeriods.trim())
         if (!permissionPeriods.isNullOrBlank()) fields.add("PER" to permissionPeriods.trim())
+        if (active != null) fields.add("ACT" to if (active) "1" else "0")
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
         for ((k, v) in fields) if (v.isNotBlank()) sb.append("|").append(k).append("=").append(sanitize(v))

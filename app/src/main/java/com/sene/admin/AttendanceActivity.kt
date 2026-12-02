@@ -153,6 +153,14 @@ class AttendanceActivity : Activity() {
         }
     }
 
+    /** Fecha de inicio válida: aaaa-mm-dd con fecha real (2026-12-01). */
+    private fun validStartDate(raw: String): Boolean {
+        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(raw.trim())) return false
+        return try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(raw.trim()) != null
+        } catch (_: Exception) { false }
+    }
+
     private fun hoursText(millis: Long): String {
         val totalMin = millis / 60000L
         return "${totalMin / 60} h ${totalMin % 60} min"
@@ -374,6 +382,15 @@ class AttendanceActivity : Activity() {
             }
             val worker = try { AttendanceStore.verifyWorkerPin(this, pin) } catch (_: Exception) { null }
             if (!worker.isNullOrBlank()) {
+                // Trabajador desactivado por el patrón (decisión del dueño
+                // 2026-12-02): el PIN es correcto pero no puede iniciar
+                // turno hasta que lo reactiven. La verificación del PIN
+                // no cambia: solo se revisa el estado después de validar.
+                val workerProfile = try { OwnerPayrollStore.profile(this, worker) } catch (_: Exception) { null }
+                if (workerProfile != null && !workerProfile.active) {
+                    toast("Este trabajador está desactivado. Pídele al patrón que lo reactive.")
+                    return@button
+                }
                 isPatron = false; workerId = worker
                 mode = Mode.REGISTER
                 render()
@@ -936,14 +953,26 @@ class AttendanceActivity : Activity() {
         }
         val hasPin = try { AttendanceStore.hasWorkerPin(this, targetId) } catch (_: Exception) { false }
         cardLine(info, if (hasPin) "El trabajador ya tiene PIN." else "El trabajador aún no tiene PIN.")
+        cardLine(info, if (profile.active) "Estado: Activo." else "Estado: Desactivado (no puede iniciar turno).")
+        cardLine(info, "Día de descanso: los días que no son laborales (se calcula solo).")
         val salaryField = field("Sueldo semanal (pesos)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, moneyPlain(profile.weeklySalaryCents))
         val workDaysField = field("Días laborales (separados por coma)", InputType.TYPE_CLASS_TEXT, profile.workDays)
         val payDayField = field("Día de pago (por ejemplo sábado)", InputType.TYPE_CLASS_TEXT, profile.payDay)
         val entryField = field("Hora de entrada (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.entryHour ?: "08:00")
         val exitField = field("Hora de salida (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.exitHour ?: "17:00")
         val toleranceField = field("Tolerancia en minutos", InputType.TYPE_CLASS_NUMBER, (current?.toleranceMin ?: 0).toString())
-        val pin1Field = field("PIN nuevo del trabajador (4-8 dígitos, vacío = no cambiar)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
-        val pin2Field = field("Repite el PIN nuevo", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        // Teléfono obligatorio (decisión del dueño 2026-12-02): en el
+        // registro ya se pedía; aquí no existía el campo y el perfil
+        // podía quedar sin teléfono. Misma regla: 10 a 15 dígitos.
+        val phoneField = field("Teléfono (obligatorio, 10 a 15 dígitos)", InputType.TYPE_CLASS_PHONE, profile.phone)
+        // Fecha de inicio (decisión del dueño 2026-12-02): es la fecha
+        // de creación del perfil; antes se ponía sola al registrar y no
+        // se podía corregir. Se guarda con la hora que ya tenía.
+        val startDatePrefill = profile.createdAt.trim().take(10).takeIf { validStartDate(it) } ?: AttendanceStore.today()
+        val startDateField = field("Fecha de inicio (aaaa-mm-dd)", InputType.TYPE_CLASS_DATETIME, startDatePrefill)
+        // PIN del trabajador: se pide UNA vez (decisión del dueño
+        // 2026-12-02). Antes se pedía dos veces (nuevo + repetirlo).
+        val pinField = field("PIN nuevo del trabajador (4-8 dígitos, vacío = no cambiar)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         button("GUARDAR PERFIL", primary = true) {
             val salary = SeneSyncProtocol.moneyToCents(salaryField.text.toString().trim())
             if (salary == null || salary < 0L) {
@@ -969,18 +998,28 @@ class AttendanceActivity : Activity() {
             if (tolerance == null || tolerance !in 0..120) {
                 toast("La tolerancia debe ser un número de 0 a 120 minutos."); return@button
             }
-            val pin1 = pin1Field.text.toString().trim()
-            val pin2 = pin2Field.text.toString().trim()
-            if (pin1.isNotEmpty() || pin2.isNotEmpty()) {
-                if (pin1 != pin2) { toast("Los dos PIN no coinciden."); return@button }
-                if (pin1.length !in 4..8 || pin1.any { !it.isDigit() }) {
-                    toast("El PIN tiene de 4 a 8 dígitos."); return@button
-                }
+            val cleanPhone = phoneField.text.toString().filter { it.isDigit() }
+            if (cleanPhone.length !in 10..15) {
+                toast("El teléfono es obligatorio, con 10 a 15 dígitos."); return@button
+            }
+            val startDate = startDateField.text.toString().trim()
+            if (!validStartDate(startDate)) {
+                toast("La fecha de inicio debe ser aaaa-mm-dd (por ejemplo 2026-12-01)."); return@button
+            }
+            val existingTime = profile.createdAt.trim().let {
+                if (it.length > 10 && it[10] == ' ') it.substring(11).takeIf { time -> time.isNotBlank() } else null
+            } ?: "00:00:00"
+            val newCreatedAt = "$startDate $existingTime"
+            val pin1 = pinField.text.toString().trim()
+            if (pin1.isNotEmpty() && (pin1.length !in 4..8 || pin1.any { !it.isDigit() })) {
+                toast("El PIN tiene de 4 a 8 dígitos."); return@button
             }
             val updated = profile.copy(
                 weeklySalaryCents = salary,
                 payDay = payDay,
-                workDays = workDays
+                workDays = workDays,
+                phone = cleanPhone,
+                createdAt = newCreatedAt
             )
             val savedProfile = try { OwnerPayrollStore.upsertProfile(this, updated) } catch (_: Exception) { false }
             if (!savedProfile) { toast("No se pudo guardar el perfil."); return@button }
@@ -1004,6 +1043,51 @@ class AttendanceActivity : Activity() {
             }
             toast("Perfil guardado.")
             mode = Mode.DETAIL; render()
+        }
+        // Desactivar / reactivar (decisión del dueño 2026-12-02): no
+        // existía. El trabajador desactivado no puede iniciar turno
+        // con su PIN; sus datos y su historial se conservan. El cambio
+        // también se manda a SENE VENTAS en el TR (campo ACT).
+        button(if (profile.active) "DESACTIVAR TRABAJADOR" else "REACTIVAR TRABAJADOR") {
+            val deactivating = profile.active
+            AlertDialog.Builder(this)
+                .setTitle(if (deactivating) "DESACTIVAR TRABAJADOR" else "REACTIVAR TRABAJADOR")
+                .setMessage(
+                    if (deactivating) "¿Desactivar a ${profile.name}? Ya no podrá iniciar turno con su PIN hasta que lo reactives. Sus datos y su historial se conservan."
+                    else "¿Reactivar a ${profile.name}? Volverá a poder iniciar turno con su PIN."
+                )
+                .setPositiveButton(if (deactivating) "DESACTIVAR" else "REACTIVAR") { _, _ ->
+                    val toggled = profile.copy(active = !profile.active)
+                    val savedToggle = try { OwnerPayrollStore.upsertProfile(this, toggled) } catch (_: Exception) { false }
+                    if (!savedToggle) { toast("No se pudo guardar el cambio."); return@setPositiveButton }
+                    val currentSchedule = try { AttendanceStore.schedule(this, targetId) } catch (_: Exception) { null }
+                    val queuedToggle = try { SeneSyncReceiver.queueProfileUpdate(this, toggled, currentSchedule) } catch (_: Exception) { false }
+                    if (queuedToggle) {
+                        Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+                    }
+                    toast(if (toggled.active) "Trabajador reactivado." else "Trabajador desactivado.")
+                    render()
+                }
+                .setNegativeButton("CANCELAR", null)
+                .show()
+        }
+        // Borrar trabajador (decisión del dueño 2026-12-02): ya existía
+        // en "ADMINISTRAR TRABAJADORES" de la pantalla principal, pero
+        // no en este formulario. Misma acción y mismo aviso.
+        button("BORRAR TRABAJADOR") {
+            AlertDialog.Builder(this)
+                .setTitle("BORRAR TRABAJADOR")
+                .setMessage("¿Deseas eliminar el perfil de ${profile.name}? También se eliminarán sus datos de nómina, movimientos y asistencia guardados en SENE ADMIN. Los reportes importados se conservarán.")
+                .setPositiveButton("ELIMINAR") { _, _ ->
+                    if (OwnerPayrollStore.deleteProfile(this, targetId)) {
+                        Toast.makeText(this, "Perfil eliminado", Toast.LENGTH_LONG).show()
+                        mode = Mode.PANEL; render()
+                    } else {
+                        toast("No se pudo eliminar el perfil.")
+                    }
+                }
+                .setNegativeButton("CANCELAR", null)
+                .show()
         }
         button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
     }

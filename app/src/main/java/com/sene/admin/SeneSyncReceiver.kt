@@ -225,7 +225,8 @@ object SeneSyncReceiver {
                 entryHour = schedule?.entryHour, exitHour = schedule?.exitHour,
                 toleranceMin = schedule?.toleranceMin,
                 pinSalt = pinPair?.first, pinHash = pinPair?.second,
-                vacationPeriods = timeOff.first, permissionPeriods = timeOff.second
+                vacationPeriods = timeOff.first, permissionPeriods = timeOff.second,
+                active = profile.active
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
