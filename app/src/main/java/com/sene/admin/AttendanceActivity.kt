@@ -105,7 +105,8 @@ class AttendanceActivity : Activity() {
 
     private fun dayStatus(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): String {
         val expected = (profile.hours.coerceIn(1, 24) * 3600000L)
-        return AttendanceCore.dayStatus(day, panelDate, AttendanceStore.today(), isScheduled(profile, panelDate), expected)
+        return AttendanceCore.dayStatus(day, panelDate, AttendanceStore.today(), isScheduled(profile, panelDate), expected,
+            AttendanceStore.effectiveStartDate(this, profile.id, profile))
     }
 
     private fun prevDay(date: String): String {
@@ -408,7 +409,12 @@ class AttendanceActivity : Activity() {
                 val totals = try {
                     AttendanceStore.panelTotals(this, panelDate)
                 } catch (_: Exception) {
-                    AttendanceCore.panelTotals(daysByWorker, panelDate, AttendanceStore.today(), workDaysByWorker)
+                    // Respaldo sin la evidencia del primer día guardado:
+                    // solo la fecha de creación y el primer turno del perfil.
+                    val createdByWorker = all.associate {
+                        it.id to AttendanceCore.effectiveStartDate(it.createdAt, it.firstShiftAt)
+                    }
+                    AttendanceCore.panelTotals(daysByWorker, panelDate, AttendanceStore.today(), workDaysByWorker, createdByWorker)
                 }
                 cardLine(totalsCard, "Trabajadores: ${totals.totalWorkers} · Entraron: ${totals.entered} · No entraron: ${totals.notEntered}")
                 cardLine(totalsCard, "Retardos: ${totals.late} · En curso: ${totals.inProgress} · Salieron: ${totals.exited}")

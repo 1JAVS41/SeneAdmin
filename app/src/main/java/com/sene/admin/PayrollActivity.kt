@@ -461,7 +461,12 @@ class PayrollActivity : Activity() {
                     if(workDays.isBlank()){days.error="Días laborales obligatorios";valid=false}
                     if(workHours==null||workHours !in 1..24){hours.error="Indica entre 1 y 24 horas";valid=false}
                     if(!valid)return@setOnClickListener
-                    val ok=OwnerPayrollStore.upsertProfile(this,OwnerPayrollStore.Profile(workerId,workerName,cleanPhone,amount!!,payDay,workDays,workHours!!))
+                    // La fecha de creación se guarda al registrar: sin ella,
+                    // los días anteriores al perfil se mostrarían como falta.
+                    // Si el ID ya existía, se conserva su fecha original.
+                    val createdAt=OwnerPayrollStore.profile(this,workerId)?.createdAt?.takeIf{it.isNotBlank()}
+                        ?:java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(java.util.Date())
+                    val ok=OwnerPayrollStore.upsertProfile(this,OwnerPayrollStore.Profile(workerId,workerName,cleanPhone,amount!!,payDay,workDays,workHours!!,createdAt))
                     if(!ok){Toast.makeText(this,"No se pudo guardar el perfil",Toast.LENGTH_LONG).show();return@setOnClickListener}
                     d.dismiss();render()
                 }}

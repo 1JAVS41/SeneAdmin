@@ -818,6 +818,26 @@ object AttendanceStore {
         return hours.coerceIn(1, 24).toLong() * 60 * 60_000L
     }
 
+    /**
+     * Fecha desde la que el trabajador puede tener faltas: la creación de
+     * su perfil; si no se guardó, la evidencia más antigua DE ESTE PERFIL
+     * (primer inicio de turno o primer día guardado). "" si no hay nada:
+     * esos días no son falta, son sin registro. Nunca se inventa una
+     * fecha ni se usan los días de otro trabajador.
+     */
+    fun effectiveStartDate(profile: OwnerPayrollStore.Profile?, days: Map<String, DayRecord>): String {
+        return AttendanceCore.effectiveStartDate(
+            profile?.createdAt.orEmpty(), profile?.firstShiftAt.orEmpty(),
+            days.keys.minOrNull().orEmpty()
+        )
+    }
+
+    /** Lo mismo, cargando los días guardados del trabajador. */
+    fun effectiveStartDate(c: Context, employeeId: String, profile: OwnerPayrollStore.Profile?): String {
+        val days = try { loadDays(c, employeeId) } catch (_: Exception) { emptyMap() }
+        return effectiveStartDate(profile, days)
+    }
+
     fun periodSummary(
         c: Context,
         employeeId: String,
@@ -830,7 +850,8 @@ object AttendanceStore {
         val sched = schedule(c, employeeId)
         return AttendanceCore.periodSummary(
             days, startDate, endDate, workDays, today(),
-            expectedMillisPerDay(sched, profile?.hours ?: 9)
+            expectedMillisPerDay(sched, profile?.hours ?: 9),
+            effectiveStartDate(profile, days)
         )
     }
 
@@ -847,7 +868,8 @@ object AttendanceStore {
         val sched = schedule(c, employeeId)
         return AttendanceCore.monthSummary(
             days, startDate, endDate, workDays, today(),
-            expectedMillisPerDay(sched, profile?.hours ?: 9)
+            expectedMillisPerDay(sched, profile?.hours ?: 9),
+            effectiveStartDate(profile, days)
         )
     }
 
@@ -856,11 +878,16 @@ object AttendanceStore {
         val profiles = try { OwnerPayrollStore.profiles(c) } catch (_: Exception) { emptyList() }
         val daysByWorker = linkedMapOf<String, DayRecord?>()
         val workDaysByWorker = linkedMapOf<String, Set<String>>()
+        val createdByWorker = linkedMapOf<String, String>()
         for (profile in profiles) {
-            daysByWorker[profile.id] = loadDay(c, profile.id, date)
+            val days = try { loadDays(c, profile.id) } catch (_: Exception) { emptyMap() }
+            // El día se lee como antes (loadDay); los días completos solo
+            // aportan la evidencia del primer día guardado.
+            daysByWorker[profile.id] = try { loadDay(c, profile.id, date) } catch (_: Exception) { days[date] }
             workDaysByWorker[profile.id] = parseWorkDays(profile.workDays)
+            createdByWorker[profile.id] = effectiveStartDate(profile, days)
         }
-        return AttendanceCore.panelTotals(daysByWorker, date, today(), workDaysByWorker)
+        return AttendanceCore.panelTotals(daysByWorker, date, today(), workDaysByWorker, createdByWorker)
     }
 
     /** Hoy en "yyyy-MM-dd". */
@@ -879,9 +906,10 @@ object AttendanceStore {
         date: String,
         today: String,
         scheduled: Boolean,
-        expectedMillis: Long
+        expectedMillis: Long,
+        profileCreatedDate: String = ""
     ): String? {
-        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis)
+        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis, profileCreatedDate)
         if (day == null && !scheduled) return null
         if (day == null && date >= today) return null
         if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null
@@ -933,12 +961,13 @@ object AttendanceStore {
             val workDays = parseWorkDays(profile?.workDays.orEmpty())
             val sched = schedule(c, workerId)
             val expected = expectedMillisPerDay(sched, profile?.hours ?: 9)
+            val start = effectiveStartDate(profile, days)
             val lines = mutableListOf<String>()
             var current = startDate
             while (current <= endDate && current.isNotBlank()) {
                 val day = days[current]
                 val scheduled = AttendanceCore.dayOfWeekName(current) in workDays
-                val line = dayLine(day, current, today, scheduled, expected)
+                val line = dayLine(day, current, today, scheduled, expected, start)
                 if (line != null) {
                     lines.add(line)
                     anyData = true
@@ -946,7 +975,7 @@ object AttendanceStore {
                 current = AttendanceCore.nextDay(current)
             }
             val summary = AttendanceCore.periodSummary(
-                days, startDate, endDate, workDays, today, expected
+                days, startDate, endDate, workDays, today, expected, start
             )
             if (lines.isEmpty() && summary.workedDays == 0 && summary.absenceCount == 0 &&
                 summary.permissionDays == 0 && summary.vacationDays == 0

@@ -279,7 +279,7 @@ object OwnerPayrollStore {
     fun weekAttendance(c:Context,p:Profile):List<DayAttendance> {
         val all=try{JSONObject(prefs(c).getString("attendance_days","{}")?:"{}")}catch(_:Exception){JSONObject()}
         val worker=all.optJSONObject(p.id)?:JSONObject()
-        val createdDate=payrollStartDate(p);val today=Calendar.getInstance();val payDay=payDayNumber(p.payDay)
+        val createdDate=faltaStartDate(c,p);val today=Calendar.getInstance();val payDay=payDayNumber(p.payDay)
         val weekEnd=Calendar.getInstance().apply{val delta=(payDay-get(Calendar.DAY_OF_WEEK)+7)%7;add(Calendar.DAY_OF_YEAR,delta)}
         val weekStart=Calendar.getInstance().apply{timeInMillis=weekEnd.timeInMillis;add(Calendar.DAY_OF_YEAR,-6)}
         val scheduled=p.workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
@@ -306,7 +306,11 @@ object OwnerPayrollStore {
                 // los días pasados sin registro quedan como "Aún no tenía registro",
                 // no como "No asistió" (antes scheduled.isEmpty() los marcaba a
                 // todos como laborables y caían en NOT_WORKED).
-                else->if(scheduled.isEmpty()||(createdDate.isNotBlank()&&key<createdDate))"NO_RECORD" else "NOT_WORKED"
+                // Falta por fecha de creación: un día sin registro anterior a
+                // la creación del perfil no es falta; y si no se conoce la
+                // fecha ni hay evidencia (createdDate en blanco), tampoco es
+                // falta: nunca se inventa una fecha de creación.
+                else->if(scheduled.isEmpty()||createdDate.isBlank()||key<createdDate)"NO_RECORD" else "NOT_WORKED"
             }
             DayAttendance(dayName.uppercase(Locale("es","MX")),SimpleDateFormat("dd/MM",Locale("es","MX")).format(date.time),
                 status,record.optString("started"),record.optString("closed"),shifts)
@@ -335,7 +339,7 @@ object OwnerPayrollStore {
         val payDay=payDayNumber(p.payDay)
         val payrollPeriod=periodForDate(period,payDay)
         val periodStart=try{val d=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(payrollPeriod)!!;Calendar.getInstance().apply{time=d;add(Calendar.DAY_OF_YEAR,-6)}.let{SimpleDateFormat("yyyy-MM-dd",Locale.US).format(it.time)}}catch(_:Exception){payrollPeriod}
-        val effectiveStart=payrollStartDate(p)
+        val effectiveStart=faltaStartDate(c,p)
         val eligibleStart=if(effectiveStart.isBlank()||effectiveStart<periodStart)periodStart else effectiveStart
         val eligibleDays=scheduledDayCount(eligibleStart,payrollPeriod,p.workDays)
         val count=reportedCount.coerceAtMost(eligibleDays)
@@ -375,7 +379,7 @@ object OwnerPayrollStore {
         val start=parseReportTimestamp(reportValue(lines,"HORA DE ENTRADA"))
         val day=if(start>0L)SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date(start)) else isoDate(r.date)
         if(day.isBlank())return true
-        val effectiveStart=payrollStartDate(p)
+        val effectiveStart=faltaStartDate(c,p)
         if(effectiveStart.isNotBlank()&&day<effectiveStart)return true
         val period=periodForDate(day,payDayNumber(p.payDay))
         if(period.isBlank()||payrolls(c,r.workerId).any{it.period==period&&it.status=="PAGADA"})return true
@@ -747,6 +751,40 @@ object OwnerPayrollStore {
         }
     }
 
+    /**
+     * Fecha desde la que un trabajador puede tener faltas en nómina: la
+     * creación del perfil cuando se conoce (lo que ya devuelve
+     * [payrollStartDate]); si no se guardó, la evidencia más antigua DE
+     * ESTE PERFIL: su primer día guardado en attendance_days (solo su
+     * id, nunca los días de otro trabajador). "" cuando no hay nada:
+     * esos días no son falta, son sin registro. Nunca se inventa una
+     * fecha. Solo se usa para la regla de faltas (semana, faltas
+     * reportadas, salida anticipada y faltas sin registro); el devengado
+     * del sueldo sigue usando [payrollStartDate] sin cambios.
+     */
+    fun faltaStartDate(p:Profile,earliestAttendanceDay:String):String {
+        val known=payrollStartDate(p)
+        if(known.isNotBlank())return known
+        return isoDate(earliestAttendanceDay)
+    }
+
+    /** Lo mismo, leyendo el primer día guardado de este perfil. */
+    private fun faltaStartDate(c:Context,p:Profile):String {
+        return faltaStartDate(p,earliestAttendanceDay(c,p.id))
+    }
+
+    /** Primer día guardado de un trabajador en attendance_days ("" si no hay). Solo su id. */
+    private fun earliestAttendanceDay(c:Context,profileId:String):String {
+        val worker=try{JSONObject(prefs(c).getString("attendance_days","{}")?:"{}").optJSONObject(profileId)}catch(_:Exception){null}?:return ""
+        var earliest=""
+        val keys=worker.keys()
+        while(keys.hasNext()){
+            val key=keys.next()
+            if(key.length==10&&(earliest.isBlank()||key<earliest))earliest=key
+        }
+        return earliest
+    }
+
     private fun scheduledDayCount(start:String,end:String,workDays:String):Int {
         if(start.isBlank()||end.isBlank()||start>end)return 0
         val names=workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
@@ -769,8 +807,10 @@ object OwnerPayrollStore {
 
     private fun syncUnrecordedAbsences(c:Context,p:Profile,periodEnd:String,periodStart:String) {
         if(payrolls(c,p.id).any{it.period==periodEnd&&it.status=="PAGADA"})return
-        val effective=payrollStartDate(p)
-        val start=if(effective.isNotBlank()&&effective>periodStart)effective else periodStart
+        val effective=faltaStartDate(c,p)
+        // Sin fecha conocida ni evidencia, no se cuenta ninguna falta:
+        // esos días no son falta, son sin registro.
+        val start=if(effective.isBlank())"" else if(effective>periodStart)effective else periodStart
         val today=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
         val yesterday=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Calendar.getInstance().apply{add(Calendar.DAY_OF_YEAR,-1)}.time)
         val end=if(today<=periodEnd) minOf(periodEnd,yesterday) else periodEnd
