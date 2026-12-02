@@ -394,4 +394,92 @@ class OwnerPayrollStoreTest {
         assertEquals(27431L, 50000L - net.loanCents)
     }
 
+    // FIXTURE COMPARTIDO con VENTAS (ronda de reconciliación del neto,
+    // 2026-12-01): el mismo fixture, tal cual, en las dos apps. Mónica
+    // Isabel, sueldo semanal $2,500.00 (250000 centavos), 6 días
+    // (lunes a sábado), 8 h/día, descanso domingo, pago sábado. Un día
+    // vale 41667 centavos ($416.67). Perfil creado 2026-12-01. Semana
+    // que empieza sábado 28/11/2026, pago sábado 05/12/2026.
+
+    @Test
+    fun fixtureCompartidoCasoA() {
+        // CASO A: evaluación viernes 04/12/2026 12:00. Asistencia: solo
+        // el lunes 30/11 completo (8 h, 480 min). Sin préstamos, sin
+        // consumos, sin cierres anticipados. Devengado $416.67.
+        val shifts = listOf(topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)))
+        val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 4, 12, 0))
+        assertEquals(41667L, earned)
+        // Faltas del fixture: días laborables sin registro desde el día
+        // después de la creación (02/12) hasta ayer (03/12) = 2 faltas
+        // x $416.67 = $833.34, recortadas al tope del 50% ($208.33).
+        // Neto $208.34, igual que debe dar VENTAS.
+        val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 2)
+        assertEquals(83334L, absences)
+        val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
+        assertEquals(20833L, net.absenceCents)
+        assertEquals(20834L, net.netCents)
+    }
+
+    @Test
+    fun fixtureCompartidoCasoAMismoNetoConTresFaltas() {
+        // El día de la creación (mar 01/12) como falta es una decisión
+        // pendiente del dueño y NO se toca aquí: hoy SeneAdmin cuenta
+        // 3 faltas (01/12, 02/12, 03/12 = $1,250.01) y VENTAS 2. El
+        // neto es el mismo en los dos casos porque el tope del 50% ya
+        // limita: $208.34. Si el dueño decide, solo cambia el descuento
+        // bruto guardado, nunca el neto de este caso.
+        val earned = 41667L
+        val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
+        assertEquals(125001L, absences)
+        val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
+        assertEquals(20833L, net.absenceCents)
+        assertEquals(20834L, net.netCents)
+    }
+
+    @Test
+    fun fixtureCompartidoCasoB() {
+        // CASO B: evaluación martes 01/12/2026 19:21 (captura del dueño).
+        // Asistencia: lunes 30/11 completo (8 h) + martes 01/12 con el
+        // turno abierto desde las 18:41, 40 minutos hasta las 19:21.
+        // Préstamo $500.00 (50000 centavos) pendiente, pedido 18:53.
+        // Sin consumos, sin faltas, sin cierres anticipados (turno
+        // abierto = $0 de cierre anticipado). Devengado $451.39; tope
+        // del 50% $225.69; neto $225.70 con $274.31 de resto para la
+        // siguiente semana. Este $225.70 reemplaza al $2,000.00 que el
+        // dueño ya vio en VENTAS.
+        val shifts = listOf(
+            topeShift("2026-11-30", topeAt(2026, Calendar.NOVEMBER, 30, 8, 0), topeAt(2026, Calendar.NOVEMBER, 30, 16, 0)),
+            topeShift("2026-12-01", topeAt(2026, Calendar.DECEMBER, 1, 18, 41), 0L)
+        )
+        val earned = topeEarned(shifts, topeAt(2026, Calendar.DECEMBER, 1, 19, 21))
+        assertEquals(45139L, earned)
+        val net = OwnerPayrollStore.payrollNetCents(earned, 0L, 0L, 50000L, 0L)
+        assertEquals(22569L, net.loanCents)
+        assertEquals(22570L, net.netCents)
+        assertEquals(27431L, 50000L - net.loanCents)
+    }
+
+    @Test
+    fun fixtureCompartidoMartesCuarentaMinutosVale3472() {
+        // Desglose del caso B por día: el martes abierto 40 minutos
+        // vale 3472 centavos ($34.72), no 3473: el devengado de cada día
+        // se redondea por separado y 40 minutos son 3472.72 centavos,
+        // que con división entera quedan en 3472. Lunes 41667 + martes
+        // 3472 = 45139, el devengado del caso B.
+        val tuesday = listOf(topeShift("2026-12-01", topeAt(2026, Calendar.DECEMBER, 1, 18, 41), 0L))
+        assertEquals(3472L, topeEarned(tuesday, topeAt(2026, Calendar.DECEMBER, 1, 19, 21)))
+    }
+
+    @Test
+    fun fixtureCompartidoTopeEsDivisionEntera() {
+        // El tope del 50% trunca, no redondea hacia arriba: la mitad de
+        // $416.67 es $208.33 (20833, no 20834) y la mitad de $451.39 es
+        // $225.69 (22569, no 22570). Si se redondeara, los dos netos
+        // saldrían 1 centavo menos.
+        assertEquals(20833L, 41667L / 2L)
+        assertEquals(22569L, 45139L / 2L)
+        assertEquals(20833L, OwnerPayrollStore.loanConsumptionCapCents(41667L))
+        assertEquals(22569L, OwnerPayrollStore.loanConsumptionCapCents(45139L))
+    }
+
 }
