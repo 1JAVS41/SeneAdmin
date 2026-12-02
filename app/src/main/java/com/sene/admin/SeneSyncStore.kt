@@ -270,9 +270,8 @@ object SeneSyncStore {
     // ---- Camino inverso SeneAdmin -> SENE VENTAS (cambio 6, 2026-12-01) ----
     //
     // Bandeja de salida: paquetes [SYNC] con el perfil actualizado, listos
-    // para mandarse al servidor. El servidor hoy los rechaza (exige
-    // FROM=VENTAS), así que quedan guardados y se reintentan con freno
-    // hasta que el servidor acepte el camino inverso.
+    // para mandarse al servidor. Quedan guardados y se reintentan con freno
+    // (el servidor ya acepta el camino inverso desde el 2026-12-02).
 
     /** Guarda un paquete inverso en la bandeja de salida (sin duplicar). */
     @Synchronized fun enqueueAdminPackage(c: Context, packageText: String): Boolean {
