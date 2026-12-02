@@ -871,12 +871,78 @@ object OwnerPayrollStore {
         amountCents > 0L && amountCents <= loanConsumptionAvailableCents(accruedGrossCents, loansTakenCents, consumptionsTakenCents)
 
     /**
+     * Un turno guardado en attendance_days, para el tope. Es el mismo
+     * dato que la asistencia de VENTAS (employeeId, date, startedAt,
+     * closedAt): closedAt 0 es un turno abierto.
+     */
+    data class WorkedShift(val profileId: String, val date: String, val startedAt: Long, val closedAt: Long)
+
+    /**
+     * Devengado hasta ahora por minutos realmente trabajados (2026-12-01,
+     * alineado con `earnedSoFarCents` de VENTAS, decisión del dueño:
+     * "Lo que realmente ha trabajado.. ambas apk deben coincidir en
+     * todo"). Cada día con registro vale según los minutos trabajados
+     * (un día completo = sueldo semanal / días laborables; un día corto
+     * vale menos; el día en curso vale los minutos hasta ahora). Las
+     * faltas no generan nada y las salidas anticipadas ya vienen
+     * descontadas porque el día corto vale menos. Las horas de más de
+     * un día solo cuentan hasta el valor de ese día, y el total nunca
+     * pasa del sueldo semanal. Un turno abierto (sin cierre) cuenta
+     * hasta ahora, nunca más; un registro solo con cierre y sin entrada
+     * no aporta nada, porque no se sabe cuánto se trabajó.
+     * Lógica pura, sin teléfono: se prueba sin Context.
+     * Solo la usa la revisión del tope al aplicar PR/CO; la nómina al
+     * pagar sigue usando [computeAccruedGross] sin cambios.
+     */
+    fun earnedSoFarCents(weeklySalaryCents: Long, workDays: Int, dailyHours: Int, profileId: String, shifts: List<WorkedShift>, periodStartMillis: Long, nowMillis: Long): Long {
+        if (weeklySalaryCents <= 0L || workDays <= 0 || dailyHours <= 0 || profileId.isBlank()) return 0L
+        val first = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(periodStartMillis))
+        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+        val dayMillis = dailyHours * 3600000L
+        val weekMillis = workDays.toLong() * dayMillis
+        val byDate = shifts.filter { it.profileId == profileId && it.startedAt > 0L && it.date >= first && it.date <= today }
+            .groupBy { it.date }
+        var total = 0L
+        for ((_, records) in byDate) {
+            var millis = 0L
+            for (r in records) {
+                // El cierre nunca acredita más allá de ahora: una hora
+                // de cierre futura (reloj mal puesto) no genera nada.
+                val end = if (r.closedAt > 0L) minOf(r.closedAt, nowMillis) else nowMillis
+                if (end > r.startedAt) millis += (end - r.startedAt)
+            }
+            millis = millis.coerceAtMost(dayMillis)
+            total += ((weeklySalaryCents * millis + weekMillis / 2) / weekMillis)
+        }
+        return total.coerceAtMost(weeklySalaryCents)
+    }
+
+    /** Turnos guardados de un trabajador en attendance_days, para el tope. */
+    private fun workedShifts(c: Context, profileId: String): List<WorkedShift> {
+        val worker = try { JSONObject(prefs(c).getString("attendance_days", "{}") ?: "{}").optJSONObject(profileId) } catch (_: Exception) { null } ?: return emptyList()
+        val out = mutableListOf<WorkedShift>()
+        val keys = worker.keys()
+        while (keys.hasNext()) {
+            val day = keys.next()
+            val record = worker.optJSONObject(day) ?: continue
+            val shifts = shiftArray(record)
+            for (i in 0 until shifts.length()) {
+                val shift = shifts.optJSONObject(i) ?: continue
+                out.add(WorkedShift(profileId, day, shift.optLong("startedAt", 0L), shift.optLong("closedAt", 0L)))
+            }
+        }
+        return out
+    }
+
+    /**
      * Devengado hasta ahora para una semana: la misma cuenta que usa
      * [createOrGetPayroll] (sueldo base por días laborales ya transcurridos
      * + horas extra + parcial del día en curso si el turno sigue abierto).
      * Nunca es el sueldo semanal completo: si aún no trabajó nada, es 0.
-     * Se sacó a función propia para que el tope de préstamos y consumos
-     * use exactamente el mismo devengado que la nómina; la cuenta no cambió.
+     * La nómina al pagar sigue usando este devengado. El tope de
+     * préstamos y consumos al aplicar PR/CO ya no lo usa: desde
+     * 2026-12-01 usa [earnedSoFarCents] (minutos realmente trabajados,
+     * igual que VENTAS).
      */
     private fun computeAccruedGross(c:Context,p:Profile,profileId:String,week:String,payableStart:String,configuredDays:Int,periodMaximum:Long):Long {
         // El sueldo ganado solo avanza por días laborales ya transcurridos.
@@ -946,13 +1012,14 @@ object OwnerPayrollStore {
      * si el monto supera lo disponible (mitad del devengado menos lo ya
      * tomado en el periodo).
      *
-     * OJO: esta revisión NO resta faltas ni cierres anticipados. En la
-     * nómina, el mismo tope del 50% se reparte en orden faltas →
-     * cierre anticipado → préstamo → consumo, así que un préstamo que
-     * aquí cabe puede quedar recortado después en nómina si las faltas
-     * se comen el tope; ese resto no se pierde: pasa a la siguiente
-     * semana (carryOverCapRemainder). El orden de los descuentos no se
-     * cambió.
+     * El devengado aquí es por minutos realmente trabajados, igual que
+     * VENTAS ([earnedSoFarCents], 2026-12-01): un día sin registro vale
+     * $0, un día corto vale menos y el turno abierto vale los minutos
+     * hasta ahora. Las faltas y los cierres anticipados ya vienen
+     * restados dentro de ese devengado. La nómina al pagar no cambia:
+     * sigue con su propio devengado ([computeAccruedGross]) y el mismo
+     * orden de descuentos; el resto del tope sigue pasando a la
+     * siguiente semana (carryOverCapRemainder).
      */
     fun canTakeLoanOrConsumptionNow(c:Context,profileId:String,amountCents:Long,eventDate:String):Boolean {
         if(amountCents<=0L)return false
@@ -969,8 +1036,17 @@ object OwnerPayrollStore {
         val configuredDays=p.workDays.split(Regex("[,;|]")).map{it.trim().lowercase(Locale("es","MX"))
             .replace("á","a").replace("é","e").replace("í","i").replace("ó","o").replace("ú","u")}
             .filter{it.isNotBlank()}.distinct().size
-        val periodMaximum=if(configuredDays>0)((p.weeklySalaryCents*payableDays+configuredDays/2)/configuredDays).coerceAtMost(p.weeklySalaryCents) else 0L
-        val accrued=computeAccruedGross(c,p,profileId,week,payableStart,configuredDays,periodMaximum)
+        // Devengado por minutos realmente trabajados, igual que VENTAS:
+        // el periodo empieza el primer día de la semana (weekStart), como
+        // en VENTAS; la asistencia anterior a la creación del perfil no
+        // existe (el perfil se crea antes del primer turno y al darlo de
+        // baja se borra su asistencia), así que nada anterior se cuela.
+        // La hora de referencia es la de aplicación (el evento llega al
+        // instante por push); si se reintenta después, el devengado crece
+        // con los minutos realmente trabajados hasta ese momento, igual
+        // que si el trabajador pidiera en ese momento en VENTAS.
+        val weekStartMillis=try{SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(weekStart)?.time?:return false}catch(_:Exception){return false}
+        val accrued=earnedSoFarCents(p.weeklySalaryCents,configuredDays,p.hours,profileId,workedShifts(c,profileId),weekStartMillis,System.currentTimeMillis())
         val taken=loansConsumptionsTakenInPeriod(c,profileId,week)
         return canTakeLoanOrConsumption(accrued,taken.first,taken.second,amountCents)
     }
@@ -1050,11 +1126,13 @@ object OwnerPayrollStore {
         // El total de descuentos nunca supera el 50% del sueldo proporcional.
         // Tope de préstamos y consumos (2026-12-01): el préstamo y el consumo
         // ya se revisan al llegar por sync contra la mitad de lo devengado
-        // (canTakeLoanOrConsumptionNow), pero aquí el mismo tope del 50% se
-        // reparte en orden faltas → cierre anticipado → préstamo → consumo:
-        // un préstamo que al llegar cabía puede quedar recortado en nómina
-        // si las faltas o los cierres anticipados se comen el tope. Ese resto
-        // no se pierde: pasa a la siguiente semana (carryOverCapRemainder).
+        // por minutos realmente trabajados (canTakeLoanOrConsumptionNow,
+        // igual que VENTAS), pero aquí el mismo tope del 50% se reparte
+        // sobre el devengado de la nómina, en orden faltas → cierre
+        // anticipado → préstamo → consumo: un préstamo que al llegar cabía
+        // puede quedar recortado en nómina si las faltas o los cierres
+        // anticipados se comen el tope. Ese resto no se pierde: pasa a la
+        // siguiente semana (carryOverCapRemainder).
         // El orden de los descuentos no se cambió.
         var discountRoom=accruedGross/2L
         val allowedAbsence=absence.coerceAtMost(discountRoom);discountRoom-=allowedAbsence

@@ -280,7 +280,8 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
 
     /**
      * Tope 50% de préstamos y consumos (2026-12-01): consulta el devengado
-     * hasta ahora en OwnerPayrollStore (el mismo devengado de la nómina).
+     * hasta ahora en OwnerPayrollStore, por minutos realmente trabajados
+     * (igual que VENTAS). La nómina al pagar sigue con su propio devengado.
      * Si no hay perfil, si el perfil está incompleto o si no se puede
      * calcular, no se aplica (false): VENTAS no debió mandar el
      * préstamo/consumo y el evento queda en ERROR para reintentarse cuando
