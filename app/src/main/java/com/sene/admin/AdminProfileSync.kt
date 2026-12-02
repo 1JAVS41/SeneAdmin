@@ -137,7 +137,8 @@ object AdminProfileSync {
     // pueden bloquear nada y acortan la línea: cada valor se recorta
     // a 120 caracteres en el TR).
 
-    private val DATE_FMT = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+    /** Formateador nuevo en cada llamada (SimpleDateFormat no es seguro entre hilos). */
+    private fun dateFormat(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
         timeZone = java.util.TimeZone.getTimeZone("UTC")
         isLenient = false
     }
@@ -146,7 +147,7 @@ object AdminProfileSync {
     fun dateToDay(fecha: String): Long? {
         if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(fecha.trim())) return null
         return try {
-            val ms = DATE_FMT.parse(fecha.trim())?.time ?: return null
+            val ms = dateFormat().parse(fecha.trim())?.time ?: return null
             ms / 86400000L
         } catch (_: Exception) {
             null
@@ -154,7 +155,7 @@ object AdminProfileSync {
     }
 
     /** Día epoch a "yyyy-MM-dd". */
-    fun dayToDate(day: Long): String = DATE_FMT.format(java.util.Date(day * 86400000L))
+    fun dayToDate(day: Long): String = dateFormat().format(java.util.Date(day * 86400000L))
 
     /**
      * Agrupa días sueltos en periodos inicio/fin (días consecutivos se
