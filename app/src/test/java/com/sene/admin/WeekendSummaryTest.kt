@@ -129,33 +129,31 @@ class WeekendSummaryTest {
 
     @Test
     fun notSundayMessages() {
-        assertEquals(6, Weekend.notSundayMessages.size)
-        assertEquals(
+        // Las 3 listas del dueño (18 frases): primera, segunda y tercera tanda.
+        val expected = listOf(
             "Tranquilo, patrón, el domingo llega el resumen. La semana todavía se está contando. 😁",
-            Weekend.notSundayMessages[0]
-        )
-        assertEquals(
             "¡Aguanta! El domingo te digo cómo quedó la semana. Todavía falta para el fin de semana.",
-            Weekend.notSundayMessages[1]
-        )
-        assertEquals(
             "Paciencia, que el domingo viene con las cuentas claras. Sigue vendiendo. 💪",
-            Weekend.notSundayMessages[2]
-        )
-        assertEquals(
             "El resumen se cocina el domingo. Vuelve ese día y te lo sirvo completo. 😄",
-            Weekend.notSundayMessages[3]
-        )
-        assertEquals(
             "Todavía no es domingo, patrón. El dinero sigue entrando, el resumen te espera.",
-            Weekend.notSundayMessages[4]
-        )
-        assertEquals(
             "Calma, que el domingo te muestro todo: lo que entró, lo que salió y lo que te quedó. 🙌",
-            Weekend.notSundayMessages[5]
+            "El domingo es el día de las cuentas, patrón. Hoy toca vender. 😄",
+            "¡No te adelantes! El resumen se abre el domingo, como la caja fuerte. 🔒",
+            "La semana todavía no termina de contarse. El domingo te doy el total completo. 😁",
+            "Paciencia de patrón: el domingo te enseño los números y tú decides en qué te das el gustito. 💰",
+            "Hoy la caja sigue trabajando. El domingo paramos, contamos y celebramos. 🎉",
+            "El resumen está en el horno y sale el domingo. Mientras tanto, a vender se ha dicho. 💪",
+            "Domingo, patrón, domingo. Ese día las cuentas se sientan solas en la mesa. 😁",
+            "La semana aún no cierra, pero tu negocio no para. El domingo te doy el resumen con moño. 🎁",
+            "¡Eh, tranquilo! El domingo te cuento todo, con pelos y señales. Hoy solo vende. 😄",
+            "El resumen del fin de semana es como el pozole: se sirve el domingo. 🌶️",
+            "Aguanta hasta el domingo, que ahí viene el desglose con todo y tu gustito. 💪",
+            "Hoy no es domingo, pero el dinero sí está entrando. El domingo hacemos cuentas y celebramos. 🎉"
         )
+        assertEquals(18, Weekend.notSundayMessages.size)
+        assertEquals(expected, Weekend.notSundayMessages)
         assertEquals(Weekend.notSundayMessages[0], Weekend.notSundayMessage(0))
-        assertEquals(Weekend.notSundayMessages[5], Weekend.notSundayMessage(5))
-        assertEquals(Weekend.notSundayMessages[0], Weekend.notSundayMessage(6))
+        assertEquals(Weekend.notSundayMessages[17], Weekend.notSundayMessage(17))
+        assertEquals(Weekend.notSundayMessages[0], Weekend.notSundayMessage(18))
     }
 }
