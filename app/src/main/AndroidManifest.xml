@@ -9,6 +9,7 @@
         </service>
         <activity android:name=".AttendanceActivity" android:exported="false" />
         <activity android:name=".CashByDateActivity" android:exported="false" />
+        <activity android:name=".WeekendSummaryActivity" android:exported="false" />
         <activity android:name=".PayrollActivity" android:exported="false" />
         <activity android:name=".GuardianSettingsActivity" android:exported="false" />
         <activity android:name=".QrReceiveActivity" android:exported="true" />

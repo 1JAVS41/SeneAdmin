@@ -777,6 +777,9 @@ class MainActivity : AppCompatActivity() {
         mainOption("▤", "CAJA", cashOptionDetail()) {
             openCashByDate()
         }
+        mainOption("🗓", "FIN DE SEMANA", weekendOptionDetail()) {
+            startActivity(Intent(this, WeekendSummaryActivity::class.java))
+        }
         mainOption("⚙", "AJUSTES") {
             showSettings()
         }
@@ -1156,6 +1159,11 @@ class MainActivity : AppCompatActivity() {
             else -> "Sin movimientos de caja"
         }
     }
+
+    /** Detalle corto de la opción FIN DE SEMANA (2026-12-03). */
+    private fun weekendOptionDetail(): String =
+        if (Weekend.isSunday(System.currentTimeMillis())) "El resumen de la semana está listo"
+        else "El resumen se muestra el domingo"
 
     /**
      * Abre la caja por fecha (2026-12-03): en el día dado, o en hoy si no
