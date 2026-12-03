@@ -168,7 +168,7 @@ class CashByDateActivity : Activity() {
         }
         val nav = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL }
         nav.addView(Button(this).apply {
-            text = "🔙"; textSize = 20f; setTextColor(GREEN_DARK)
+            text = "⬅️"; textSize = 20f; setTextColor(GREEN_DARK)
             background = arrowBackground()
             setOnClickListener { selectedDay = shiftDay(selectedDay, -1); render() }
         }, LinearLayout.LayoutParams(dp(56), dp(48)))
@@ -179,7 +179,7 @@ class CashByDateActivity : Activity() {
             setPadding(dp(8), 0, dp(8), 0)
         }, LinearLayout.LayoutParams(0, -2, 1f))
         nav.addView(Button(this).apply {
-            text = "🔜"; textSize = 20f; setTextColor(GREEN_DARK)
+            text = "➡️"; textSize = 20f; setTextColor(GREEN_DARK)
             background = arrowBackground()
             setOnClickListener {
                 val next = shiftDay(selectedDay, 1)
