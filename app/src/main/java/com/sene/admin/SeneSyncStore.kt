@@ -56,6 +56,8 @@ object SeneSyncStore {
     const val LOG_SALES = "log_sales"
     const val LOG_DAMAGED = "log_damaged"
     const val LOG_CASH = "log_cash"
+    /** Muestras de saldo de caja (CAJ) por fecha, para la vista de caja por fecha. */
+    const val LOG_CASH_BALANCE = "log_cash_balance"
     const val LOG_ATTENDANCE = "log_attendance"
     const val LOG_LOAN_PAYMENTS = "log_loan_payments"
     const val LOG_PAYROLL_PAYMENTS = "log_payroll_payments"
@@ -64,6 +66,8 @@ object SeneSyncStore {
 
     private const val KEEP_IDS = 1000
     private const val KEEP_LOG = 500
+    /** Tope de las muestras de saldo de caja (una por evento con CAJ). */
+    private const val KEEP_CASH_SAMPLES = 2000
     /** Tope de la bandeja de salida del camino inverso (paquetes a SENE VENTAS). */
     private const val KEEP_OUTBOX = 50
     private const val KEY_ADMIN_OUTBOX = "admin_outbox_packages"
@@ -363,5 +367,34 @@ object SeneSyncStore {
         val ts = p.getLong(KEY_LAST_CASH_TS, 0L)
         if (ts <= 0L) return null
         return CashBalance(p.getLong(KEY_LAST_CASH_CENTS, 0L), ts)
+    }
+
+    /**
+     * Muestras de saldo de caja (CAJ por fecha, 2026-12-03): una muestra
+     * por cada evento [EC] que trajo CAJ. La vista de caja por fecha lee
+     * el último CAJ de cada día como el "Actual" de ese día; el último
+     * saldo global (KEY_LAST_CASH_*) sigue aparte, para la revisión al
+     * autorizar préstamos. Se guarda como texto "ts:cents" (compacto);
+     * un (ts, cents) repetido no se duplica: un reintento del mismo
+     * evento no añade nada. Un TS inválido no es fallo: se ignora.
+     */
+    @Synchronized fun recordCashSample(c: Context, cents: Long, tsMillis: Long): Boolean {
+        if (tsMillis <= 0L) return true
+        val key = "$tsMillis:$cents"
+        val list = readList(c, LOG_CASH_BALANCE)
+        if (key in list) return true
+        list.add(key)
+        return writeList(c, LOG_CASH_BALANCE, list.takeLast(KEEP_CASH_SAMPLES))
+    }
+
+    /** Muestras de saldo de caja guardadas, en orden de llegada. */
+    @Synchronized fun readCashSamples(c: Context): List<Pair<Long, Long>> {
+        return readList(c, LOG_CASH_BALANCE).mapNotNull { raw ->
+            val parts = raw.split(":")
+            if (parts.size != 2) return@mapNotNull null
+            val ts = parts[0].toLongOrNull() ?: return@mapNotNull null
+            val cents = parts[1].toLongOrNull() ?: return@mapNotNull null
+            ts to cents
+        }
     }
 }

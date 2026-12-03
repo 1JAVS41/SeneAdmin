@@ -298,6 +298,10 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
      */
     override fun recordCashBalance(balanceCents: Long, tsMillis: Long): Boolean {
         return try {
+            // La muestra alimenta la vista de caja por fecha (2026-12-03):
+            // el último CAJ de cada día es el "Actual" de ese día. Si no se
+            // pudo guardar la muestra, el último saldo sigue guardándose.
+            try { SeneSyncStore.recordCashSample(app, balanceCents, tsMillis) } catch (_: Exception) { }
             SeneSyncStore.recordCashBalance(app, balanceCents, tsMillis)
         } catch (_: Exception) {
             // El saldo es solo un dato para avisar: si no se pudo

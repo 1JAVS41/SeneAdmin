@@ -616,7 +616,7 @@ class MainActivity : AppCompatActivity() {
         // movimiento es una apertura sin cierre posterior, el turno está
         // abierto; si es un cierre, está cerrado. Sin registros no se
         // muestra nada: nunca se inventa un turno. Toca la tarjeta para
-        // ver el historial de caja.
+        // ver la caja por fecha.
         val lastCash = cashLogRecords().lastOrNull()
         if (lastCash != null) {
             val turnoCard = when (lastCash.optString("kind")) {
@@ -627,7 +627,14 @@ class MainActivity : AppCompatActivity() {
             if (turnoCard != null) {
                 turnoCard.isClickable = true
                 turnoCard.isFocusable = true
-                turnoCard.setOnClickListener { showCashHistory() }
+                // Abre la caja por fecha en el día del último movimiento:
+                // si el turno sigue abierto desde ayer, se ve ahí mismo.
+                turnoCard.setOnClickListener {
+                    val day = lastCash.optLong("ts", 0L).let {
+                        if (it > 0L) SeneSyncProtocol.dayOf(it) else null
+                    }
+                    openCashByDate(day)
+                }
                 dashboard.addView(turnoCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(10) })
             }
         }
@@ -768,7 +775,7 @@ class MainActivity : AppCompatActivity() {
             showPendingReviews()
         }
         mainOption("▤", "CAJA", cashOptionDetail()) {
-            showCashHistory()
+            openCashByDate()
         }
         mainOption("⚙", "AJUSTES") {
             showSettings()
@@ -1098,10 +1105,6 @@ class MainActivity : AppCompatActivity() {
         if (ts <= 0L) "" else java.text.SimpleDateFormat("d MMM, HH:mm", Locale("es", "MX"))
             .format(java.util.Date(ts))
 
-    private fun cashFullDate(ts: Long): String =
-        if (ts <= 0L) "" else java.text.SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
-            .format(java.util.Date(ts))
-
     /**
      * El TUR del evento CA/CC es un id interno de VENTAS (UUID): no se
      * muestra nunca. Solo un identificador corto y legible se muestra.
@@ -1155,52 +1158,14 @@ class MainActivity : AppCompatActivity() {
     }
 
     /**
-     * Historial de caja [SYNC]: aperturas (CA) y cierres (CC) del log, de lo
-     * más reciente a lo más antiguo. Solo datos recibidos; sin registros se
-     * dice que no hay movimientos, no se inventa nada.
+     * Abre la caja por fecha (2026-12-03): en el día dado, o en hoy si no
+     * se da ninguno. La vista "todo junto" (showCashHistory) se retiró:
+     * la caja ahora se ve por día en CashByDateActivity.
      */
-    private fun showCashHistory() {
-        val records = cashLogRecords().reversed()
-        val content = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(14, 12, 14, 12)
-            setBackgroundColor(SENE_BG)
-        }
-        if (records.isEmpty()) {
-            addLabel(content, "ESTADO", "No hay movimientos de caja registrados.", 0xFFDDF4E5.toInt())
-        } else {
-            records.forEach { record ->
-                val whenText = cashFullDate(record.optLong("ts", 0L))
-                val shift = record.optString("shift").trim()
-                val shiftText = shiftLabel(shift)?.let { "\nTurno: $it" } ?: ""
-                when (record.optString("kind")) {
-                    "CA" -> addLabel(content, "APERTURA · $whenText",
-                        "Caja inicial: " + OwnerPayrollStore.money(record.optLong("initialCents", 0L)) + shiftText,
-                        0xFFDDF4E5.toInt())
-                    "CC" -> {
-                        val detail = buildString {
-                            append("Esperada: ").append(OwnerPayrollStore.money(record.optLong("expectedCents", 0L)))
-                            if (record.has("countedCents")) {
-                                append("\nContada: ").append(OwnerPayrollStore.money(record.optLong("countedCents", 0L)))
-                                if (record.has("differenceCents")) {
-                                    val diff = record.optLong("differenceCents", 0L)
-                                    append("\nDiferencia: ").append(if (diff > 0) "+" else "").append(OwnerPayrollStore.money(diff))
-                                }
-                            }
-                            append(shiftText)
-                        }
-                        addLabel(content, "CIERRE · $whenText", detail, 0xFFFFE8E5.toInt())
-                    }
-                    "PAG" -> addLabel(content, "PAGO A PROVEEDOR · $whenText",
-                        "Producto: " + record.optString("code") + " · Cantidad: " + record.optInt("qty", 0) + " piezas\nPagado: " + OwnerPayrollStore.money(record.optLong("amountCents", 0L)),
-                        0xFFFFE8E5.toInt())
-                    else -> Unit
-                }
-            }
-        }
-        AlertDialog.Builder(this).setTitle("CAJA")
-            .setView(ScrollView(this).apply { addView(content) })
-            .setPositiveButton("CERRAR", null).show()
+    private fun openCashByDate(day: String? = null) {
+        val intent = Intent(this, CashByDateActivity::class.java)
+        if (!day.isNullOrBlank()) intent.putExtra("day", day)
+        startActivity(intent)
     }
 
     private fun addLabel(parent:LinearLayout,label:String,value:String,accent:Int=SENE_TINT,foreground:Int=GREEN_DARK) {
