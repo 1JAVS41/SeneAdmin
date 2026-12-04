@@ -1,5 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Avisos al dueño (2026-12-03): en Android 13 en adelante hace
+         falta este permiso para mostrar notificaciones. Se pide una sola
+         vez, con palabras sencillas, la primera vez que un aviso no se
+         pudo mostrar por falta de permiso (ver SeneNotifier). -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <application android:allowBackup="false" android:icon="@drawable/sene_admin_icon_color" android:roundIcon="@drawable/sene_admin_icon_color" android:label="SeneAdmin"
         android:theme="@style/Theme.AppCompat.Light.NoActionBar" android:supportsRtl="true">
         <service android:name=".SeneFcmService" android:exported="false">

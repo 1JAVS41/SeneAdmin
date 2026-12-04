@@ -1,6 +1,7 @@
 package com.sene.admin
 
 import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.biometric.BiometricManager
 import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
@@ -34,6 +35,13 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private var accessGranted = false
     private var biometricFallbackShown = false
+    // Permiso de avisos (Android 13 en adelante): se pide una sola vez,
+    // con palabras sencillas, la primera vez que un aviso no se pudo
+    // mostrar por falta de permiso (ver SeneNotifier).
+    private val notificationPermissionLauncher =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            try { SeneNotifier.onPermissionResult(this, granted) } catch (_: Exception) { }
+        }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SeneAdminAutoSyncScheduler.ensureScheduled(this)
@@ -149,6 +157,10 @@ class MainActivity : AppCompatActivity() {
         // (auditoría, hallazgo 5). Solo con el acceso ya concedido: en el
         // primer arranque, detrás del diálogo de PIN no se muestra nada.
         if (accessGranted) showHome()
+        // Avisos al dueño (2026-12-03): si un aviso no se pudo mostrar
+        // por falta de permiso, se le pregunta una sola vez, con palabras
+        // sencillas. Solo con el acceso ya concedido, nunca detrás del PIN.
+        if (accessGranted) SeneNotifier.askPermissionIfNeeded(this, notificationPermissionLauncher)
         // La actualización se solicita automáticamente cada dos horas.
         // Al volver a primer plano solo se comprueba si ya venció ese intervalo.
         if (ServerPairing.isLinked(this)) {

@@ -178,8 +178,19 @@ data class ApplyOutcome(
 
 object SeneSyncApplier {
 
-    /** Aplica un paquete completo, en orden, y devuelve qué se guardó. */
-    fun apply(pkg: SyncPackage, backend: SeneSyncBackend, applied: SeneSyncAppliedIds): ApplyOutcome {
+    /**
+     * Aplica un paquete completo, en orden, y devuelve qué se guardó.
+     * [onNewEvent] se llama una sola vez por cada evento que se guardó
+     * POR PRIMERA VEZ (después de marcarlo como aplicado): nunca por
+     * un evento que ya estaba guardado ni por uno que falló. SeneAdmin
+     * lo usa para avisar al dueño de lo más importante (préstamos,
+     * consumos, cierres e inicios de turno, ver SeneNotifier). Si el
+     * aviso falla, el sync sigue igual: el error se traga aquí.
+     */
+    fun apply(
+        pkg: SyncPackage, backend: SeneSyncBackend, applied: SeneSyncAppliedIds,
+        onNewEvent: ((SyncEvent) -> Unit)? = null
+    ): ApplyOutcome {
         val ok = mutableListOf<String>()
         val errors = mutableListOf<String>()
         val skipped = mutableListOf<String>()
@@ -201,6 +212,10 @@ object SeneSyncApplier {
                 // y cada efecto del backend es idempotente por ID de evento.
                 if (applied.markApplied(event.id)) {
                     ok.add(event.id)
+                    // Evento nuevo de verdad: avisar al dueño (solo lo más
+                    // importante, ver SeneNotifier). Un aviso que falla no
+                    // rompe el sync ni el ACK: se traga aquí.
+                    try { onNewEvent?.invoke(event) } catch (_: Exception) { }
                 } else {
                     errors.add(event.id)
                 }

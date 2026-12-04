@@ -134,7 +134,14 @@ object SeneSyncReceiver {
             )
         }
         val outcome = SeneSyncApplier.apply(
-            pkg, SeneSyncAndroidBackend(app), SeneSyncStore.appliedIds(app)
+            pkg, SeneSyncAndroidBackend(app), SeneSyncStore.appliedIds(app),
+            // Avisos al dueño (orden del dueño 2026-12-03): solo por
+            // eventos NUEVOS (el aplicador solo llama aquí después de
+            // guardar y marcar por primera vez). Un aviso que falla no
+            // rompe el sync: SeneNotifier nunca lanza excepciones.
+            onNewEvent = { event ->
+                try { SeneNotifier.notifyForEvent(app, event) } catch (_: Exception) { }
+            }
         )
         // Texto ACK del protocolo (se envía como JSON al servidor y queda en
         // el registro local del sync para depuración).
