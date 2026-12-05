@@ -118,6 +118,19 @@ class PayrollActivity : Activity() {
             typeface = android.graphics.Typeface.DEFAULT_BOLD; setTextColor(SENE_MUTED)
             setPadding(dp(2), 0, 0, dp(10))
         })
+        // Botón visible para editar datos (2026-12-05): lo de modificar
+        // estaba muy oculto (solo en Asistencias → detalle → MODIFICAR
+        // PERFIL). Al entrar a Trabajadores se ve este botón: elige un
+        // trabajador y abre su MODIFICAR PERFIL directo.
+        root.addView(Button(this).apply {
+            text = "Selecciona un trabajador para editar sus datos"
+            setTextColor(-1)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(GREEN_DARK); cornerRadius = dp(14).toFloat()
+                setStroke(dp(1), GREEN_DARK)
+            }
+            setOnClickListener { pickWorkerToEdit() }
+        }, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(12) })
         val profiles = OwnerPayrollStore.profiles(this).sortedBy { it.name.lowercase(Locale.ROOT) }
         if (profiles.isEmpty()) {
             val empty = LinearLayout(this).apply {
@@ -147,6 +160,28 @@ class PayrollActivity : Activity() {
             addView(root)
         })
     }
+    // Elegir un trabajador para editar sus datos (2026-12-05): abre
+    // Asistencias directo en su MODIFICAR PERFIL (extra open_config).
+    private fun pickWorkerToEdit() {
+        val profiles = OwnerPayrollStore.profiles(this).sortedBy { it.name.lowercase(Locale.ROOT) }
+        if (profiles.isEmpty()) {
+            Toast.makeText(this, "Aún no hay trabajadores registrados.", Toast.LENGTH_LONG).show()
+            return
+        }
+        val names = profiles.map { it.name }.toTypedArray()
+        AlertDialog.Builder(this)
+            .setTitle("Editar datos del trabajador")
+            .setItems(names) { _, which ->
+                val id = profiles[which].id
+                startActivity(android.content.Intent(this, AttendanceActivity::class.java).apply {
+                    putExtra("employee_id", id)
+                    putExtra("open_config", true)
+                })
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
     private fun showWorkerMenu(id:String) {
         val profile=OwnerPayrollStore.profile(this,id)?:return
         AlertDialog.Builder(this)

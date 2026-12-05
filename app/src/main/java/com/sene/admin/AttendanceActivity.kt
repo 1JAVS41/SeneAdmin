@@ -75,7 +75,9 @@ class AttendanceActivity : Activity() {
             val extraWorker = intent.getStringExtra("employee_id").orEmpty()
             if (extraWorker.isNotBlank() && OwnerPayrollStore.profile(this, extraWorker) != null) {
                 detailWorkerId = extraWorker
-                mode = Mode.DETAIL
+                // Editar datos directo (2026-12-05): desde Trabajadores se
+                // abre MODIFICAR PERFIL sin pasar por el detalle.
+                mode = if (intent.getBooleanExtra("open_config", false)) Mode.CONFIG else Mode.DETAIL
             }
         } catch (_: Exception) {
             // Sin detalle: se abre el modo por defecto.
@@ -342,6 +344,22 @@ class AttendanceActivity : Activity() {
         }
         root.addView(edit, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
         return edit
+    }
+
+    // Etiqueta visible sobre el campo (2026-12-05): el hint no se ve cuando
+    // el campo ya trae valor, y no se sabía qué era cada espacio. La
+    // etiqueta siempre se ve; el hint queda como respaldo.
+    private fun fieldLabel(text: String) {
+        root.addView(TextView(this).apply {
+            this.text = text; textSize = 12f
+            typeface = Typeface.DEFAULT_BOLD; setTextColor(SENE_MUTED)
+            setPadding(dp(2), dp(6), 0, dp(2))
+        })
+    }
+
+    private fun labeledField(label: String, hint: String, inputType: Int, initial: String = ""): EditText {
+        fieldLabel(label)
+        return field(hint, inputType, initial)
     }
 
     private fun emptyCard(text: String, detail: String = "") {
@@ -955,24 +973,24 @@ class AttendanceActivity : Activity() {
         cardLine(info, if (hasPin) "El trabajador ya tiene PIN." else "El trabajador aún no tiene PIN.")
         cardLine(info, if (profile.active) "Estado: Activo." else "Estado: Desactivado (no puede iniciar turno).")
         cardLine(info, "Día de descanso: los días que no son laborales (se calcula solo).")
-        val salaryField = field("Sueldo semanal (pesos)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, moneyPlain(profile.weeklySalaryCents))
-        val workDaysField = field("Días laborales (separados por coma)", InputType.TYPE_CLASS_TEXT, profile.workDays)
-        val payDayField = field("Día de pago (por ejemplo sábado)", InputType.TYPE_CLASS_TEXT, profile.payDay)
-        val entryField = field("Hora de entrada (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.entryHour ?: "08:00")
-        val exitField = field("Hora de salida (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.exitHour ?: "17:00")
-        val toleranceField = field("Tolerancia en minutos", InputType.TYPE_CLASS_NUMBER, (current?.toleranceMin ?: 0).toString())
+        val salaryField = labeledField("Sueldo semanal", "Sueldo semanal (pesos)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL, moneyPlain(profile.weeklySalaryCents))
+        val workDaysField = labeledField("Días de trabajo", "Días laborales (separados por coma)", InputType.TYPE_CLASS_TEXT, profile.workDays)
+        val payDayField = labeledField("Día de pago", "Día de pago (por ejemplo sábado)", InputType.TYPE_CLASS_TEXT, profile.payDay)
+        val entryField = labeledField("Hora de entrada", "Hora de entrada (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.entryHour ?: "08:00")
+        val exitField = labeledField("Hora de salida", "Hora de salida (HH:mm)", InputType.TYPE_CLASS_DATETIME, current?.exitHour ?: "17:00")
+        val toleranceField = labeledField("Tolerancia en minutos", "Tolerancia en minutos", InputType.TYPE_CLASS_NUMBER, (current?.toleranceMin ?: 0).toString())
         // Teléfono obligatorio (decisión del dueño 2026-12-02): en el
         // registro ya se pedía; aquí no existía el campo y el perfil
         // podía quedar sin teléfono. Misma regla: 10 a 15 dígitos.
-        val phoneField = field("Teléfono (obligatorio, 10 a 15 dígitos)", InputType.TYPE_CLASS_PHONE, profile.phone)
+        val phoneField = labeledField("Teléfono", "Teléfono (obligatorio, 10 a 15 dígitos)", InputType.TYPE_CLASS_PHONE, profile.phone)
         // Fecha de inicio (decisión del dueño 2026-12-02): es la fecha
         // de creación del perfil; antes se ponía sola al registrar y no
         // se podía corregir. Se guarda con la hora que ya tenía.
         val startDatePrefill = profile.createdAt.trim().take(10).takeIf { validStartDate(it) } ?: AttendanceStore.today()
-        val startDateField = field("Fecha de inicio (aaaa-mm-dd)", InputType.TYPE_CLASS_DATETIME, startDatePrefill)
+        val startDateField = labeledField("Fecha de inicio", "Fecha de inicio (aaaa-mm-dd)", InputType.TYPE_CLASS_DATETIME, startDatePrefill)
         // PIN del trabajador: se pide UNA vez (decisión del dueño
         // 2026-12-02). Antes se pedía dos veces (nuevo + repetirlo).
-        val pinField = field("PIN nuevo del trabajador (4-8 dígitos, vacío = no cambiar)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
+        val pinField = labeledField("PIN nuevo del trabajador", "PIN nuevo del trabajador (4-8 dígitos, vacío = no cambiar)", InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_VARIATION_PASSWORD)
         button("GUARDAR PERFIL", primary = true) {
             val salary = SeneSyncProtocol.moneyToCents(salaryField.text.toString().trim())
             if (salary == null || salary < 0L) {
