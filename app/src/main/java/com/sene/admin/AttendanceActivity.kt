@@ -41,7 +41,8 @@ import java.util.Locale
  * - EXCEPTION: permiso/vacaciones (solo patrón).
  * - CORRECT: corregir un turno (solo patrón; motivo obligatorio).
  * - CORRECTIONS: historial de correcciones.
- * - REPORT: texto de AttendanceStore.buildReportText + Compartir.
+ * - REPORT: un día por tarjeta (AttendanceStore.buildReport) +
+ *   Compartir con el texto de AttendanceStore.buildReportText.
  *
  * Todo con datos reales de la tienda; "Sin datos" cuando no hay; nunca se
  * inventan horas ni estados. Un turno abierto muestra "EN CURSO".
@@ -63,6 +64,7 @@ class AttendanceActivity : Activity() {
     private var correctDate = ""
     private var exceptionType = AttendanceCore.EXCEPTION_PERMISO // tipo de la pantalla de permiso/vacaciones
     private var reportText = ""
+    private var reportData: List<AttendanceStore.ReportWorker> = emptyList()
     private var reportStart = ""
     private var reportEnd = ""
     private var reportWorkerId = ""
@@ -1306,6 +1308,11 @@ class AttendanceActivity : Activity() {
         reportText = try {
             AttendanceStore.buildReportText(this, reportWorkerId.ifBlank { null }, reportStart, reportEnd)
         } catch (_: Exception) { "" }
+        // Datos estructurados para las tarjetas por día (mismos datos
+        // que el texto; el texto solo queda para Compartir).
+        reportData = try {
+            AttendanceStore.buildReport(this, reportWorkerId.ifBlank { null }, reportStart, reportEnd)
+        } catch (_: Exception) { emptyList() }
     }
 
     private fun renderReport() {
@@ -1316,13 +1323,36 @@ class AttendanceActivity : Activity() {
         val headCard = card()
         cardTitle(headCard, profileName(reportWorkerId))
         cardLine(headCard, "Semana del $reportStart al $reportEnd", bold = true)
-        val reportCard = card()
-        if (reportText.isBlank()) {
-            cardLine(reportCard, "Sin datos para ese rango.")
+        // Un día por tarjeta (2026-12-05): cada día se ve como su propia
+        // etiqueta, para que se diferencie del anterior y del siguiente.
+        // El texto único solo queda para Compartir.
+        if (reportData.isEmpty()) {
+            cardLine(card(), "Sin datos para ese rango.")
         } else {
-            reportCard.addView(TextView(this).apply {
-                text = reportText; textSize = 13f; setTextColor(SENE_TEXT)
-            })
+            for (worker in reportData) {
+                if (reportData.size > 1) {
+                    val workerCard = card()
+                    cardTitle(workerCard, worker.name)
+                }
+                for (day in worker.days) {
+                    val dayCard = card()
+                    cardTitle(dayCard, day.title)
+                    cardLine(dayCard, day.status, bold = true)
+                    if (day.motive.isNotBlank()) cardLine(dayCard, day.motive)
+                    day.shifts.forEachIndexed { index, shift ->
+                        if (day.shifts.size > 1) cardLine(dayCard, "Turno ${index + 1}", bold = true)
+                        for (line in shift) cardLine(dayCard, line)
+                    }
+                    if (day.duration.isNotBlank()) {
+                        cardLine(dayCard, "Horas trabajadas: ${day.duration}", bold = true)
+                    }
+                }
+                val summaryCard = card()
+                cardTitle(summaryCard, "Resumen")
+                for ((label, value) in worker.summary) {
+                    cardLine(summaryCard, "$label: $value")
+                }
+            }
         }
         button("COMPARTIR", primary = true) {
             if (reportText.isBlank()) { toast("No hay reporte para compartir."); return@button }

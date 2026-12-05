@@ -902,6 +902,66 @@ object AttendanceStore {
         return "${totalMinutes / 60}h ${"%02d".format(totalMinutes % 60)}m"
     }
 
+    /** Un día del reporte, ya separado para mostrarlo como su propia
+     * tarjeta (2026-12-05, orden del dueño: que cada día se diferencie
+     * del otro). Mismos datos que dayLine, sin texto armado: título
+     * ("Martes 2026-12-01"), estado ("Jornada completada"), motivo de
+     * permiso/vacaciones, un grupo de líneas por turno ("Entrada 22:13",
+     * "Salida 10:48", "Retardo 5 min") y la duración ("12h 35m"). */
+    data class ReportDay(
+        val title: String,
+        val status: String,
+        val motive: String = "",
+        val shifts: List<List<String>> = emptyList(),
+        val duration: String = ""
+    )
+
+    /** Un trabajador del reporte: sus días y su resumen con etiquetas. */
+    data class ReportWorker(
+        val name: String,
+        val days: List<ReportDay>,
+        val summary: List<Pair<String, String>>
+    )
+
+    private fun dayReport(
+        day: DayRecord?,
+        date: String,
+        today: String,
+        scheduled: Boolean,
+        expectedMillis: Long,
+        faltaStartDate: String = ""
+    ): ReportDay? {
+        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis, faltaStartDate)
+        if (day == null && !scheduled) return null
+        if (day == null && date >= today) return null
+        if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null
+        // Día primero, con mayúscula (ej. "Martes 2026-12-01").
+        val weekDay = AttendanceCore.dayOfWeekName(date)
+        val title = (if (weekDay.isNotBlank()) {
+            weekDay.replaceFirstChar { it.uppercaseChar() } + " "
+        } else "") + date
+        val statusLabel = AttendanceCore.dayStatusLabel(status)
+        if (day?.exception?.isNotBlank() == true) {
+            return ReportDay(title, statusLabel, motive = day.exceptionMotive)
+        }
+        if (day != null && day.shifts.isNotEmpty()) {
+            val shifts = day.shifts.map { shift ->
+                val parts = mutableListOf(
+                    "Entrada ${AttendanceCore.displayInHour(shift)}",
+                    "Salida ${AttendanceCore.displayOutHour(shift)}"
+                )
+                if (shift.late) parts.add("Retardo ${shift.lateMinutes} min")
+                parts
+            }
+            return ReportDay(
+                title, statusLabel,
+                shifts = shifts,
+                duration = formatMillis(AttendanceCore.workedMillis(day))
+            )
+        }
+        return ReportDay(title, statusLabel)
+    }
+
     private fun dayLine(
         day: DayRecord?,
         date: String,
@@ -910,31 +970,16 @@ object AttendanceStore {
         expectedMillis: Long,
         faltaStartDate: String = ""
     ): String? {
-        val status = AttendanceCore.dayStatus(day, date, today, scheduled, expectedMillis, faltaStartDate)
-        if (day == null && !scheduled) return null
-        if (day == null && date >= today) return null
-        if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null
+        // El texto para compartir se arma desde el mismo día
+        // estructurado, para que nunca se desincronice de las tarjetas.
+        val r = dayReport(day, date, today, scheduled, expectedMillis, faltaStartDate) ?: return null
         val label = StringBuilder()
-        // Día primero, con mayúscula (ej. "Martes 2026-12-01: ...").
-        // Sin el ID del turno entre corchetes: es un dato técnico que el
-        // dueño no quiere ver en el reporte.
-        val weekDay = AttendanceCore.dayOfWeekName(date)
-        if (weekDay.isNotBlank()) {
-            label.append(weekDay.replaceFirstChar { it.uppercaseChar() }).append(" ")
-        }
-        label.append(date).append(": ")
-        label.append(AttendanceCore.dayStatusLabel(status))
-        if (day?.exception?.isNotBlank() == true) {
-            if (day.exceptionMotive.isNotBlank()) label.append(" · ").append(day.exceptionMotive)
-        } else if (day != null && day.shifts.isNotEmpty()) {
-            val parts = day.shifts.map { shift ->
-                val inHour = AttendanceCore.displayInHour(shift)
-                val outHour = AttendanceCore.displayOutHour(shift)
-                val late = if (shift.late) " · Retardo ${shift.lateMinutes} min" else ""
-                "Entrada $inHour · Salida $outHour$late"
-            }
-            label.append(" · ").append(parts.joinToString(" | "))
-            label.append(" · ").append(formatMillis(AttendanceCore.workedMillis(day)))
+        label.append(r.title).append(": ")
+        label.append(r.status)
+        if (r.motive.isNotBlank()) label.append(" · ").append(r.motive)
+        else if (r.shifts.isNotEmpty()) {
+            label.append(" · ").append(r.shifts.joinToString(" | ") { it.joinToString(" · ") })
+            label.append(" · ").append(r.duration)
         }
         return label.toString()
     }
@@ -1003,5 +1048,66 @@ object AttendanceStore {
         }
         if (!anyData) return "Sin datos"
         return out.toString().trimEnd()
+    }
+
+    /**
+     * Reporte estructurado para la pantalla: un trabajador con sus días
+     * y su resumen con etiquetas. Mismos datos y mismas reglas que
+     * [buildReportText] (mismo recorrido, mismo salto de trabajadores
+     * sin datos); el texto para compartir no cambia.
+     */
+    fun buildReport(
+        c: Context,
+        employeeId: String? = null,
+        startDate: String,
+        endDate: String
+    ): List<ReportWorker> {
+        val today = today()
+        val profiles = try { OwnerPayrollStore.profiles(c) } catch (_: Exception) { emptyList() }
+        val profileById = profiles.associateBy { it.id }
+        val workerIds = if (!employeeId.isNullOrBlank()) {
+            listOf(employeeId)
+        } else {
+            (profiles.map { it.id } + attendanceWorkerIds(c)).distinct().sorted()
+        }
+        val out = mutableListOf<ReportWorker>()
+        for (workerId in workerIds) {
+            val profile = profileById[workerId]
+            val name = profile?.name?.ifBlank { workerId } ?: workerId
+            val days = loadDays(c, workerId)
+            val workDays = parseWorkDays(profile?.workDays.orEmpty())
+            val sched = schedule(c, workerId)
+            val expected = expectedMillisPerDay(sched, profile?.hours ?: 9)
+            val start = effectiveStartDate(profile, days)
+            val reportDays = mutableListOf<ReportDay>()
+            var current = startDate
+            while (current <= endDate && current.isNotBlank()) {
+                val day = days[current]
+                val scheduled = AttendanceCore.dayOfWeekName(current) in workDays
+                val r = dayReport(day, current, today, scheduled, expected, start)
+                if (r != null) reportDays.add(r)
+                current = AttendanceCore.nextDay(current)
+            }
+            val summary = AttendanceCore.periodSummary(
+                days, startDate, endDate, workDays, today, expected, start
+            )
+            if (reportDays.isEmpty() && summary.workedDays == 0 && summary.absenceCount == 0 &&
+                summary.permissionDays == 0 && summary.vacationDays == 0
+            ) {
+                continue
+            }
+            val summaryLines = listOf(
+                "Días trabajados" to summary.workedDays.toString(),
+                "Turnos" to summary.shifts.toString(),
+                "Horas" to formatMillis(summary.hoursMillis),
+                "Retardos" to summary.lateCount.toString(),
+                "Faltas" to summary.absenceCount.toString(),
+                "Incompletos" to summary.incompleteDays.toString(),
+                "Permisos" to summary.permissionDays.toString(),
+                "Vacaciones" to summary.vacationDays.toString()
+            )
+            out.add(ReportWorker(name, reportDays, summaryLines))
+        }
+        return out
     }
 }
