@@ -915,8 +915,14 @@ object AttendanceStore {
         if (day == null && date >= today) return null
         if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null
         val label = StringBuilder()
-        label.append(date)
-        label.append(" (").append(AttendanceCore.dayOfWeekName(date)).append("): ")
+        // Día primero, con mayúscula (ej. "Martes 2026-12-01: ...").
+        // Sin el ID del turno entre corchetes: es un dato técnico que el
+        // dueño no quiere ver en el reporte.
+        val weekDay = AttendanceCore.dayOfWeekName(date)
+        if (weekDay.isNotBlank()) {
+            label.append(weekDay.replaceFirstChar { it.uppercaseChar() }).append(" ")
+        }
+        label.append(date).append(": ")
         label.append(AttendanceCore.dayStatusLabel(status))
         if (day?.exception?.isNotBlank() == true) {
             if (day.exceptionMotive.isNotBlank()) label.append(" · ").append(day.exceptionMotive)
@@ -924,9 +930,8 @@ object AttendanceStore {
             val parts = day.shifts.map { shift ->
                 val inHour = AttendanceCore.displayInHour(shift)
                 val outHour = AttendanceCore.displayOutHour(shift)
-                val late = if (shift.late) " · RETARDO ${shift.lateMinutes} min" else ""
-                val tag = if (shift.shiftLabel.isNotBlank()) " [${shift.shiftLabel}]" else ""
-                "$inHour–$outHour$tag$late"
+                val late = if (shift.late) " · Retardo ${shift.lateMinutes} min" else ""
+                "Entrada $inHour · Salida $outHour$late"
             }
             label.append(" · ").append(parts.joinToString(" | "))
             label.append(" · ").append(formatMillis(AttendanceCore.workedMillis(day)))
