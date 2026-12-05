@@ -570,6 +570,27 @@ class PayrollActivity : Activity() {
                 d.show()
             }
     }
+    // La fecha de creación se guarda de dos formas: como milisegundos
+    // (perfiles viejos, ej. 1796184775735) o como "yyyy-MM-dd HH:mm:ss".
+    // Aquí solo se muestra bonita: "1 de diciembre de 2026, 22:12".
+    // El valor guardado no cambia.
+    private fun prettyCreatedAt(raw: String): String {
+        val value = raw.trim()
+        if (value.isBlank()) return "Sin registro"
+        return try {
+            if (value.all { it.isDigit() }) {
+                val millis = value.toLongOrNull() ?: return "Sin registro"
+                if (millis <= 0L) return "Sin registro"
+                java.text.SimpleDateFormat("d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "MX"))
+                    .format(java.util.Date(millis))
+            } else {
+                val parsed = java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                    .parse(value) ?: return value
+                java.text.SimpleDateFormat("d 'de' MMMM 'de' yyyy, HH:mm", Locale("es", "MX"))
+                    .format(parsed)
+            }
+        } catch (_: Exception) { value }
+    }
     private fun showProfile(id: String) {
         val p = OwnerPayrollStore.profile(this, id) ?: return
         // F-24: si el diálogo de perfil ya está abierto, se cierra antes de
@@ -603,7 +624,7 @@ class PayrollActivity : Activity() {
             val lp=LinearLayout.LayoutParams(-1,-2); lp.bottomMargin=8; box.addView(chip,lp)
         }
         tag("TRABAJADOR",p.name,SENE_TINT)
-        if(p.createdAt.isNotBlank())tag("FECHA Y HORA DE CREACIÓN DEL PERFIL",p.createdAt)
+        if(p.createdAt.isNotBlank())tag("FECHA Y HORA DE CREACIÓN DEL PERFIL",prettyCreatedAt(p.createdAt))
         if(p.firstShiftAt.isNotBlank())tag("FECHA Y HORA DEL PRIMER INICIO DE TURNO",p.firstShiftAt)
         tag("TELÉFONO",p.phone.ifBlank{"No indicado"})
         tag("DÍA DE PAGO",p.payDay.ifBlank{"Sin configurar"})
