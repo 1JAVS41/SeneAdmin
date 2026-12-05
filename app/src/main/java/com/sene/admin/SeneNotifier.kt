@@ -27,7 +27,10 @@ import org.json.JSONArray
  * 2. Turno cerrado (CC): al tocarlo se abre la caja del día del cierre
  *    (CAJA por fecha).
  * 3. Un trabajador inició su turno (AE): al tocarlo se abre su
- *    asistencia (Asistencias, detalle del trabajador).
+ *    asistencia (Asistencias, detalle del trabajador). Si llegó tarde,
+ *    el aviso dice cuántos minutos tarde (campo TAR del AE, calculado
+ *    en VENTAS con su horario fijo): "Mónica inició su turno 15
+ *    minutos tarde."
  *
  * El aviso se dispara en SeneSyncReceiver, justo cuando el aplicador
  * confirma un evento NUEVO (SeneSyncApplier, onNewEvent): un evento que
@@ -65,10 +68,12 @@ object SeneNotifier {
      * Texto del aviso. Puro, sin Android: se puede probar sin teléfono.
      * [workerName] es el nombre real del trabajador, o null si no se
      * conoce; [amountText] es la cantidad ya con formato ("$500.00"),
-     * o null si no se conoce. Si falta un dato, el texto sale en neutro
-     * sin ese dato. Null si el tipo no tiene aviso (solo PR, CO, CC, AE).
+     * o null si no se conoce; [lateMinutes] son los minutos de retardo
+     * al iniciar el turno (campo TAR del AE), o null si llegó a tiempo
+     * o no se sabe. Si falta un dato, el texto sale en neutro sin ese
+     * dato. Null si el tipo no tiene aviso (solo PR, CO, CC, AE).
      */
-    fun notificationText(type: String, workerName: String?, amountText: String?): String? {
+    fun notificationText(type: String, workerName: String?, amountText: String?, lateMinutes: Int? = null): String? {
         val name = workerName?.trim()?.takeIf { it.isNotEmpty() }
         val amount = amountText?.trim()?.takeIf { it.isNotEmpty() }
         return when (type) {
@@ -86,8 +91,16 @@ object SeneNotifier {
             }
             "CC" -> if (amount != null) "Turno cerrado: la caja quedó en $amount."
                 else "Turno cerrado."
-            "AE" -> if (name != null) "$name inició su turno."
-                else "Un trabajador inició su turno."
+            "AE" -> {
+                val late = lateMinutes?.takeIf { it > 0 }
+                val lateText = late?.let { if (it == 1) "1 minuto tarde" else "$it minutos tarde" }
+                when {
+                    name != null && lateText != null -> "$name inició su turno $lateText."
+                    name != null -> "$name inició su turno."
+                    lateText != null -> "Un trabajador inició su turno $lateText."
+                    else -> "Un trabajador inició su turno."
+                }
+            }
             else -> null
         }
     }
@@ -121,7 +134,11 @@ object SeneNotifier {
             val amountText = amountCents?.let {
                 try { OwnerPayrollStore.money(it) } catch (_: Exception) { null }
             }
-            val text = notificationText(event.type, workerName, amountText) ?: return false
+            // Retardo al iniciar el turno (campo TAR del AE, calculado en
+            // VENTAS con el horario fijo): solo si llegó tarde. Sin TAR
+            // el aviso sale como antes, sin el retardo.
+            val lateMinutes = if (event.type == "AE") event.intField("TAR")?.takeIf { it > 0 } else null
+            val text = notificationText(event.type, workerName, amountText, lateMinutes) ?: return false
             // Android 13 en adelante: sin permiso no se puede avisar. No
             // se marca el evento como avisado: si el dueño luego concede
             // el permiso, un reintento del servidor no lo volvería a
