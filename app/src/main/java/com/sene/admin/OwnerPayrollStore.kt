@@ -1031,6 +1031,18 @@ object OwnerPayrollStore {
     fun payrolls(c:Context,profileId:String):List<Payroll>{
         val a=array(c,PAYROLLS);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);if(o.getString("profileId")!=profileId)null else Payroll(o.getString("id"),profileId,o.getString("period"),o.optLong("gross"),o.optLong("absence"),o.optLong("earlyExit"),o.optLong("loan"),o.optLong("consumption"),o.optLong("net"),o.optString("status"),o.optString("createdAt"),o.optString("paidAt"),o.optLong("delivered"))}catch(_:Exception){null}}
     }
+    /**
+     * La nómina pendiente más vieja de un trabajador: la que se le debe.
+     * Una nómina queda PENDIENTE hasta que el patrón confirma el pago
+     * ([markPaid]); el cierre del ciclo el sábado a medianoche NO la
+     * paga ni la pone en ceros: sigue pendiente y se puede pagar en la
+     * semana nueva (decisión del dueño 2026-12-06). Si no hay ninguna
+     * pendiente, null y la semana en curso se arma con
+     * [createOrGetPayroll]. Se paga primero la más vieja.
+     */
+    fun oldestPendingPayroll(c:Context,profileId:String):Payroll?{
+        return payrolls(c,profileId).filter{it.status!="PAGADA"}.minByOrNull{it.period}
+    }
     private fun payrollStartDate(p:Profile):String {
         val created=isoDate(p.createdAt)
         val firstShift=isoDate(p.firstShiftAt)
@@ -1522,8 +1534,10 @@ object OwnerPayrollStore {
         if(deliveredCents<0)return false
         val a=array(c,PAYROLLS);var found=false
         for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;if(o.optString("id")==payrollId){
-            val ownerProfile=profile(c,o.optString("profileId")) ?: return false
-            if(!isPayDay(ownerProfile))return false
+            // Sin restricción de día de pago (decisión del dueño
+            // 2026-12-06): una nómina pendiente se puede pagar
+            // cualquier día, también después de que cerró su ciclo.
+            // Solo la confirmación real del pago la marca PAGADA.
             if(o.optString("status")=="PAGADA")return false
             // Al pagar el sábado el ciclo queda cerrado: el resto de
             // préstamo o consumo que no cupo en el tope del 50% no se cobra

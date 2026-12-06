@@ -952,13 +952,16 @@ class PayrollActivity : Activity() {
 
     private fun payroll(p:OwnerPayrollStore.Profile){
         try{
-            val pay=OwnerPayrollStore.createOrGetPayroll(this,p.id)
-            if(pay.status!="PAGADA" && !OwnerPayrollStore.isPayDay(p)) {
-                AlertDialog.Builder(this).setTitle("PAGO NO DISPONIBLE")
-                    .setMessage("La nómina solo se puede pagar el día establecido: "+p.payDay.ifBlank{"Sin configurar"}+". Hoy no está permitido registrar el pago.")
-                    .setPositiveButton("ACEPTAR",null).show()
-                return
-            }
+            // La nómina que se debe: la pendiente más vieja, no la semana
+            // en curso (decisión del dueño 2026-12-06). Si la semana
+            // pasada quedó pendiente, es esa la que se paga aunque ya
+            // estemos en la semana nueva; la semana nueva no la borra
+            // ni la pone en ceros. Solo si no hay ninguna pendiente se
+            // arma la de la semana en curso. El pago ya no está atado
+            // al día de pago: se puede confirmar cualquier día, solo
+            // cuando el patrón realmente entrega el dinero.
+            val pay=OwnerPayrollStore.oldestPendingPayroll(this,p.id)
+                ?: OwnerPayrollStore.createOrGetPayroll(this,p.id)
             val reminder=if(OwnerPayrollStore.isPayDay(p))"\n\nRECUERDA: Revisa SENE VENTAS antes de pagar." else ""
             val message="PERÍODO: ${pay.period}\nSUELDO BASE (PROPORCIONAL DESDE EL INICIO EFECTIVO): ${OwnerPayrollStore.money(pay.grossCents)}\nLos días anteriores al registro o al primer inicio de turno no generan sueldo ni faltas. Solo cuentan los días laborales configurados desde el inicio efectivo.\nDESCUENTO POR FALTAS: ${OwnerPayrollStore.money(pay.absenceCents)}\nDESCUENTO POR SALIDAS ANTICIPADAS: ${OwnerPayrollStore.money(pay.earlyExitCents)}\nPRÉSTAMOS: ${OwnerPayrollStore.money(pay.loanCents)}\nCONSUMOS: ${OwnerPayrollStore.money(pay.consumptionCents)}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}$reminder"
             if(pay.status=="PAGADA"){AlertDialog.Builder(this).setTitle("NÓMINA PAGADA").setMessage(message+"\nFecha/hora: ${pay.paidAt}\nCantidad entregada: ${OwnerPayrollStore.money(pay.deliveredCents)}").setPositiveButton("CERRAR",null).show();return}
@@ -968,11 +971,10 @@ class PayrollActivity : Activity() {
         }catch(e:Exception){AlertDialog.Builder(this).setTitle("NÓMINA").setMessage(e.message?: "No se pudo generar la nómina").setPositiveButton("ACEPTAR",null).show()}
     }
     private fun confirmSalesPayroll(pay: OwnerPayrollStore.Payroll) {
-        val profile=OwnerPayrollStore.profile(this,pay.profileId)
-        if(profile==null || !OwnerPayrollStore.isPayDay(profile)) {
-            Toast.makeText(this,"El pago solo está permitido el día establecido.",Toast.LENGTH_LONG).show()
-            return
-        }
+        // Sin restricción de día de pago (decisión del dueño
+        // 2026-12-06): la comprobación con SENE VENTAS y el pago se
+        // pueden hacer cualquier día, también después de que cerró
+        // el ciclo de esa nómina.
         val amount = field("Total neto que aparece en SENE VENTAS", true)
         val message = "Abre SENE VENTAS > SOY PATRÓN > NÓMINA.\n\nComprueba que coincidan trabajador, período, sueldo base, faltas, préstamos, consumos y TOTAL NETO.\n\nTotal esperado en SENE ADMIN: " + OwnerPayrollStore.money(pay.netCents) + "\n\nSolo continúa si todos los conceptos coinciden."
         val dialog = AlertDialog.Builder(this).setTitle("COMPROBACIÓN DE NÓMINA")
