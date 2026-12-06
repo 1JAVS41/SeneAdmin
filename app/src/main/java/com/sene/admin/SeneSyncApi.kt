@@ -20,12 +20,12 @@ import org.json.JSONObject
  * [SeneSyncProtocol.buildAckText] y se guarda en el registro local del
  * sync para depuración.
  *
- * Firma HMAC (A13, auditoría 2026-12-06): cada llamada /sync/* sale
+ * Firma HMAC (A13, auditoría 2026-12-06): cada llamada /sync/... sale
  * firmada con [SeneSyncSigner] cuando hay código de activación guardado
  * (ActivationCodeStore): X-Sene-Signature / X-Sene-Timestamp, mensaje
  * "<timestamp>\n<POST>\n<path>\n<body>" con el cuerpo tal cual se envía.
  * Sin código guardado la llamada sale sin firmar, como antes (modo
- * transición del servidor). Todas las llamadas /sync/* de SeneAdmin
+ * transición del servidor). Todas las llamadas /sync/... de SeneAdmin
  * pasan por [post]: pending, ack, upload y register-push. SeneAdmin no
  * llama a /sync/status (eso lo hace VENTAS).
  *
@@ -44,7 +44,7 @@ object SeneSyncApi {
     data class AckResult(val ok: Boolean, val stillPending: Int)
 
     /**
-     * Todas las llamadas /sync/* pasan por aquí. El cuerpo se serializa
+     * Todas las llamadas /sync/... pasan por aquí. El cuerpo se serializa
      * una sola vez y se firma exactamente ese texto: lo que se firma es
      * lo que sale por el cable, byte por byte (A13). Sin código de
      * activación guardado, la llamada sale sin firmar (transición).

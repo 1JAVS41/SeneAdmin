@@ -12,7 +12,7 @@ import javax.crypto.spec.GCMParameterSpec
 
 /**
  * Código de activación de la licencia, guardado para firmar las
- * llamadas /sync/* (A13, auditoría 2026-12-06).
+ * llamadas /sync/... (A13, auditoría 2026-12-06).
  *
  * El código es la llave de la firma HMAC: el servidor guarda solo su
  * SHA-256 (activation_codes.code_hash) y prueba cada código del
@@ -24,7 +24,7 @@ import javax.crypto.spec.GCMParameterSpec
  * no lo manda: mientras no llegue, no hay nada guardado y la
  * sincronización sigue sin firmar (modo transición del servidor, que
  * acepta llamadas sin firma). En cuanto VENTAS lo mande, se guarda aquí
- * y las llamadas /sync/* salen firmadas solas, sin tocar nada más.
+ * y las llamadas /sync/... salen firmadas solas, sin tocar nada más.
  *
  * Guardado igual que las demás credenciales: envuelto con AES-GCM y
  * una clave no exportable de Android Keystore. Nunca se muestra en

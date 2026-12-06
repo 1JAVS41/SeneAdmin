@@ -6,7 +6,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Firma HMAC-SHA-256 de las llamadas /sync/* (A13, auditoría 2026-12-06).
+ * Firma HMAC-SHA-256 de las llamadas /sync/... (A13, auditoría 2026-12-06).
  *
  * ESQUEMA EXACTO (servidor, worker.js commit 87a9aa08, modo transición):
  * - Clave: SHA-256 del código de activación en claro (32 bytes). El

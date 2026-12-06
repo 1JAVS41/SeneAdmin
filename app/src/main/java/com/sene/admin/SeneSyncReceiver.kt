@@ -124,7 +124,7 @@ object SeneSyncReceiver {
                 message = "Sin pendientes."
             )
         }
-        val parsed = SeneSyncProtocol.parsePackage(packageText)
+        val parsed = SeneSyncProtocol.parsePackage(packageText.toString())
         val pkg = parsed.pkg
         if (pkg == null) {
             return SyncResult(

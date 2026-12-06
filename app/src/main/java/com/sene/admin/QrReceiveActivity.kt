@@ -19,7 +19,7 @@ import android.widget.Toast
  *
  * Código de activación (A13, auditoría 2026-12-06): si SENE VENTAS
  * manda también el extra "activation_code", se guarda cifrado en
- * ActivationCodeStore para firmar las llamadas /sync/* con HMAC. Hoy
+ * ActivationCodeStore para firmar las llamadas /sync/... con HMAC. Hoy
  * SENE VENTAS todavía no lo manda, así que el código no se exige: sin
  * él la vinculación sigue igual y el sync sale sin firmar (modo
  * transición del servidor). La clave compartida NO es el código: es la
