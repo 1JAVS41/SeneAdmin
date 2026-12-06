@@ -103,7 +103,7 @@ object SeneSyncReceiver {
         // rechazadas que no tienen paquete en la bandeja.
         try { retryUnqueuedDecisions(app) } catch (_: Exception) { }
         try { flushAdminOutbox(app) } catch (_: Exception) { }
-        val pending = SeneSyncApi.fetchPending(installation, SYNC_LIMIT)
+        val pending = SeneSyncApi.fetchPending(app, installation, SYNC_LIMIT)
         if (!pending.ok) {
             return SyncResult(
                 success = false, batch = null,
@@ -150,7 +150,7 @@ object SeneSyncReceiver {
         // el registro local del sync para depuración).
         @Suppress("UNUSED_VARIABLE")
         val ackText = SeneSyncProtocol.buildAckText(pkg.batch, outcome.ok, outcome.errors)
-        val ack = SeneSyncApi.sendAck(installation, pkg.batch, outcome.ok, outcome.errors)
+        val ack = SeneSyncApi.sendAck(app, installation, pkg.batch, outcome.ok, outcome.errors)
         // F-19: el servidor confirmó el ACK: esos eventos quedan 'acked' y
         // nunca se reenvían, así que sus ids y marcas de stock se pueden
         // olvidar. Si el ACK no llegó, no se olvida nada: el servidor puede
@@ -503,7 +503,7 @@ object SeneSyncReceiver {
         if (!force && now - SeneSyncStore.lastAdminUploadAttempt(app) < 2L * 60L * 60L * 1000L) return
         SeneSyncStore.recordAdminUploadAttempt(app, now)
         for (pkg in packages) {
-            val sent = try { SeneSyncApi.uploadAdminPackage(installation, pkg) } catch (_: Exception) { false }
+            val sent = try { SeneSyncApi.uploadAdminPackage(app, installation, pkg) } catch (_: Exception) { false }
             if (sent) {
                 // A7/M22: el paquete subió: sus decisiones dejan de
                 // estar "sin subir" y quedan marcadas como entregadas

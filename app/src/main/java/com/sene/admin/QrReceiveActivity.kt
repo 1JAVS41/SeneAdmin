@@ -17,6 +17,14 @@ import android.widget.Toast
  * y sharedKey. Esta pantalla llena sola los ajustes de GUARDIÁN y la
  * clave compartida, sin escribir nada a mano.
  *
+ * Código de activación (A13, auditoría 2026-12-06): si SENE VENTAS
+ * manda también el extra "activation_code", se guarda cifrado en
+ * ActivationCodeStore para firmar las llamadas /sync/* con HMAC. Hoy
+ * SENE VENTAS todavía no lo manda, así que el código no se exige: sin
+ * él la vinculación sigue igual y el sync sale sin firmar (modo
+ * transición del servidor). La clave compartida NO es el código: es la
+ * clave de los reportes para Muse y nunca se usa para firmar.
+ *
  * Seguridad: solo acepta el intent si lo envió SENE VENTAS
  * (paquete com.sene.ventas, verificado con callingActivity, que solo
  * existe cuando se abre con startActivityForResult).
@@ -44,6 +52,11 @@ class QrReceiveActivity : Activity() {
         val installationId = intent.getStringExtra("installation_id").orEmpty().trim()
         val ingestToken = intent.getStringExtra("ingest_token").orEmpty().trim()
         val sharedKey = intent.getStringExtra("shared_key").orEmpty().trim()
+        // Código de activación (A13): opcional por ahora, SENE VENTAS
+        // todavía no lo manda en el pase automático. Si viene, se guarda
+        // cifrado para firmar las llamadas /sync/*; si no viene, la
+        // vinculación sigue igual y el sync sale sin firmar.
+        val activationCode = intent.getStringExtra("activation_code").orEmpty().trim()
         // Nombre del negocio, si SENE VENTAS lo manda (clave "businessName"):
         // se muestra en el encabezado del tablero en vez de "SENE ADMIN".
         val businessName = intent.getStringExtra("businessName").orEmpty().trim()
@@ -58,6 +71,7 @@ class QrReceiveActivity : Activity() {
         var guardianSaved = false
         var keySaved = false
         var keyReplaced = false
+        var codeSaved = false
         try {
             val existing = GuardianConfigStore.read(this)
             // Se conserva el consentimiento que ya tenía; si no había ninguno,
@@ -90,6 +104,13 @@ class QrReceiveActivity : Activity() {
         } catch (_: Exception) {
             keySaved = false
         }
+        if (activationCode.isNotBlank()) {
+            try {
+                codeSaved = ActivationCodeStore.saveFromVerifiedIntent(this, activationCode)
+            } catch (_: Exception) {
+                codeSaved = false
+            }
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -113,6 +134,9 @@ class QrReceiveActivity : Activity() {
                 "✓ Clave compartida guardada.")
         } else {
             lines.add("La clave compartida no se pudo guardar.")
+        }
+        if (codeSaved) {
+            lines.add("✓ Código de activación guardado para firmar la sincronización.")
         }
         if (guardianSaved && keySaved) {
             lines.add("Ya no tienes que escribir nada a mano.")

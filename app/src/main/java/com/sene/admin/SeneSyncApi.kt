@@ -1,5 +1,6 @@
 package com.sene.admin
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -19,7 +20,16 @@ import org.json.JSONObject
  * [SeneSyncProtocol.buildAckText] y se guarda en el registro local del
  * sync para depuración.
  *
- * Reutiliza ServerPairing.post (misma base, mismo timeout de 12 s). No se
+ * Firma HMAC (A13, auditoría 2026-12-06): cada llamada /sync/* sale
+ * firmada con [SeneSyncSigner] cuando hay código de activación guardado
+ * (ActivationCodeStore): X-Sene-Signature / X-Sene-Timestamp, mensaje
+ * "<timestamp>\n<POST>\n<path>\n<body>" con el cuerpo tal cual se envía.
+ * Sin código guardado la llamada sale sin firmar, como antes (modo
+ * transición del servidor). Todas las llamadas /sync/* de SeneAdmin
+ * pasan por [post]: pending, ack, upload y register-push. SeneAdmin no
+ * llama a /sync/status (eso lo hace VENTAS).
+ *
+ * Reutiliza ServerPairing.postRaw (misma base, mismo timeout de 12 s). No se
  * abre ninguna pantalla ni se consulta nada más al servidor.
  */
 object SeneSyncApi {
@@ -33,9 +43,18 @@ object SeneSyncApi {
 
     data class AckResult(val ok: Boolean, val stillPending: Int)
 
-    private fun post(path: String, payload: JSONObject): JSONObject? {
+    /**
+     * Todas las llamadas /sync/* pasan por aquí. El cuerpo se serializa
+     * una sola vez y se firma exactamente ese texto: lo que se firma es
+     * lo que sale por el cable, byte por byte (A13). Sin código de
+     * activación guardado, la llamada sale sin firmar (transición).
+     */
+    private fun post(context: Context, path: String, payload: JSONObject): JSONObject? {
         return try {
-            val response = ServerPairing.post(path, payload)
+            val bodyText = payload.toString()
+            val headers = SeneSyncSigner.headersFor(context, "POST", path, bodyText)
+                ?: emptyMap()
+            val response = ServerPairing.postRaw(path, bodyText, headers)
             val status = response.optInt("_http_status", 0)
             if (status !in 200..299) return null
             response
@@ -47,11 +66,11 @@ object SeneSyncApi {
     }
 
     /** Pide los eventos pendientes de este negocio. */
-    fun fetchPending(installationId: String, limit: Int = 100): PendingResult {
+    fun fetchPending(context: Context, installationId: String, limit: Int = 100): PendingResult {
         val payload = JSONObject()
             .put("installation_id", installationId)
             .put("limit", limit)
-        val response = post("/sync/pending", payload)
+        val response = post(context, "/sync/pending", payload)
             ?: return PendingResult(false, null, null, "No se pudo contactar al servidor.")
         if (!response.optBoolean("ok", false)) {
             return PendingResult(
@@ -77,22 +96,22 @@ object SeneSyncApi {
      * en paralelo: POST /sync/register-push {installation_id, fcm_token}).
      * True solo si el servidor respondió 2xx con ok:true.
      */
-    fun registerPushToken(installationId: String, fcmToken: String): Boolean {
+    fun registerPushToken(context: Context, installationId: String, fcmToken: String): Boolean {
         val payload = JSONObject()
             .put("installation_id", installationId)
             .put("fcm_token", fcmToken)
-        val response = post("/sync/register-push", payload) ?: return false
+        val response = post(context, "/sync/register-push", payload) ?: return false
         return response.optBoolean("ok", false)
     }
 
     /** Confirma qué eventos se guardaron (OK) y cuáles fallaron (ERROR). */
-    fun sendAck(installationId: String, batch: String, okIds: List<String>, errorIds: List<String>): AckResult {
+    fun sendAck(context: Context, installationId: String, batch: String, okIds: List<String>, errorIds: List<String>): AckResult {
         val payload = JSONObject()
             .put("installation_id", installationId)
             .put("batch", batch)
             .put("ok", JSONArray(okIds))
             .put("error", JSONArray(errorIds))
-        val response = post("/sync/ack", payload) ?: return AckResult(false, -1)
+        val response = post(context, "/sync/ack", payload) ?: return AckResult(false, -1)
         if (!response.optBoolean("ok", false)) return AckResult(false, -1)
         return AckResult(ok = true, stillPending = response.optInt("still_pending", -1))
     }
@@ -103,11 +122,11 @@ object SeneSyncApi {
      * (FROM debe ser VENTAS): false en ese caso y el paquete queda en la
      * bandeja de salida para reintentarlo luego. True solo con ok:true.
      */
-    fun uploadAdminPackage(installationId: String, packageText: String): Boolean {
+    fun uploadAdminPackage(context: Context, installationId: String, packageText: String): Boolean {
         val payload = JSONObject()
             .put("installation_id", installationId)
             .put("package", packageText)
-        val response = post("/sync/upload", payload) ?: return false
+        val response = post(context, "/sync/upload", payload) ?: return false
         return response.optBoolean("ok", false)
     }
 }

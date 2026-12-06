@@ -45,7 +45,7 @@ object SeneFcmTokenRegistrar {
                 val app = context.applicationContext
                 val installationId = SeneSyncReceiver.installationId(app) ?: return@Thread
                 if (token.isBlank()) return@Thread
-                if (SeneSyncApi.registerPushToken(installationId, token)) {
+                if (SeneSyncApi.registerPushToken(app, installationId, token)) {
                     app.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
                         .edit()
                         .putString(KEY_LAST_SENT, token)

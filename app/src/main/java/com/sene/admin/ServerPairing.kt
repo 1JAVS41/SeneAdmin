@@ -40,19 +40,28 @@ object ServerPairing {
     fun token(c:Context):String=try{prefs(c).getString("token_enc",null)?.let{reveal(it)}.orEmpty()}catch(_:Exception){""}
     fun businessName(c:Context)=prefs(c).getString("business_name","").orEmpty()
     fun isLinked(c:Context)=token(c).isNotBlank()
-    fun post(path:String,payload:JSONObject):JSONObject {
+    /**
+     * POST con cuerpo ya serializado y encabezados extra. [bodyText] se
+     * envía tal cual, byte por byte: SeneSyncApi firma exactamente este
+     * texto (A13), así que aquí no se vuelve a serializar nada.
+     */
+    fun postRaw(path:String,bodyText:String,headers:Map<String,String> = emptyMap()):JSONObject {
         val connection=(URL(BASE+path).openConnection() as HttpURLConnection).apply{
             requestMethod="POST";connectTimeout=12000;readTimeout=12000;doOutput=true;useCaches=false
             setRequestProperty("Content-Type","application/json; charset=utf-8")
             setRequestProperty("Accept","application/json")
+            for ((name, value) in headers) setRequestProperty(name, value)
         }
         try {
-            connection.outputStream.use{it.write(payload.toString().toByteArray(Charsets.UTF_8))}
+            connection.outputStream.use{it.write(bodyText.toByteArray(Charsets.UTF_8))}
             val status=connection.responseCode
             val stream=if(status in 200..299)connection.inputStream else connection.errorStream
             val body=stream?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}.orEmpty()
             return (if(body.isBlank())JSONObject() else JSONObject(body)).put("_http_status",status)
         } finally {connection.disconnect()}
+    }
+    fun post(path:String,payload:JSONObject):JSONObject {
+        return postRaw(path, payload.toString())
     }
 }
 
