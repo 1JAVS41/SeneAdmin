@@ -960,52 +960,32 @@ class PayrollActivity : Activity() {
             // arma la de la semana en curso. El pago ya no está atado
             // al día de pago: se puede confirmar cualquier día, solo
             // cuando el patrón realmente entrega el dinero.
+            // Forma de pagar (decisión del dueño 2026-12-06 01:42 CST):
+            // solo dice "Revisa que SENE VENTAS coincida" y dos
+            // opciones: REVISAR y PAGAR. Sin escribir cantidades.
             val pay=OwnerPayrollStore.oldestPendingPayroll(this,p.id)
                 ?: OwnerPayrollStore.createOrGetPayroll(this,p.id)
-            val reminder=if(OwnerPayrollStore.isPayDay(p))"\n\nRECUERDA: Revisa SENE VENTAS antes de pagar." else ""
-            val message="PERÍODO: ${pay.period}\nSUELDO BASE (PROPORCIONAL DESDE EL INICIO EFECTIVO): ${OwnerPayrollStore.money(pay.grossCents)}\nLos días anteriores al registro o al primer inicio de turno no generan sueldo ni faltas. Solo cuentan los días laborales configurados desde el inicio efectivo.\nDESCUENTO POR FALTAS: ${OwnerPayrollStore.money(pay.absenceCents)}\nDESCUENTO POR SALIDAS ANTICIPADAS: ${OwnerPayrollStore.money(pay.earlyExitCents)}\nPRÉSTAMOS: ${OwnerPayrollStore.money(pay.loanCents)}\nCONSUMOS: ${OwnerPayrollStore.money(pay.consumptionCents)}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}$reminder"
+            val message="PERÍODO: ${pay.period}\nTRABAJADOR: ${p.name}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}\n\nRevisa que SENE VENTAS coincida."
             if(pay.status=="PAGADA"){AlertDialog.Builder(this).setTitle("NÓMINA PAGADA").setMessage(message+"\nFecha/hora: ${pay.paidAt}\nCantidad entregada: ${OwnerPayrollStore.money(pay.deliveredCents)}").setPositiveButton("CERRAR",null).show();return}
             AlertDialog.Builder(this).setTitle("NÓMINA PENDIENTE").setMessage(message)
-                .setPositiveButton("COMPROBAR EN SENE VENTAS"){_,_->confirmSalesPayroll(pay)}
-                .setNegativeButton("CERRAR",null).show()
+                .setPositiveButton("REVISAR"){_,_->reviewPayroll(p,pay)}
+                .setNeutralButton("PAGAR"){_,_->payPayroll(p,pay)}
+                .show()
         }catch(e:Exception){AlertDialog.Builder(this).setTitle("NÓMINA").setMessage(e.message?: "No se pudo generar la nómina").setPositiveButton("ACEPTAR",null).show()}
     }
-    private fun confirmSalesPayroll(pay: OwnerPayrollStore.Payroll) {
-        // Sin restricción de día de pago (decisión del dueño
-        // 2026-12-06): la comprobación con SENE VENTAS y el pago se
-        // pueden hacer cualquier día, también después de que cerró
-        // el ciclo de esa nómina.
-        val amount = field("Total neto que aparece en SENE VENTAS", true)
-        val message = "Abre SENE VENTAS > SOY PATRÓN > NÓMINA.\n\nComprueba que coincidan trabajador, período, sueldo base, faltas, préstamos, consumos y TOTAL NETO.\n\nTotal esperado en SENE ADMIN: " + OwnerPayrollStore.money(pay.netCents) + "\n\nSolo continúa si todos los conceptos coinciden."
-        val dialog = AlertDialog.Builder(this).setTitle("COMPROBACIÓN DE NÓMINA")
-            .setMessage(message).setView(amount).setPositiveButton("FINALIZAR PAGO", null)
-            .setNegativeButton("CANCELAR", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                val entered = moneyToCents(amount.text.toString())
-                if (entered == null || entered != pay.netCents) {
-                    amount.error = "No coincide con el total de SENE ADMIN. No se registró el pago."
-                    return@setOnClickListener
-                }
-                dialog.dismiss()
-                markPaid(pay.id)
-            }
-        }
-        dialog.show()
+    private fun reviewPayroll(p:OwnerPayrollStore.Profile,pay:OwnerPayrollStore.Payroll){
+        val message="TRABAJADOR: ${p.name}\nPERÍODO: ${pay.period}\nSUELDO BASE (PROPORCIONAL DESDE EL INICIO EFECTIVO): ${OwnerPayrollStore.money(pay.grossCents)}\nLos días anteriores al registro o al primer inicio de turno no generan sueldo ni faltas. Solo cuentan los días laborales configurados desde el inicio efectivo.\nDESCUENTO POR FALTAS: ${OwnerPayrollStore.money(pay.absenceCents)}\nDESCUENTO POR SALIDAS ANTICIPADAS: ${OwnerPayrollStore.money(pay.earlyExitCents)}\nPRÉSTAMOS: ${OwnerPayrollStore.money(pay.loanCents)}\nCONSUMOS: ${OwnerPayrollStore.money(pay.consumptionCents)}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}\n\nCompara con SENE VENTAS > SOY PATRÓN > NÓMINA: trabajador, período, sueldo base, faltas, préstamos, consumos y TOTAL NETO."
+        AlertDialog.Builder(this).setTitle("REVISAR NÓMINA").setMessage(message)
+            .setPositiveButton("PAGAR"){_,_->payPayroll(p,pay)}
+            .setNegativeButton("CERRAR",null).show()
     }
-
-    private fun markPaid(id:String){
-        val delivered=field("Cantidad realmente entregada",true)
-        AlertDialog.Builder(this).setTitle("CONFIRMAR PAGO").setMessage("La nómina se marcará PAGADA y quedará registrada la fecha, hora y cantidad entregada.")
-            .setView(delivered).setPositiveButton("CONFIRMAR",null).setNegativeButton("CANCELAR",null).create().also{d->
-                d.setOnShowListener{d.getButton(-1).setOnClickListener{
-                    val cents=moneyToCents(delivered.text.toString())
-                    if(cents==null){delivered.error="Cantidad inválida";return@setOnClickListener}
-                    if(!OwnerPayrollStore.markPaid(this,id,cents)){delivered.error="No se pudo marcar como pagada";return@setOnClickListener}
-                    d.dismiss();Toast.makeText(this,"Nómina marcada PAGADA",Toast.LENGTH_LONG).show();render()
-                }}
-                d.show()
-            }
+    private fun payPayroll(p:OwnerPayrollStore.Profile,pay:OwnerPayrollStore.Payroll){
+        AlertDialog.Builder(this).setTitle("PAGAR NÓMINA")
+            .setMessage("¿Confirmas el pago de ${OwnerPayrollStore.money(pay.netCents)} a ${p.name}?\n\nPERÍODO: ${pay.period}\n\nLa nómina quedará marcada PAGADA con la fecha, hora y cantidad entregada.")
+            .setPositiveButton("CONFIRMAR"){_,_->
+                if(!OwnerPayrollStore.markPaid(this,pay.id,pay.netCents)){Toast.makeText(this,"No se pudo marcar como pagada",Toast.LENGTH_LONG).show();return@setPositiveButton}
+                Toast.makeText(this,"Nómina marcada PAGADA",Toast.LENGTH_LONG).show();render()}
+            .setNegativeButton("CANCELAR",null).show()
     }
     private fun moneyToCents(raw:String):Long? {
         var value=raw.trim().replace("$","")
