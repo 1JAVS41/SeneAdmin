@@ -99,6 +99,9 @@ object SeneSyncReceiver {
         // de mandar a SENE VENTAS, se intentan ahora (con freno de 2 h).
         // Nunca interrumpe la bajada: si algo falla, el paquete queda en
         // la bandeja y se reintenta en el próximo ciclo.
+        // A7: antes de vaciar, se re-encolan las decisiones aprobadas o
+        // rechazadas que no tienen paquete en la bandeja.
+        try { retryUnqueuedDecisions(app) } catch (_: Exception) { }
         try { flushAdminOutbox(app) } catch (_: Exception) { }
         val pending = SeneSyncApi.fetchPending(installation, SYNC_LIMIT)
         if (!pending.ok) {
@@ -327,7 +330,12 @@ object SeneSyncReceiver {
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
             ) ?: return false
-            SeneSyncStore.enqueueAdminPackage(app, pkg)
+            if (!SeneSyncStore.enqueueAdminPackage(app, pkg)) return false
+            // A7/M22: se anota que esta decisión está encolada pero sin
+            // subir: mientras siga así, VENTAS no la recibió.
+            SeneSyncStore.noteAdminPackageRequests(app, pkg, listOf(request.id))
+            SeneSyncStore.markDecisionsAwaitingUpload(app, listOf(request.id))
+            true
         } catch (_: Exception) {
             false
         }
@@ -368,9 +376,86 @@ object SeneSyncReceiver {
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
             ) ?: return false
+            if (!SeneSyncStore.enqueueAdminPackage(app, pkg)) return false
+            // A7/M22: se anota que esta decisión está encolada pero sin
+            // subir: mientras siga así, VENTAS no la recibió.
+            SeneSyncStore.noteAdminPackageRequests(app, pkg, listOf(request.id))
+            SeneSyncStore.markDecisionsAwaitingUpload(app, listOf(request.id))
+            true
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * Guarda el pago de una nómina en la bandeja de salida para avisar
+     * a SENE VENTAS (M14, auditoría 2026-12-06): el aviso de pago solo
+     * viajaba VENTAS → SeneAdmin, así que si el dueño pagaba en
+     * SeneAdmin, VENTAS seguía mostrando "NÓMINA PENDIENTE DE PAGO"
+     * para esa semana. Viaja como un NP con EMP, PER y NET, la misma
+     * forma que usa VENTAS cuando paga (SeneSync.emitPayroll). El lado
+     * VENTAS aplica el NP inverso y limpia su pendiente. False si no
+     * hay vínculo o no se pudo guardar el paquete. No llama al
+     * servidor: el envío lo hace [flushAdminOutbox].
+     */
+    fun queuePayrollPayment(
+        context: Context,
+        employeeId: String,
+        period: String,
+        netCents: Long
+    ): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (employeeId.isBlank() || period.isBlank() || netCents < 0L) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.payrollPaymentEventLine(
+                eventId = eventId, tsMillis = now,
+                employeeId = employeeId, period = period, netCents = netCents
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
             SeneSyncStore.enqueueAdminPackage(app, pkg)
         } catch (_: Exception) {
             false
+        }
+    }
+
+    /**
+     * A7: reintento real del encolado de decisiones. Una decisión
+     * APROBADA o RECHAZADA sin paquete en la bandeja de salida (por
+     * ejemplo, aprobada antes de este cambio, o con la cola perdida)
+     * se vuelve a encolar: VENTAS aplica la misma decisión sin
+     * duplicarla (idempotente por D). Las decisiones ya entregadas al
+     * servidor no se re-encolan. Se llama en cada ciclo de sync,
+     * antes de vaciar la bandeja.
+     */
+    fun retryUnqueuedDecisions(context: Context) {
+        val app = context.applicationContext
+        if (installationId(app) == null) return
+        val outbox = try { SeneSyncStore.readAdminOutbox(app) } catch (_: Exception) { return }
+        val awaiting = try { SeneSyncStore.decisionsAwaitingUpload(app) } catch (_: Exception) { emptySet() }
+        val delivered = try { SeneSyncStore.decisionsDelivered(app) } catch (_: Exception) { emptySet() }
+        val requests = try { OwnerPayrollStore.requests(app) } catch (_: Exception) { return }
+        for (request in requests) {
+            if (request.status != "APPROVED" && request.status != "REJECTED") continue
+            if (request.docId.isBlank()) continue
+            if (request.id in delivered) continue
+            // Ya hay un paquete con esta decisión en la bandeja: solo
+            // se repara la marca de "sin subir".
+            if (outbox.any { pkg -> pkg.contains("D=" + request.docId) }) {
+                try { SeneSyncStore.markDecisionsAwaitingUpload(app, listOf(request.id)) } catch (_: Exception) { }
+                continue
+            }
+            if (request.id in awaiting) continue
+            try {
+                if (request.type == "PRESTAMO") queueLoanDecision(app, request, request.status == "APPROVED", request.rejectionReason)
+                else if (request.type == "CONSUMO") queueConsumptionDecision(app, request, request.status == "APPROVED", request.rejectionReason)
+            } catch (_: Exception) {
+            }
+            // Si no se pudo encolar, queda para el próximo ciclo.
         }
     }
 
@@ -420,6 +505,14 @@ object SeneSyncReceiver {
         for (pkg in packages) {
             val sent = try { SeneSyncApi.uploadAdminPackage(installation, pkg) } catch (_: Exception) { false }
             if (sent) {
+                // A7/M22: el paquete subió: sus decisiones dejan de
+                // estar "sin subir" y quedan marcadas como entregadas
+                // (para no re-encolarlas en cada ciclo).
+                try {
+                    val reqs = SeneSyncStore.takeAdminPackageRequests(app, pkg)
+                    SeneSyncStore.clearDecisionsAwaitingUpload(app, reqs)
+                    SeneSyncStore.markDecisionsDelivered(app, reqs)
+                } catch (_: Exception) { }
                 try { SeneSyncStore.removeAdminPackage(app, pkg) } catch (_: Exception) { }
             }
         }

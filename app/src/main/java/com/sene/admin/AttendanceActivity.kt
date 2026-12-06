@@ -93,7 +93,9 @@ class AttendanceActivity : Activity() {
         OwnerPayrollStore.profiles(this).sortedBy { it.name.lowercase(Locale.ROOT) }
 
     private fun profileName(id: String): String =
-        OwnerPayrollStore.profile(this, id)?.name ?: "Sin datos"
+        // B17: un perfil sin nombre no muestra el id crudo en la
+        // cabecera (un id corto se veía como nombre).
+        OwnerPayrollStore.profile(this, id)?.name?.trim()?.takeIf { it.isNotEmpty() } ?: "Sin datos"
 
     /** Días laborales del perfil como nombres de día del núcleo (lunes..domingo, sin acentos).
      * Igual que AttendanceStore.parseWorkDays: sin días configurados el conjunto
@@ -933,9 +935,57 @@ class AttendanceActivity : Activity() {
                     "y no se cerró. Para registrar una nueva entrada primero hay que cerrar ese turno."
             )
             .setPositiveButton("CERRAR TURNO ANTERIOR Y ENTRAR") { _, _ ->
+                askPreviousShiftExitTime(employeeId, openShift)
+            }
+            .setNegativeButton("CANCELAR", null)
+            .show()
+    }
+
+    /**
+     * B17: el turno anterior NO se cierra con la hora de la nueva
+     * entrada (eso inflaba sus horas hasta el reingreso). Se pregunta
+     * la hora real de salida: debe ser después de la entrada de ese
+     * turno y no puede ser una hora futura. La salida se registra en
+     * el día en que empezó ese turno (también cierra turnos de ayer,
+     * que antes no se podían cerrar desde aquí).
+     */
+    private fun askPreviousShiftExitTime(employeeId: String, openShift: AttendanceCore.ShiftRecord) {
+        val exitField = EditText(this).apply {
+            hint = "Hora de salida (HH:mm, por ejemplo 17:00)"
+            inputType = InputType.TYPE_CLASS_DATETIME
+            setSingleLine(true)
+        }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(12), dp(20), dp(4))
+            addView(TextView(this@AttendanceActivity).apply {
+                text = "¿A qué hora salió del turno anterior? (Entró a las ${AttendanceCore.hourMinute(openShift.inTs)}.)"
+                textSize = 14f; setTextColor(SENE_TEXT)
+            })
+            addView(exitField)
+        }
+        AlertDialog.Builder(this)
+            .setTitle("HORA DE SALIDA DEL TURNO ANTERIOR")
+            .setView(box)
+            .setPositiveButton("CERRAR TURNO Y ENTRAR") { _, _ ->
+                val exitText = exitField.text.toString().trim()
+                if (!AttendanceCore.validHour(exitText)) {
+                    toast("La hora de salida debe ser HH:mm válida (por ejemplo 17:00).")
+                    return@setPositiveButton
+                }
+                val openDay = AttendanceCore.dayOf(openShift.inTs)
+                val exitTs = AttendanceCore.tsOf(openDay, exitText)
                 val now = System.currentTimeMillis()
+                if (exitTs <= openShift.inTs) {
+                    toast("La hora de salida debe ser después de la entrada del turno anterior.")
+                    return@setPositiveButton
+                }
+                if (exitTs > now) {
+                    toast("Esa hora todavía no llega.")
+                    return@setPositiveButton
+                }
                 val closed = try {
-                    AttendanceStore.resolveOpenShift(this, employeeId, AttendanceStore.today(), now, "Cierre al registrar nueva entrada (turno anterior sin cerrar)")
+                    AttendanceStore.resolveOpenShift(this, employeeId, openDay, exitTs, "Cierre al registrar nueva entrada (turno anterior sin cerrar)")
                 } catch (_: Exception) { false }
                 if (!closed) {
                     toast("No se pudo cerrar el turno anterior. Pídele al patrón que lo revise.")
@@ -1322,7 +1372,9 @@ class AttendanceActivity : Activity() {
         // rango ni trabajador aquí: eso se eligió en el panel.
         val headCard = card()
         cardTitle(headCard, profileName(reportWorkerId))
-        cardLine(headCard, "Semana del $reportStart al $reportEnd", bold = true)
+        // B17: la fecha del encabezado se muestra legible (30/11/2026),
+        // no en ISO (2026-11-30).
+        cardLine(headCard, "Semana del ${prettyIngreso(reportStart)} al ${prettyIngreso(reportEnd)}", bold = true)
         // Un día por tarjeta (2026-12-05): cada día se ve como su propia
         // etiqueta, para que se diferencie del anterior y del siguiente.
         // El texto único solo queda para Compartir.

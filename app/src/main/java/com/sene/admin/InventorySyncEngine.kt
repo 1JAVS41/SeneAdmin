@@ -67,21 +67,79 @@ object InventorySyncEngine {
 
     @Synchronized fun applyConsumption(c: Context, request: OwnerPayrollStore.Request): Boolean {
         if (request.type != "CONSUMO") return true
-        if (request.productCode.isBlank() || request.quantity <= 0) return false
         val prefs = c.getSharedPreferences("sene_admin_approved_inventory_moves", Context.MODE_PRIVATE)
         if (prefs.getBoolean(request.id, false)) return true
+        // M23 (auditoría 2026-12-06): la autorización de un consumo
+        // NO se bloquea porque la copia local del inventario esté
+        // desactualizada o sin el producto: el producto ya salió del
+        // inventario de VENTAS cuando se pidió el consumo, así que la
+        // copia de SeneAdmin va por detrás por definición. Si no hay
+        // foto local, si no se conoce el producto o si el stock local
+        // no alcanza, se marca el movimiento como hecho SIN bajar nada
+        // (marca ":sin_bajar": el sync traerá el stock real) y la
+        // autorización sigue. Solo un error al guardar la copia local
+        // bloquea.
+        if (request.productCode.isBlank() || request.quantity <= 0) {
+            return prefs.edit().putBoolean(request.id, true)
+                .putBoolean(request.id + ":sin_bajar", true).commit()
+        }
         val current = InventoryLocalStore.snapshot(c, "INVENTARIO_MAESTRO")
             ?: InventoryLocalStore.snapshot(c, "INVENTARIO_SENE")
-            ?: latestReportInventory(c) ?: return false
+            ?: latestReportInventory(c)
+        if (current == null) {
+            return prefs.edit().putBoolean(request.id, true)
+                .putBoolean(request.id + ":sin_bajar", true).commit()
+        }
         val index = current.items.indexOfFirst { it.code.equals(request.productCode, true) }
-        if (index < 0) return false
+        if (index < 0) {
+            return prefs.edit().putBoolean(request.id, true)
+                .putBoolean(request.id + ":sin_bajar", true).commit()
+        }
         val product = current.items[index]
-        if (product.stock < request.quantity) return false
+        if (product.stock < request.quantity) {
+            return prefs.edit().putBoolean(request.id, true)
+                .putBoolean(request.id + ":sin_bajar", true).commit()
+        }
         val items = current.items.toMutableList()
         items[index] = product.copy(stock = product.stock - request.quantity)
         val next = current.copy(category = "INVENTARIO_MAESTRO", fileName = "CONSUMO-" + request.id,
             updated = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()), items = items)
         if (!InventoryLocalStore.save(c, next)) return false
         return prefs.edit().putBoolean(request.id, true).commit()
+    }
+
+    /**
+     * Devuelve al inventario local un consumo aprobado que se deshizo
+     * (A7: la decisión no se pudo avisar a VENTAS y la solicitud
+     * vuelve a PENDIENTE). Solo se devuelve lo que de verdad se bajó:
+     * si el movimiento se marcó ":sin_bajar" (M23: sin foto o sin
+     * stock local), no hay nada que devolver y solo se quitan las
+     * marcas. Idempotente.
+     */
+    @Synchronized fun undoConsumption(c: Context, request: OwnerPayrollStore.Request): Boolean {
+        if (request.type != "CONSUMO") return true
+        if (request.productCode.isBlank() || request.quantity <= 0) return true
+        val prefs = c.getSharedPreferences("sene_admin_approved_inventory_moves", Context.MODE_PRIVATE)
+        if (!prefs.getBoolean(request.id, false)) return true
+        if (prefs.getBoolean(request.id + ":sin_bajar", false)) {
+            return prefs.edit().remove(request.id).remove(request.id + ":sin_bajar").commit()
+        }
+        val current = InventoryLocalStore.snapshot(c, "INVENTARIO_MAESTRO")
+            ?: InventoryLocalStore.snapshot(c, "INVENTARIO_SENE")
+            ?: latestReportInventory(c) ?: return false
+        val index = current.items.indexOfFirst { it.code.equals(request.productCode, true) }
+        if (index < 0) {
+            // El producto ya no está en la copia local: no se puede
+            // devolver, pero la marca se quita para no dejar el
+            // movimiento como hecho.
+            return prefs.edit().remove(request.id).remove(request.id + ":sin_bajar").commit()
+        }
+        val items = current.items.toMutableList()
+        val product = items[index]
+        items[index] = product.copy(stock = product.stock + request.quantity)
+        val next = current.copy(category = "INVENTARIO_MAESTRO", fileName = "DEVOLVER-CONSUMO-" + request.id,
+            updated = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()), items = items)
+        if (!InventoryLocalStore.save(c, next)) return false
+        return prefs.edit().remove(request.id).remove(request.id + ":sin_bajar").commit()
     }
 }

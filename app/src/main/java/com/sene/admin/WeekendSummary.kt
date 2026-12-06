@@ -48,6 +48,8 @@ data class WeekendSummary(
     val weekEnd: String,
     /** Último saldo de caja conocido, o null si nunca llegó ninguno. */
     val totalCashCents: Long?,
+    /** Fecha (yyyy-MM-dd) del último saldo de caja, o null si nunca llegó ninguno (B16). */
+    val cashDate: String?,
     /** Ventas de la semana (Y). */
     val weekSalesCents: Long,
     /** Pagos a proveedor de la semana (Z). */
@@ -159,7 +161,8 @@ object Weekend {
         payrollPayments: List<Pair<String, Long>>,
         lastCashCents: Long?,
         payDay: Int,
-        todayMillis: Long
+        todayMillis: Long,
+        lastCashDate: String? = null
     ): WeekendSummary {
         val weekPeriod = weekPeriodFor(todayMillis, payDay)
         val weekStart = shiftDay(weekPeriod, -6)
@@ -169,6 +172,7 @@ object Weekend {
             weekStart = weekStart,
             weekEnd = weekPeriod,
             totalCashCents = lastCashCents,
+            cashDate = lastCashDate?.takeIf { it.length == 10 },
             weekSalesCents = sales.filter { inWeek(dayOf(it.first)) }.sumOf { it.second },
             weekSupplierCents = supplierPayments.filter { inWeek(dayOf(it.first)) }.sumOf { it.second },
             weekAuthorizedCents = authorized.filter { inWeek(it.first) }.sumOf { it.second },

@@ -397,6 +397,10 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         // ninguno: el faltante se ve en Nómina.
         val existing = OwnerPayrollStore.requests(app).firstOrNull { it.id == event.id }
         if (existing != null && existing.status != "PENDING") return true
+        // A6: este mismo préstamo ya llegó por una orden SENE-ORDER|1
+        // (mismo docId): no se crea una segunda solicitud para el
+        // mismo préstamo, o se descontaría dos veces.
+        if (!doc.isNullOrBlank() && OwnerPayrollStore.requests(app).any { it.docId == doc && it.type == "PRESTAMO" }) return true
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
         // La descripción visible no lleva códigos internos (auditoría,
         // hallazgo 14): el código del evento se guarda aparte, en el id
@@ -463,11 +467,21 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         // igual sin inventar ninguno: el faltante se ve en Nómina.
         val existing = OwnerPayrollStore.requests(app).firstOrNull { it.id == event.id }
         if (existing != null && existing.status != "PENDING") return true
+        // A6: este mismo consumo ya llegó por una orden SENE-ORDER|1
+        // (mismo docId): no se crea una segunda solicitud para el
+        // mismo consumo, o se descontaría dos veces.
+        if (!doc.isNullOrBlank() && OwnerPayrollStore.requests(app).any { it.docId == doc && it.type == "CONSUMO" }) return true
         val date = SeneSyncProtocol.dayOf(event.tsMillis)
         // La descripción visible no lleva códigos internos (auditoría,
         // hallazgo 14): el código del evento se guarda aparte, en el
         // código del producto de la solicitud, no solo en el texto.
-        val description = "Consumo · $code x$qty · " + OwnerPayrollStore.money(amountCents)
+        // M24: si el producto todavía no se conoce en este teléfono,
+        // la solicitud se guarda igual y se marca, para que el patrón
+        // la pueda decidir en vez de que el consumo quede atascado
+        // sin aviso.
+        val knownProduct = try { productExists(code) } catch (_: Exception) { false }
+        val description = "Consumo · $code x$qty · " + OwnerPayrollStore.money(amountCents) +
+            (if (!knownProduct) " · Producto no encontrado en este teléfono" else "")
         return try {
             OwnerPayrollStore.createConsumptionRequestFromSync(
                 app, event.id, employeeId, date, amountCents, description, doc.orEmpty(), code, qty
@@ -490,20 +504,22 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
             .put("ts", event.tsMillis)
         if (!SeneSyncStore.appendLog(app, SeneSyncStore.LOG_PAYROLL_PAYMENTS, record)) return false
         // El pago queda anotado en el log. La nómina local para ese
-        // trabajador y periodo se CREA si no existe y se marca PAGADA con
-        // el neto recibido. Los préstamos y consumos del periodo quedan
+        // trabajador y periodo se CREA si no existe (la de ese periodo,
+        // aunque sea una semana cerrada) y se marca PAGADA con el neto
+        // recibido. Los préstamos y consumos del periodo quedan
         // liquidados con este pago: no se vuelven a descontar.
         // Si el perfil todavía no llegó (el TR viene después), el pago ya
-        // quedó anotado y la nómina se crea al abrir Nómina; si hoy no es
-        // día de pago, markPaid no marca todavía y la nómina queda
-        // PENDIENTE con el pago anotado (se marca desde Nómina).
+        // quedó anotado y la nómina se crea al abrir Nómina.
+        // B11: markPaid ya no tiene restricción de día de pago
+        // (decisión del dueño 2026-12-06): una nómina pendiente se
+        // puede pagar cualquier día.
         try {
             val existing = OwnerPayrollStore.payrolls(app, employeeId)
                 .firstOrNull { it.period == period }
             if (existing?.status == "PAGADA") return true
             val created = if (existing == null) {
                 try {
-                    OwnerPayrollStore.createOrGetPayroll(app, employeeId)
+                    OwnerPayrollStore.createOrGetPayrollForPeriod(app, employeeId, period)
                 } catch (_: Exception) {
                     null
                 }

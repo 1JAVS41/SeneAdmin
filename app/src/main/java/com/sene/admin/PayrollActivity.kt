@@ -348,10 +348,24 @@ class PayrollActivity : Activity() {
                                                 Thread { try { SeneSyncReceiver.flushAdminOutbox(this@PayrollActivity, force=true) } catch (_: Exception) { } }.start()
                                                 val okMsg=if(isLoan) "Préstamo autorizado. El dinero se entrega ahora y ya se descuenta en la nómina. Se avisó a SENE VENTAS."
                                                     else "Consumo autorizado. Ya se descuenta en la nómina y se baja del inventario. Se avisó a SENE VENTAS."
-                                                val pendingMsg=if(isLoan) "Préstamo autorizado y descontado en la nómina. El dinero sale de caja cuando SENE VENTAS reciba el aviso; se reintentará solo."
-                                                    else "Consumo autorizado y descontado en la nómina. No se pudo avisar a SENE VENTAS todavía; se reintentará solo."
-                                                Toast.makeText(this@PayrollActivity,if(queued) okMsg else pendingMsg,Toast.LENGTH_LONG).show()
+                                                if(queued) {
+                                                    Toast.makeText(this@PayrollActivity,okMsg,Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    // A7: la decisión no se pudo avisar a VENTAS:
+                                                    // se deshace (vuelve a PENDIENTE, sin descuento)
+                                                    // para que el patrón la pueda decidir de nuevo.
+                                                    // Si no se pudo deshacer, queda autorizada y
+                                                    // el reintento automático la volverá a avisar.
+                                                    val reverted=OwnerPayrollStore.revertLocalDecision(this@PayrollActivity,request.id)
+                                                    val msg=if(reverted) "No se pudo avisar a SENE VENTAS. La solicitud quedó pendiente, inténtalo de nuevo."
+                                                        else "Se autorizó en la nómina pero no se pudo avisar a SENE VENTAS. Se reintentará solo."
+                                                    Toast.makeText(this@PayrollActivity,msg,Toast.LENGTH_LONG).show()
+                                                }
                                             }
+                                            OwnerPayrollStore.LocalRequestDecision.CANNOT_NOTIFY ->
+                                                Toast.makeText(this@PayrollActivity,"No se puede autorizar todavía: esta solicitud no trae el dato para avisar a SENE VENTAS o SeneAdmin no está vinculado. Queda pendiente.",Toast.LENGTH_LONG).show()
+                                            OwnerPayrollStore.LocalRequestDecision.INVENTORY_FAILED ->
+                                                Toast.makeText(this@PayrollActivity,"No se pudo actualizar el inventario en este teléfono. Queda pendiente: inténtalo de nuevo.",Toast.LENGTH_LONG).show()
                                             OwnerPayrollStore.LocalRequestDecision.CAP_EXCEEDED ->
                                                 Toast.makeText(this@PayrollActivity,"No cabe en la mitad de lo que lleva ganado hasta ahora. Queda pendiente: se puede autorizar después.",Toast.LENGTH_LONG).show()
                                             OwnerPayrollStore.LocalRequestDecision.CASH_SHORT -> {
@@ -401,10 +415,21 @@ class PayrollActivity : Activity() {
                                                 Thread { try { SeneSyncReceiver.flushAdminOutbox(this@PayrollActivity, force=true) } catch (_: Exception) { } }.start()
                                                 val okMsg=if(isLoan) "Préstamo rechazado. No sale dinero de caja ni se descuenta nada. Se avisó a SENE VENTAS."
                                                     else "Consumo rechazado. No se descuenta nada ni se baja del inventario. Se avisó a SENE VENTAS."
-                                                val pendingMsg=if(isLoan) "Préstamo rechazado. No sale dinero de caja ni se descuenta nada. No se pudo avisar a SENE VENTAS todavía; se reintentará solo."
-                                                    else "Consumo rechazado. No se descuenta nada ni se baja del inventario. No se pudo avisar a SENE VENTAS todavía; se reintentará solo."
-                                                Toast.makeText(this@PayrollActivity,if(queued) okMsg else pendingMsg,Toast.LENGTH_LONG).show()
+                                                if(queued) {
+                                                    Toast.makeText(this@PayrollActivity,okMsg,Toast.LENGTH_LONG).show()
+                                                } else {
+                                                    // A7: el rechazo no se pudo avisar a VENTAS:
+                                                    // vuelve a PENDIENTE para decidirlo de nuevo.
+                                                    // Si no se pudo deshacer, el reintento
+                                                    // automático lo volverá a avisar.
+                                                    val reverted=OwnerPayrollStore.revertLocalDecision(this@PayrollActivity,request.id)
+                                                    val msg=if(reverted) "No se pudo avisar a SENE VENTAS. La solicitud quedó pendiente, inténtalo de nuevo."
+                                                        else "Se rechazó pero no se pudo avisar a SENE VENTAS. Se reintentará solo."
+                                                    Toast.makeText(this@PayrollActivity,msg,Toast.LENGTH_LONG).show()
+                                                }
                                             }
+                                            OwnerPayrollStore.LocalRequestDecision.CANNOT_NOTIFY ->
+                                                Toast.makeText(this@PayrollActivity,"No se puede rechazar todavía: esta solicitud no trae el dato para avisar a SENE VENTAS o SeneAdmin no está vinculado. Queda pendiente.",Toast.LENGTH_LONG).show()
                                             else ->
                                                 Toast.makeText(this@PayrollActivity,"No se pudo rechazar. Inténtalo de nuevo.",Toast.LENGTH_LONG).show()
                                         }
@@ -545,7 +570,7 @@ class PayrollActivity : Activity() {
                 d.setOnShowListener{d.getButton(-1).setOnClickListener{
                     val workerId=id.text.toString().trim();val workerName=name.text.toString().trim()
                     val cleanPhone=phone.text.toString().filter{it.isDigit()}
-                    val amount=moneyToCents(salary.text.toString())
+                    val amount=parseSalaryFieldCents(salary.text.toString())
                     val workHours=hours.text.toString().trim().toIntOrNull()
                     val payDay=day.text.toString().trim()
                     val workDays=days.text.toString().trim()
@@ -637,6 +662,8 @@ class PayrollActivity : Activity() {
             }
             fun dayColor(status: String): Int = when (status) {
                 "WORKED", "ADMIN_CLOSED" -> 0xFF168044.toInt()
+                // A1: permiso y vacaciones aprobados no son falta.
+                "PERMISO", "VACACIONES" -> 0xFF176344.toInt()
                 "NOT_WORKED" -> 0xFFD32F2F.toInt()
                 "WORKING", "EARLY_EXIT" -> 0xFFEF8C00.toInt()
                 else -> 0xFF000000.toInt()
@@ -749,6 +776,9 @@ class PayrollActivity : Activity() {
                 "ADMIN_CLOSED" -> Triple(SENE_TINT,GREEN_DARK,"Cierre administrativo")
                 "WORKING" -> Triple(0xFFFFF1D6.toInt(),0xFF8A5A08.toInt(),"En curso")
                 "NOT_WORKED" -> Triple(0xFFFFE4E6.toInt(),0xFF9C2F35.toInt(),"No asistió")
+                // A1: permiso y vacaciones aprobados no son falta.
+                "PERMISO" -> Triple(SENE_TINT,GREEN_DARK,"Permiso")
+                "VACACIONES" -> Triple(SENE_TINT,GREEN_DARK,"Vacaciones")
                 "NO_RECORD" -> Triple(SENE_BORDER,SENE_MUTED,"Aún no tenía registro")
                 else -> Triple(SENE_BORDER,SENE_MUTED,"Día no iniciado")
             }
@@ -760,6 +790,7 @@ class PayrollActivity : Activity() {
             val header=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=android.view.Gravity.CENTER_VERTICAL }
             val dayNameColor = when (day.status) {
                 "WORKED", "ADMIN_CLOSED" -> 0xFF168044.toInt()
+                "PERMISO", "VACACIONES" -> 0xFF168044.toInt()
                 "NOT_WORKED" -> 0xFFD32F2F.toInt()
                 "WORKING", "EARLY_EXIT" -> 0xFFEF8C00.toInt()
                 "NO_RECORD" -> 0xFF000000.toInt()
@@ -963,8 +994,16 @@ class PayrollActivity : Activity() {
             // Forma de pagar (decisión del dueño 2026-12-06 01:42 CST):
             // solo dice "Revisa que SENE VENTAS coincida" y dos
             // opciones: REVISAR y PAGAR. Sin escribir cantidades.
-            val pay=OwnerPayrollStore.oldestPendingPayroll(this,p.id)
-                ?: OwnerPayrollStore.createOrGetPayroll(this,p.id)
+            // A2/A3: primero se reconstruyen las semanas cerradas
+            // pendientes (hasta 8 atrás, igual que VENTAS); luego la
+            // más vieja se RECALCULA con los datos de su semana antes
+            // de mostrarla o pagarla: nunca se paga el neto guardado
+            // tal cual (un registro creado a mitad de semana pagaría
+            // un neto parcial).
+            OwnerPayrollStore.reconstructClosedPendingPayrolls(this,p.id)
+            val stored=OwnerPayrollStore.oldestPendingPayroll(this,p.id)
+            val pay=if(stored!=null) OwnerPayrollStore.createOrGetPayrollForPeriod(this,p.id,stored.period)
+                else OwnerPayrollStore.createOrGetPayroll(this,p.id)
             val message="PERÍODO: ${pay.period}\nTRABAJADOR: ${p.name}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}\n\nRevisa que SENE VENTAS coincida."
             if(pay.status=="PAGADA"){AlertDialog.Builder(this).setTitle("NÓMINA PAGADA").setMessage(message+"\nFecha/hora: ${pay.paidAt}\nCantidad entregada: ${OwnerPayrollStore.money(pay.deliveredCents)}").setPositiveButton("CERRAR",null).show();return}
             AlertDialog.Builder(this).setTitle("NÓMINA PENDIENTE").setMessage(message)
@@ -980,14 +1019,39 @@ class PayrollActivity : Activity() {
             .setNegativeButton("CERRAR",null).show()
     }
     private fun payPayroll(p:OwnerPayrollStore.Profile,pay:OwnerPayrollStore.Payroll){
+        // A3: se recalcula antes de mostrar el diálogo, con los datos
+        // de esa semana (lo que se vio en REVISAR puede haber cambiado).
+        val fresh=try{OwnerPayrollStore.createOrGetPayrollForPeriod(this,p.id,pay.period)}catch(_:Exception){pay}
         AlertDialog.Builder(this).setTitle("PAGAR NÓMINA")
-            .setMessage("¿Confirmas el pago de ${OwnerPayrollStore.money(pay.netCents)} a ${p.name}?\n\nPERÍODO: ${pay.period}\n\nLa nómina quedará marcada PAGADA con la fecha, hora y cantidad entregada.")
+            .setMessage("¿Confirmas el pago de ${OwnerPayrollStore.money(fresh.netCents)} a ${p.name}?\n\nPERÍODO: ${fresh.period}\n\nLa nómina quedará marcada PAGADA con la fecha, hora y cantidad entregada.")
             .setPositiveButton("CONFIRMAR"){_,_->
-                if(!OwnerPayrollStore.markPaid(this,pay.id,pay.netCents)){Toast.makeText(this,"No se pudo marcar como pagada",Toast.LENGTH_LONG).show();return@setPositiveButton}
-                Toast.makeText(this,"Nómina marcada PAGADA",Toast.LENGTH_LONG).show();render()}
+                // A3: se recalcula otra vez en el momento de pagar.
+                val toPay=try{OwnerPayrollStore.createOrGetPayrollForPeriod(this,p.id,pay.period)}catch(e:Exception){
+                    Toast.makeText(this,"No se pudo recalcular la nómina: "+(e.message?:"error"),Toast.LENGTH_LONG).show();return@setPositiveButton}
+                // M22: no se paga mientras haya una autorización de
+                // esta semana que SeneAdmin todavía no le entregó a
+                // VENTAS: se le descontaría al trabajador un préstamo
+                // que nunca recibió.
+                if(OwnerPayrollStore.hasUnconfirmedApprovedDecisions(this,p.id,toPay.period)){
+                    AlertDialog.Builder(this).setTitle("NO SE PUEDE PAGAR TODAVÍA")
+                        .setMessage("Hay una autorización (préstamo o consumo) de esta semana que SENE VENTAS todavía no recibió. Si pagas ahora, se le descontaría al trabajador un dinero que nunca recibió. Espera a que llegue el aviso a SENE VENTAS e inténtalo de nuevo.")
+                        .setPositiveButton("ENTENDIDO",null).show();return@setPositiveButton}
+                if(!OwnerPayrollStore.markPaid(this,toPay.id,toPay.netCents)){Toast.makeText(this,"No se pudo marcar como pagada",Toast.LENGTH_LONG).show();return@setPositiveButton}
+                // M14: se avisa el pago a SENE VENTAS para que limpie
+                // su pendiente de esa semana. Si no se puede encolar
+                // ahora, queda en la bandeja y sale en el próximo ciclo.
+                val queuedNp=SeneSyncReceiver.queuePayrollPayment(this,p.id,toPay.period,toPay.netCents)
+                Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force=true) } catch (_: Exception) { } }.start()
+                Toast.makeText(this,if(queuedNp)"Nómina marcada PAGADA" else "Nómina marcada PAGADA. El aviso a SENE VENTAS se enviará en cuanto haya conexión.",Toast.LENGTH_LONG).show();render()}
             .setNegativeButton("CANCELAR",null).show()
     }
-    private fun moneyToCents(raw:String):Long? {
+    /**
+     * B12: SOLO para el campo "Sueldo semanal" del formulario de
+     * NUEVO PERFIL. El pago de nómina NUNCA usa cantidades
+     * tecleadas: se paga el neto calculado directo (REVISAR y PAGAR).
+     * No usar esta función para ningún pago ni descuento.
+     */
+    private fun parseSalaryFieldCents(raw:String):Long? {
         var value=raw.trim().replace("$","")
         if(value.isBlank())return null
         val comma=value.lastIndexOf(',')

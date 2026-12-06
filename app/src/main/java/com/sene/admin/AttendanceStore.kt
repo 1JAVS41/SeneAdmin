@@ -1007,7 +1007,10 @@ object AttendanceStore {
         var anyData = false
         for (workerId in workerIds) {
             val profile = profileById[workerId]
-            val name = profile?.name?.ifBlank { workerId } ?: workerId
+            // B17: sin nombre no se muestra el id crudo en la
+            // cabecera cuando es corto (6 caracteres o menos).
+            val name = profile?.name?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (workerId.length <= 6) "Sin datos" else workerId
             val days = loadDays(c, workerId)
             val workDays = parseWorkDays(profile?.workDays.orEmpty())
             val sched = schedule(c, workerId)
@@ -1073,7 +1076,10 @@ object AttendanceStore {
         val out = mutableListOf<ReportWorker>()
         for (workerId in workerIds) {
             val profile = profileById[workerId]
-            val name = profile?.name?.ifBlank { workerId } ?: workerId
+            // B17: sin nombre no se muestra el id crudo en la
+            // cabecera cuando es corto (6 caracteres o menos).
+            val name = profile?.name?.trim()?.takeIf { it.isNotEmpty() }
+                ?: if (workerId.length <= 6) "Sin datos" else workerId
             val days = loadDays(c, workerId)
             val workDays = parseWorkDays(profile?.workDays.orEmpty())
             val sched = schedule(c, workerId)

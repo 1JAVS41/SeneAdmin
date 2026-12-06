@@ -145,6 +145,112 @@ object SeneSyncStore {
         return writeList(c, KEY_PAYROLL_MOVES, moves.takeLast(KEEP_PAYROLL_MOVES))
     }
 
+    /** Quita la marca de movimiento de nómina (A7: al deshacer una
+     * decisión local que no se pudo avisar a VENTAS, el descuento ya
+     * no existe y la marca no debe decir que existe). */
+    @Synchronized fun unmarkPayrollMove(c: Context, eventId: String): Boolean {
+        val moves = readList(c, KEY_PAYROLL_MOVES)
+        if (eventId !in moves) return true
+        return writeList(c, KEY_PAYROLL_MOVES, moves - eventId)
+    }
+
+    // ---- Entrega de decisiones a VENTAS (A7/M22) ----
+    //
+    // Una decisión APROBADA/RECHAZADA no está confirmada cuando se
+    // encola: solo cuando su paquete sube al servidor. Mientras el
+    // paquete siga en la bandeja, VENTAS no la recibió: no se puede
+    // pagar una nómina con ese descuento (M22) y una decisión
+    // aprobada sin paquete en la bandeja se puede re-encolar (A7).
+    private const val KEY_DECISIONS_AWAITING_UPLOAD = "decision_ids_awaiting_upload"
+    private const val KEY_DECISION_PACKAGE_REQUESTS = "decision_package_requests"
+
+    /** Solicitudes cuya decisión está encolada pero sin subir todavía. */
+    @Synchronized fun decisionsAwaitingUpload(c: Context): Set<String> =
+        readList(c, KEY_DECISIONS_AWAITING_UPLOAD).toSet()
+
+    @Synchronized fun markDecisionsAwaitingUpload(c: Context, requestIds: Collection<String>): Boolean {
+        if (requestIds.isEmpty()) return true
+        val current = readList(c, KEY_DECISIONS_AWAITING_UPLOAD)
+        var changed = false
+        for (id in requestIds) if (id.isNotBlank() && id !in current) { current.add(id); changed = true }
+        return !changed || writeList(c, KEY_DECISIONS_AWAITING_UPLOAD, current.takeLast(KEEP_PAYROLL_MOVES))
+    }
+
+    @Synchronized fun clearDecisionsAwaitingUpload(c: Context, requestIds: Collection<String>): Boolean {
+        if (requestIds.isEmpty()) return true
+        val current = readList(c, KEY_DECISIONS_AWAITING_UPLOAD)
+        val remaining = current.filterNot { it in requestIds }
+        return remaining.size == current.size || writeList(c, KEY_DECISIONS_AWAITING_UPLOAD, remaining)
+    }
+
+    /**
+     * Decisiones cuyo paquete ya subió al servidor (entregadas, no
+     * necesariamente aplicadas por VENTAS todavía: si la caja no
+     * alcanza, VENTAS la difiere y la vuelve a bajar sola). Sin esta
+     * marca, el reintento de A7 volvería a encolar cada decisión
+     * entregada en cada ciclo.
+     */
+    private const val KEY_DECISIONS_DELIVERED = "decision_ids_delivered"
+    @Synchronized fun decisionsDelivered(c: Context): Set<String> =
+        readList(c, KEY_DECISIONS_DELIVERED).toSet()
+
+    @Synchronized fun markDecisionsDelivered(c: Context, requestIds: Collection<String>): Boolean {
+        if (requestIds.isEmpty()) return true
+        val current = readList(c, KEY_DECISIONS_DELIVERED)
+        var changed = false
+        for (id in requestIds) if (id.isNotBlank() && id !in current) { current.add(id); changed = true }
+        return !changed || writeList(c, KEY_DECISIONS_DELIVERED, current.takeLast(KEEP_PAYROLL_MOVES))
+    }
+
+    /**
+     * Anota qué solicitudes lleva cada paquete inverso, para saber
+     * cuáles se entregaron cuando el paquete sube. El paquete se
+     * guarda tal cual (es la clave exacta que quita la bandeja).
+     */
+    @Synchronized fun noteAdminPackageRequests(c: Context, packageText: String, requestIds: List<String>): Boolean {
+        if (packageText.isBlank() || requestIds.isEmpty()) return true
+        return try {
+            val raw = prefs(c).getString(KEY_DECISION_PACKAGE_REQUESTS, "[]").orEmpty()
+            val arr = JSONArray(raw)
+            val kept = JSONArray()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.optString("pkg") != packageText) kept.put(item)
+            }
+            val ids = JSONArray()
+            requestIds.forEach { ids.put(it) }
+            kept.put(JSONObject().put("pkg", packageText).put("reqs", ids))
+            // Solo importan los paquetes que siguen en la bandeja.
+            val trimmed = JSONArray()
+            val start = maxOf(0, kept.length() - KEEP_OUTBOX)
+            for (i in start until kept.length()) trimmed.put(kept.get(i))
+            prefs(c).edit().putString(KEY_DECISION_PACKAGE_REQUESTS, trimmed.toString()).commit()
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /** Solicitudes que llevaba un paquete, y se olvida el apunte. */
+    @Synchronized fun takeAdminPackageRequests(c: Context, packageText: String): List<String> {
+        return try {
+            val raw = prefs(c).getString(KEY_DECISION_PACKAGE_REQUESTS, "[]").orEmpty()
+            val arr = JSONArray(raw)
+            val kept = JSONArray()
+            var found = emptyList<String>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                if (item.optString("pkg") == packageText) {
+                    val ids = item.optJSONArray("reqs") ?: JSONArray()
+                    found = (0 until ids.length()).mapNotNull { ids.optString(it).takeIf { it.isNotBlank() } }
+                } else kept.put(item)
+            }
+            prefs(c).edit().putString(KEY_DECISION_PACKAGE_REQUESTS, kept.toString()).commit()
+            found
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     /**
      * Olvida los eventos que el servidor ya confirmó con el ACK (F-19).
      *

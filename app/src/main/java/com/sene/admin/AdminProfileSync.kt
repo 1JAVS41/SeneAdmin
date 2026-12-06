@@ -319,6 +319,29 @@ object AdminProfileSync {
     )
 
     /**
+     * Línea [EC] de un NP que avisa a SENE VENTAS que el patrón pagó
+     * una nómina en SeneAdmin (M14, auditoría 2026-12-06). Misma forma
+     * que el NP que emite VENTAS cuando paga (SeneSync.emitPayroll):
+     * EMP, PER=periodo (día de pago que cierra la semana) y NET=neto
+     * pagado. VENTAS aplica el NP inverso y limpia su pendiente para
+     * ese periodo. Sin D: el NP se identifica por trabajador y periodo.
+     */
+    fun payrollPaymentEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        period: String,
+        netCents: Long
+    ): String {
+        val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=NP")
+        sb.append("|TS=").append(tsMillis)
+        sb.append("|EMP=").append(sanitize(employeeId))
+        sb.append("|PER=").append(sanitize(period))
+        sb.append("|NET=").append(moneyCentsToPesos(netCents))
+        return sb.toString()
+    }
+
+    /**
      * Constructor común de la decisión de una solicitud (PR o CO):
      * mismo tipo de la solicitud, con R=S/R=N y D obligatorio.
      */

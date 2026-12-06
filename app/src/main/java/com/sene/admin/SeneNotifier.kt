@@ -15,6 +15,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.sene.admin.SeneSyncProtocol.SyncEvent
 import org.json.JSONArray
+import org.json.JSONObject
 
 /**
  * Avisos al dueño (orden del dueño 2026-12-03 19:06 y 19:07 CST):
@@ -57,12 +58,23 @@ import org.json.JSONArray
 object SeneNotifier {
 
     const val CHANNEL_ID = "sene_avisos"
+    /** Canal del aviso de cierre de turno: importancia alta y sonido (M34). */
+    const val CHANNEL_CLOSE_ID = "sene_cierre_turno"
 
     private const val PREFS = "sene_admin_notifier_v1"
     private const val KEY_NOTIFIED_IDS = "notified_event_ids"
     private const val KEY_PERMISSION_ASKED = "permission_asked"
     private const val KEY_PERMISSION_NEEDED = "permission_needed"
-    private const val KEEP_IDS = 200
+    /** Avisos que no se pudieron mostrar por falta de permiso (A16). */
+    private const val KEY_PENDING_NOTICES = "pending_notices"
+    /** Número de aviso por evento, para no repetir ni pisar (B28). */
+    private const val KEY_NOTIFICATION_IDS = "notification_ids"
+    private const val KEY_NOTIFICATION_SEQ = "notification_seq"
+    private const val KEEP_IDS = 2000
+    private const val KEEP_PENDING_NOTICES = 50
+
+    /** Un aviso guardado porque no se pudo mostrar todavía (A16). */
+    data class PendingNotice(val id: String, val type: String, val text: String, val tsMillis: Long, val target: String = "")
 
     /**
      * Texto del aviso. Puro, sin Android: se puede probar sin teléfono.
@@ -73,9 +85,10 @@ object SeneNotifier {
      * o no se sabe. Si falta un dato, el texto sale en neutro sin ese
      * dato. Null si el tipo no tiene aviso (solo PR, CO, CC, AE).
      */
-    fun notificationText(type: String, workerName: String?, amountText: String?, lateMinutes: Int? = null): String? {
+    fun notificationText(type: String, workerName: String?, amountText: String?, lateMinutes: Int? = null, expectedAmountText: String? = null): String? {
         val name = workerName?.trim()?.takeIf { it.isNotEmpty() }
         val amount = amountText?.trim()?.takeIf { it.isNotEmpty() }
+        val expected = expectedAmountText?.trim()?.takeIf { it.isNotEmpty() }
         return when (type) {
             "PR", "CO" -> {
                 val what = if (type == "PR") "préstamo" else "consumo"
@@ -89,8 +102,13 @@ object SeneNotifier {
                     else -> "Nueva solicitud de $what. Toca para autorizar."
                 }
             }
-            "CC" -> if (amount != null) "Turno cerrado: la caja quedó en $amount."
-                else "Turno cerrado."
+            // B29: si el cierre no trae lo contado, lo esperado NO se
+            // presenta como la caja real: "se esperaban $X".
+            "CC" -> when {
+                amount != null -> "Turno cerrado: la caja quedó en $amount."
+                expected != null -> "Turno cerrado: se esperaban $expected."
+                else -> "Turno cerrado."
+            }
             "AE" -> {
                 val late = lateMinutes?.takeIf { it > 0 }
                 val lateText = late?.let { if (it == 1) "1 minuto tarde" else "$it minutos tarde" }
@@ -124,39 +142,46 @@ object SeneNotifier {
                 "PR", "CO", "AE" -> workerName(app, event.field("EMP"))
                 else -> null
             }
+            // Cierre de caja (B29): lo contado (CON) es lo que quedó
+            // en la caja; lo esperado (ESP) solo se usa para decir
+            // "se esperaban $X", nunca como caja real.
+            val countedCents: Long? = if (event.type == "CC") event.money("CON") else null
+            val expectedCents: Long? = if (event.type == "CC") event.money("ESP") else null
             val amountCents: Long? = when (event.type) {
                 "PR", "CO" -> event.money("IMP")
-                // Cierre de caja: lo contado (CON) es lo que quedó en la
-                // caja; si no viene, lo esperado (ESP).
-                "CC" -> event.money("CON") ?: event.money("ESP")
+                "CC" -> countedCents
                 else -> null
             }
             val amountText = amountCents?.let {
+                try { OwnerPayrollStore.money(it) } catch (_: Exception) { null }
+            }
+            val expectedText = expectedCents?.let {
                 try { OwnerPayrollStore.money(it) } catch (_: Exception) { null }
             }
             // Retardo al iniciar el turno (campo TAR del AE, calculado en
             // VENTAS con el horario fijo): solo si llegó tarde. Sin TAR
             // el aviso sale como antes, sin el retardo.
             val lateMinutes = if (event.type == "AE") event.intField("TAR")?.takeIf { it > 0 } else null
-            val text = notificationText(event.type, workerName, amountText, lateMinutes) ?: return false
-            // Android 13 en adelante: sin permiso no se puede avisar. No
-            // se marca el evento como avisado: si el dueño luego concede
-            // el permiso, un reintento del servidor no lo volvería a
-            // traer (ya está aplicado), así que ese aviso se pierde, pero
-            // la app no se rompe. Queda anotado que hizo falta el permiso
-            // para preguntárselo al dueño la próxima vez que abra la app.
+            val text = notificationText(event.type, workerName, amountText, lateMinutes, expectedText) ?: return false
+            // Android 13 en adelante: sin permiso no se puede avisar.
+            // A16: el aviso NO se pierde: queda en la cola de
+            // pendientes y se muestra cuando el dueño conceda el
+            // permiso (o se ve en el tablero). Queda anotado que hizo
+            // falta el permiso para preguntárselo al dueño la próxima
+            // vez que abra la app.
             if (Build.VERSION.SDK_INT >= 33 &&
                 ContextCompat.checkSelfPermission(
                     app, Manifest.permission.POST_NOTIFICATIONS
                 ) != PackageManager.PERMISSION_GRANTED
             ) {
                 markPermissionNeeded(app)
+                queuePendingNotice(app, event, text)
                 return false
             }
             ensureChannel(app)
             val manager = app.getSystemService(Context.NOTIFICATION_SERVICE)
                 as? NotificationManager ?: return false
-            manager.notify(event.id.hashCode(), buildNotification(app, event, text))
+            manager.notify(notificationIdFor(app, event), buildNotification(app, event, text))
             markNotified(app, event.id)
             true
         } catch (_: Exception) {
@@ -166,36 +191,48 @@ object SeneNotifier {
     }
 
     private fun buildNotification(app: Context, event: SyncEvent, text: String) =
-        NotificationCompat.Builder(app, CHANNEL_ID)
+        buildNotificationFor(app, event.type, event.id, noticeTarget(event), text)
+
+    /** Destino al tocar el aviso: día del cierre (CC) o trabajador (AE). */
+    private fun noticeTarget(event: SyncEvent): String = when (event.type) {
+        "CC" -> SeneSyncProtocol.dayOf(event.tsMillis)
+        "AE" -> event.field("EMP")?.trim().orEmpty()
+        else -> ""
+    }
+
+    private fun buildNotificationFor(app: Context, type: String, eventId: String, target: String, text: String) =
+        NotificationCompat.Builder(app, if (type == "CC") CHANNEL_CLOSE_ID else CHANNEL_ID)
             .setSmallIcon(R.drawable.sene_admin_icon_color)
             .setContentTitle("SeneAdmin")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
-            .setContentIntent(pendingIntent(app, event))
+            .setContentIntent(pendingIntentFor(app, type, eventId, target))
             .setAutoCancel(true)
             .build()
 
     /** Al tocar el aviso se abre la pantalla de ese aviso. */
-    private fun pendingIntent(app: Context, event: SyncEvent): PendingIntent? {
+    private fun pendingIntent(app: Context, event: SyncEvent): PendingIntent? =
+        pendingIntentFor(app, event.type, event.id, noticeTarget(event))
+
+    private fun pendingIntentFor(app: Context, type: String, eventId: String, target: String): PendingIntent? {
         return try {
-            val intent = when (event.type) {
+            val intent = when (type) {
                 // Solicitudes: Nómina en SOLICITUDES DE TRABAJADORES.
                 "PR", "CO" -> Intent(app, PayrollActivity::class.java)
                     .putExtra("show_requests", true)
                 // Cierre: la caja del día del cierre.
                 "CC" -> Intent(app, CashByDateActivity::class.java)
-                    .putExtra("day", SeneSyncProtocol.dayOf(event.tsMillis))
+                    .putExtra("day", target)
                 // Inicio de turno: la asistencia de ese trabajador.
                 "AE" -> Intent(app, AttendanceActivity::class.java).apply {
-                    val employeeId = event.field("EMP")?.trim().orEmpty()
-                    if (employeeId.isNotEmpty()) putExtra("employee_id", employeeId)
+                    if (target.isNotEmpty()) putExtra("employee_id", target)
                 }
                 else -> return null
             }.apply {
                 flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
             }
             PendingIntent.getActivity(
-                app, event.id.hashCode(), intent,
+                app, notificationIdFor(app, eventId, type), intent,
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
         } catch (_: Exception) {
@@ -203,18 +240,68 @@ object SeneNotifier {
         }
     }
 
-    /** Canal de avisos (no existía ninguno): nombre sencillo en español. */
+    /** Canales de avisos: nombre sencillo en español. */
     private fun ensureChannel(app: Context) {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE)
             as? NotificationManager ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID, "Avisos de SeneAdmin", NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Avisos de lo más importante: solicitudes, turnos y caja."
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+            val channel = NotificationChannel(
+                CHANNEL_ID, "Avisos de SeneAdmin", NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Avisos de lo más importante: solicitudes, turnos y caja."
+            }
+            try { manager.createNotificationChannel(channel) } catch (_: Exception) { }
         }
-        try { manager.createNotificationChannel(channel) } catch (_: Exception) { }
+        // M34: el aviso de cierre de turno va por canal propio de
+        // importancia alta (con sonido), para que no pase desapercibido.
+        if (manager.getNotificationChannel(CHANNEL_CLOSE_ID) == null) {
+            val closeChannel = NotificationChannel(
+                CHANNEL_CLOSE_ID, "Cierre de turno", NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Aviso cuando se cierra un turno."
+            }
+            try { manager.createNotificationChannel(closeChannel) } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * Número de aviso para un evento (B28): distinto por tipo y por
+     * evento, guardado por evento en vez de usar hashCode() (dos
+     * eventos distintos podían pisarse con el mismo número). La base
+     * por tipo evita que un aviso pise a otro de otro tipo.
+     */
+    private fun notificationIdFor(app: Context, event: SyncEvent): Int =
+        notificationIdFor(app, event.id, event.type)
+
+    private fun notificationIdFor(app: Context, eventId: String, type: String): Int {
+        if (eventId.isBlank()) return 0
+        val base = when (type) {
+            "PR" -> 100000
+            "CO" -> 200000
+            "CC" -> 300000
+            "AE" -> 400000
+            else -> 500000
+        }
+        return try {
+            val raw = JSONObject(prefs(app).getString(KEY_NOTIFICATION_IDS, "{}") ?: "{}")
+            if (raw.has(eventId)) return raw.optInt(eventId)
+            val seq = (prefs(app).getInt(KEY_NOTIFICATION_SEQ, 0) + 1) % 90000
+            val id = base + seq
+            raw.put(eventId, id)
+            // Se conservan las marcas más recientes (tope 2000).
+            val keys = raw.keys()
+            val allKeys = mutableListOf<String>()
+            while (keys.hasNext()) allKeys.add(keys.next())
+            if (allKeys.size > KEEP_IDS) {
+                for (old in allKeys.dropLast(KEEP_IDS)) raw.remove(old)
+            }
+            prefs(app).edit().putString(KEY_NOTIFICATION_IDS, raw.toString())
+                .putInt(KEY_NOTIFICATION_SEQ, seq).apply()
+            id
+        } catch (_: Exception) {
+            base + (eventId.hashCode() and 0x7fffffff) % 90000
+        }
     }
 
     private fun workerName(app: Context, employeeId: String?): String? {
@@ -264,6 +351,88 @@ object SeneNotifier {
         }
     }
 
+    // ---- Avisos en cola por falta de permiso (A16) ----
+
+    private fun queuePendingNotice(app: Context, event: SyncEvent, text: String) {
+        try {
+            val list = readPendingNotices(app).toMutableList()
+            if (list.any { it.id == event.id }) return
+            list.add(PendingNotice(event.id, event.type, text, event.tsMillis, noticeTarget(event)))
+            writePendingNotices(app, list.takeLast(KEEP_PENDING_NOTICES))
+        } catch (_: Exception) {
+        }
+    }
+
+    /** Avisos guardados sin mostrar todavía (para el tablero). */
+    fun pendingNotices(context: Context): List<PendingNotice> =
+        try { readPendingNotices(context.applicationContext) } catch (_: Exception) { emptyList() }
+
+    fun pendingNoticeCount(context: Context): Int = pendingNotices(context).size
+
+    private fun readPendingNotices(app: Context): List<PendingNotice> {
+        val raw = try { prefs(app).getString(KEY_PENDING_NOTICES, "[]").orEmpty() } catch (_: Exception) { "" }
+        return try {
+            val arr = org.json.JSONArray(raw)
+            (0 until arr.length()).mapNotNull { i ->
+                val o = arr.optJSONObject(i) ?: return@mapNotNull null
+                val id = o.optString("id").takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                PendingNotice(id, o.optString("type"), o.optString("text"), o.optLong("ts"), o.optString("target"))
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun writePendingNotices(app: Context, values: List<PendingNotice>) {
+        try {
+            val arr = org.json.JSONArray()
+            values.forEach {
+                arr.put(org.json.JSONObject().put("id", it.id).put("type", it.type)
+                    .put("text", it.text).put("ts", it.tsMillis).put("target", it.target))
+            }
+            prefs(app).edit().putString(KEY_PENDING_NOTICES, arr.toString()).apply()
+        } catch (_: Exception) {
+        }
+    }
+
+    /**
+     * Muestra los avisos guardados por falta de permiso, ahora que ya
+     * hay permiso. Devuelve cuántos se mostraron. Los que no se
+     * pudieron mostrar quedan en la cola.
+     */
+    fun flushPendingNotices(context: Context): Int {
+        val app = context.applicationContext
+        return try {
+            if (Build.VERSION.SDK_INT >= 33 &&
+                ContextCompat.checkSelfPermission(app, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+            ) return 0
+            val pending = readPendingNotices(app)
+            if (pending.isEmpty()) return 0
+            ensureChannel(app)
+            val manager = app.getSystemService(Context.NOTIFICATION_SERVICE)
+                as? NotificationManager ?: return 0
+            var shown = 0
+            val remaining = mutableListOf<PendingNotice>()
+            for (notice in pending) {
+                if (notice.text.isBlank() || alreadyNotified(app, notice.id)) continue
+                try {
+                    manager.notify(
+                        notificationIdFor(app, notice.id, notice.type),
+                        buildNotificationFor(app, notice.type, notice.id, notice.target, notice.text)
+                    )
+                    markNotified(app, notice.id)
+                    shown++
+                } catch (_: Exception) {
+                    remaining.add(notice)
+                }
+            }
+            writePendingNotices(app, remaining)
+            shown
+        } catch (_: Exception) {
+            0
+        }
+    }
+
     // ---- Permiso de notificaciones (Android 13 en adelante) ----
 
     private fun markPermissionNeeded(app: Context) {
@@ -287,7 +456,11 @@ object SeneNotifier {
     /** El dueño concedió (o no) el permiso en el diálogo del sistema. */
     fun onPermissionResult(context: Context, granted: Boolean) {
         try {
-            if (granted) clearPermissionNeeded(context.applicationContext)
+            if (granted) {
+                clearPermissionNeeded(context.applicationContext)
+                // A16: al conceder el permiso salen los avisos guardados.
+                flushPendingNotices(context.applicationContext)
+            }
         } catch (_: Exception) {
         }
     }
@@ -308,6 +481,9 @@ object SeneNotifier {
                 ) == PackageManager.PERMISSION_GRANTED
             ) {
                 clearPermissionNeeded(app)
+                // A16: el permiso ya está concedido (por ejemplo, desde
+                // los ajustes): salen los avisos guardados.
+                flushPendingNotices(app)
                 return
             }
             if (!permissionNeeded(app) || permissionAsked(app)) return

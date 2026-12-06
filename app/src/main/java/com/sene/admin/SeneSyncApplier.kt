@@ -411,15 +411,16 @@ object SeneSyncApplier {
      * producto; al rechazar no se descuenta nada ni se baja nada. El
      * evento se confirma (OK) cuando la solicitud quedó guardada: el
      * servidor no lo vuelve a mandar. Si no se pudo guardar la
-     * solicitud, queda en ERROR y se reintenta. Si el producto no
-     * existe en el inventario local, también queda en ERROR: no se
-     * guarda un consumo sin producto.
+     * solicitud, queda en ERROR y se reintenta.
+     * M24 (auditoría 2026-12-06): si el producto todavía no se
+     * conoce en este teléfono, la solicitud se guarda igual (marcada
+     * "producto no encontrado") en vez de dejar el evento en ERROR
+     * sin solicitud que el patrón pueda decidir.
      */
     private fun applyConsumption(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val code = event.field("P") ?: return false
         val qty = event.intField("Q") ?: return false
         val amount = event.money("IMP") ?: return false
-        if (!backend.productExists(code)) return false
         val employeeId = event.field("EMP") ?: return false
         return backend.recordConsumption(
             event, event.field("EMP")!!, event.field("D"), code, qty, amount
