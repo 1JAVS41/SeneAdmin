@@ -653,14 +653,17 @@ object AttendanceStore {
 
     // ---- Excepciones de día ----
 
-    /** Marca un día como PERMISO o VACACIONES. False si el tipo no es válido. */
+    /** Marca un día como PERMISO o VACACIONES. False si el tipo no es válido.
+     * [paid] es si va con goce de sueldo (orden del dueño 2026-12-06:
+     * el patrón lo elige al aprobar cada día). */
     fun setException(
         c: Context,
         employeeId: String,
         date: String,
         type: String,
         motive: String,
-        by: String
+        by: String,
+        paid: Boolean = true
     ): Boolean {
         if (type != AttendanceCore.EXCEPTION_PERMISO &&
             type != AttendanceCore.EXCEPTION_VACACIONES
@@ -672,7 +675,8 @@ object AttendanceStore {
             exception = type,
             exceptionMotive = motive,
             exceptionBy = by,
-            exceptionAtMillis = System.currentTimeMillis()
+            exceptionAtMillis = System.currentTimeMillis(),
+            exceptionPaid = paid
         )
         return saveDay(c, updated)
     }
@@ -685,7 +689,8 @@ object AttendanceStore {
             exception = AttendanceCore.EXCEPTION_NONE,
             exceptionMotive = "",
             exceptionBy = "",
-            exceptionAtMillis = 0L
+            exceptionAtMillis = 0L,
+            exceptionPaid = true
         )
         return saveDay(c, updated)
     }

@@ -114,7 +114,12 @@ object AttendanceCore {
         val exception: String = EXCEPTION_NONE,
         val exceptionMotive: String = "",
         val exceptionBy: String = "",
-        val exceptionAtMillis: Long = 0L
+        val exceptionAtMillis: Long = 0L,
+        // Con goce de sueldo o no (orden del dueño 2026-12-06: el
+        // patrón lo elige al aprobar cada permiso o vacación). Sin
+        // este dato (días viejos), las vacaciones se pagan y los
+        // permisos no, como antes.
+        val exceptionPaid: Boolean = true
     )
 
     data class Schedule(
@@ -325,7 +330,8 @@ object AttendanceCore {
     private fun withShifts(day: DayRecord?, employeeId: String, date: String, shifts: List<ShiftRecord>): DayRecord {
         val sorted = shifts.sortedBy { if (it.inTs > 0L) it.inTs else Long.MAX_VALUE }
         return DayRecord(employeeId, date, sorted, day?.exception ?: EXCEPTION_NONE,
-            day?.exceptionMotive ?: "", day?.exceptionBy ?: "", day?.exceptionAtMillis ?: 0L)
+            day?.exceptionMotive ?: "", day?.exceptionBy ?: "", day?.exceptionAtMillis ?: 0L,
+            day?.exceptionPaid ?: true)
     }
 
     /**
@@ -1071,6 +1077,7 @@ object AttendanceCore {
         map["exceptionMotive"] = day.exceptionMotive
         map["exceptionBy"] = day.exceptionBy
         map["exceptionAt"] = day.exceptionAtMillis
+        map["exceptionPaid"] = day.exceptionPaid
         return map
     }
 
@@ -1083,12 +1090,21 @@ object AttendanceCore {
             shiftMap["date"] = date
             shiftFromMap(shiftMap)
         }.sortedBy { if (it.inTs > 0L) it.inTs else Long.MAX_VALUE }
+        val exception = map["exception"] as? String ?: EXCEPTION_NONE
+        // Sin el dato guardado (días viejos): las vacaciones se
+        // pagan y los permisos no, como antes.
+        val exceptionPaid = if (map.containsKey("exceptionPaid")) {
+            (map["exceptionPaid"] as? Boolean) ?: true
+        } else {
+            exception == EXCEPTION_VACACIONES
+        }
         return DayRecord(
             employeeId = employeeId, date = date, shifts = shifts,
-            exception = map["exception"] as? String ?: EXCEPTION_NONE,
+            exception = exception,
             exceptionMotive = map["exceptionMotive"] as? String ?: "",
             exceptionBy = map["exceptionBy"] as? String ?: "",
-            exceptionAtMillis = (map["exceptionAt"] as? Number)?.toLong() ?: 0L
+            exceptionAtMillis = (map["exceptionAt"] as? Number)?.toLong() ?: 0L,
+            exceptionPaid = exceptionPaid
         )
     }
 

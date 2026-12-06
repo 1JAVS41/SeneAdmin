@@ -219,6 +219,26 @@ class AdminProfileSyncTest {
     }
 
     @Test
+    fun testTimeOffPaidFields() {
+        // Orden del dueño 2026-12-06: solo los días marcados con goce
+        // van en VAG/PEG; lo pasado no se manda. Días viejos sin el
+        // dato (DayRecord por defecto): vacaciones con goce, permisos
+        // sin goce.
+        val days = mapOf(
+            "2026-11-20" to AttendanceCore.DayRecord("15", "2026-11-20", emptyList(), "VACACIONES", exceptionPaid = true),
+            "2026-12-20" to AttendanceCore.DayRecord("15", "2026-12-20", emptyList(), "VACACIONES", exceptionPaid = true),
+            "2026-12-21" to AttendanceCore.DayRecord("15", "2026-12-21", emptyList(), "VACACIONES", exceptionPaid = false),
+            "2026-12-24" to AttendanceCore.DayRecord("15", "2026-12-24", emptyList(), "PERMISO", exceptionPaid = true),
+            "2026-12-25" to AttendanceCore.DayRecord("15", "2026-12-25", emptyList(), "PERMISO", exceptionPaid = false)
+        )
+        val (vacPaid, perPaid) = AdminProfileSync.timeOffPaidFields(days, "2026-12-01")
+        assertEquals("2026-12-20/2026-12-20", vacPaid)
+        assertEquals("2026-12-24/2026-12-24", perPaid)
+        // Sin nada con goce: "-" en los dos.
+        assertEquals("-" to "-", AdminProfileSync.timeOffPaidFields(emptyMap(), "2026-12-01"))
+    }
+
+    @Test
     fun testProfileEventLineWithTimeOff() {
         val line = AdminProfileSync.profileEventLine(
             eventId = "E1796000000000-004", tsMillis = 1796000000000L,

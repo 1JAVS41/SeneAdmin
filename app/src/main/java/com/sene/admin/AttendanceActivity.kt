@@ -771,8 +771,8 @@ class AttendanceActivity : Activity() {
                 shown++
                 val card = card()
                 cardTitle(card, prettyDate(date), size = 14f)
-                if (day.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(card, "Permiso" + motiveSuffix(day.exceptionMotive), bold = true)
-                if (day.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(card, "Vacaciones" + motiveSuffix(day.exceptionMotive), bold = true)
+                if (day.exception == AttendanceCore.EXCEPTION_PERMISO) cardLine(card, "Permiso" + motiveSuffix(day.exceptionMotive) + goceSuffix(day), bold = true)
+                if (day.exception == AttendanceCore.EXCEPTION_VACACIONES) cardLine(card, "Vacaciones" + motiveSuffix(day.exceptionMotive) + goceSuffix(day), bold = true)
                 val shifts = day.shifts
                 for ((index, shift) in shifts.withIndex()) {
                     val inHour = AttendanceCore.displayInHour(shift)
@@ -828,6 +828,10 @@ class AttendanceActivity : Activity() {
 
     private fun motiveSuffix(motive: String): String =
         if (motive.isBlank()) "" else " · $motive"
+
+    /** " · con goce de sueldo" o " · sin goce de sueldo" para un día aprobado. */
+    private fun goceSuffix(day: AttendanceCore.DayRecord): String =
+        if (day.exception.isBlank()) "" else if (day.exceptionPaid) " · con goce de sueldo" else " · sin goce de sueldo"
 
     private fun weekMonday(date: String): String {
         return try {
@@ -1213,7 +1217,7 @@ class AttendanceActivity : Activity() {
         if (existing != null && existing.exception.isNotBlank()) {
             cardTitle(info, "Excepción existente")
             val label = if (existing.exception == AttendanceCore.EXCEPTION_PERMISO) "Permiso" else "Vacaciones"
-            cardLine(info, "$label el $existingDate" + motiveSuffix(existing.exceptionMotive))
+            cardLine(info, "$label el $existingDate" + motiveSuffix(existing.exceptionMotive) + goceSuffix(existing))
             // Leyenda del bloqueo (orden del dueño 2026-12-01): se muestra
             // ANTES de decidir quitar la excepción.
             cardLine(info, "Mientras esté registrado, el trabajador no puede iniciar turno ese día.")
@@ -1247,22 +1251,38 @@ class AttendanceActivity : Activity() {
                 toast("La fecha debe ser aaaa-mm-dd (por ejemplo 2026-11-30)."); return@button
             }
             val motive = motiveField.text.toString().trim()
-            val ok = try {
-                AttendanceStore.setException(this, targetId, date, exceptionType, motive, "patron")
-            } catch (_: Exception) { false }
-            if (!ok) { toast("No se pudo guardar."); return@button }
-            // Cambio 6 + vacaciones/permisos: el día aprobado también
-            // viaja a SENE VENTAS (TR con la lista VAC/PER actualizada)
-            // para que no deje iniciar turno ese día.
-            try {
-                if (SeneSyncReceiver.queueTimeOffUpdate(this, targetId)) {
-                    Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
-                }
-            } catch (_: Exception) { }
-            toast("Guardado.")
-            mode = Mode.DETAIL; render()
+            // Orden del dueño 2026-12-06: al aprobar se pregunta si
+            // va con goce de sueldo o no; la nómina respeta la elección.
+            AlertDialog.Builder(this)
+                .setTitle("¿CON GOCE DE SUELDO?")
+                .setMessage(
+                    if (isVacation) "¿Estas vacaciones se pagan en la nómina?"
+                    else "¿Este permiso se paga en la nómina?"
+                )
+                .setPositiveButton("SÍ, CON GOCE") { _, _ -> guardarExcepcion(date, motive, true) }
+                .setNegativeButton("NO, SIN GOCE") { _, _ -> guardarExcepcion(date, motive, false) }
+                .show()
         }
         button("VOLVER AL DETALLE") { mode = Mode.DETAIL; render() }
+    }
+
+    /** Guarda el permiso o vacación ya con su goce elegido y lo manda a SENE VENTAS. */
+    private fun guardarExcepcion(date: String, motive: String, paid: Boolean) {
+        val targetId = detailWorkerId
+        val ok = try {
+            AttendanceStore.setException(this, targetId, date, exceptionType, motive, "patron", paid)
+        } catch (_: Exception) { false }
+        if (!ok) { toast("No se pudo guardar."); return }
+        // Cambio 6 + vacaciones/permisos: el día aprobado también
+        // viaja a SENE VENTAS (TR con la lista VAC/PER actualizada,
+        // con su goce, VAG/PEG) para que no deje iniciar turno ese día.
+        try {
+            if (SeneSyncReceiver.queueTimeOffUpdate(this, targetId)) {
+                Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+            }
+        } catch (_: Exception) { }
+        toast("Guardado.")
+        mode = Mode.DETAIL; render()
     }
 
     // ---- Corregir turno (solo patrón) ----

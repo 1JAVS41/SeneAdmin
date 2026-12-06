@@ -219,23 +219,56 @@ object AdminProfileSync {
         return serializePeriods(vac) to serializePeriods(per)
     }
 
+    /** Las cuatro listas de un trabajador para el TR: VAC y PER con
+     * todo lo aprobado, VAG y PEG solo con lo que lleva goce de
+     * sueldo (orden del dueño 2026-12-06). "-" si no hay de ese tipo. */
+    data class TimeOffLists(
+        val vac: String,
+        val per: String,
+        val vacPaid: String,
+        val perPaid: String
+    )
+
+    /**
+     * Listas con goce de sueldo (VAG/PEG) a partir de los días con
+     * excepción. Solo los días marcados con goce; los días viejos
+     * sin el dato cuentan como antes (vacaciones con goce, permisos
+     * sin goce) porque DayRecord ya trae ese valor por defecto. Solo
+     * periodos que terminan hoy o después. Devuelve (vacaciones con
+     * goce, permisos con goce), "-" si no hay de ese tipo. Pura.
+     */
+    fun timeOffPaidFields(days: Map<String, AttendanceCore.DayRecord>, today: String): Pair<String, String> {
+        val todayDay = dateToDay(today) ?: Long.MAX_VALUE
+        val vacDates = days.filter { it.value.exception == "VACACIONES" && it.value.exceptionPaid }.keys.toList()
+        val perDates = days.filter { it.value.exception == "PERMISO" && it.value.exceptionPaid }.keys.toList()
+        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
+        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
+        return serializePeriods(vac) to serializePeriods(per)
+    }
+
     /**
      * Línea [EC] de un TR que solo lleva vacaciones/permisos (sin
      * campos de perfil): se usa cuando se aprueba o se quita una
-     * excepción. VENTAS conserva todo lo demás del perfil.
+     * excepción. VENTAS conserva todo lo demás del perfil. VAC y PER
+     * llevan todo lo aprobado (para bloquear el turno); VAG y PEG
+     * llevan solo lo que va con goce de sueldo (para la nómina).
      */
     fun timeOffEventLine(
         eventId: String,
         tsMillis: Long,
         employeeId: String,
         vacationPeriods: String,
-        permissionPeriods: String
+        permissionPeriods: String,
+        vacationPaidPeriods: String = "-",
+        permissionPaidPeriods: String = "-"
     ): String {
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
         sb.append("|EMP=").append(sanitize(employeeId))
         if (vacationPeriods.isNotBlank()) sb.append("|VAC=").append(sanitize(vacationPeriods))
         if (permissionPeriods.isNotBlank()) sb.append("|PER=").append(sanitize(permissionPeriods))
+        if (vacationPaidPeriods.isNotBlank()) sb.append("|VAG=").append(sanitize(vacationPaidPeriods))
+        if (permissionPaidPeriods.isNotBlank()) sb.append("|PEG=").append(sanitize(permissionPaidPeriods))
         return sb.toString()
     }
 
@@ -415,6 +448,8 @@ object AdminProfileSync {
         pinHash: String? = null,
         vacationPeriods: String? = null,
         permissionPeriods: String? = null,
+        vacationPaidPeriods: String? = null,
+        permissionPaidPeriods: String? = null,
         active: Boolean? = null
     ): String {
         val fields = mutableListOf<Pair<String, String>>()
@@ -439,6 +474,8 @@ object AdminProfileSync {
         }
         if (!vacationPeriods.isNullOrBlank()) fields.add("VAC" to vacationPeriods.trim())
         if (!permissionPeriods.isNullOrBlank()) fields.add("PER" to permissionPeriods.trim())
+        if (!vacationPaidPeriods.isNullOrBlank()) fields.add("VAG" to vacationPaidPeriods.trim())
+        if (!permissionPaidPeriods.isNullOrBlank()) fields.add("PEG" to permissionPaidPeriods.trim())
         if (active != null) fields.add("ACT" to if (active) "1" else "0")
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)

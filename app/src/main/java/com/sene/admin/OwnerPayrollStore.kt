@@ -1595,13 +1595,17 @@ object OwnerPayrollStore {
     }
 
     /**
-     * Crédito por vacaciones de una semana (M15, decisión del dueño,
-     * ley federal): las vacaciones SÍ se pagan. Cada día con
-     * excepción VACACIONES, en día laboral y sin turno trabajado ese
-     * día, acredita la tarifa diaria (igual que el descuento por
-     * falta, pero al revés). El permiso sigue sin pagarse.
+     * Crédito por días con goce de sueldo de una semana (orden del
+     * dueño 2026-12-06: el patrón elige con o sin goce al aprobar
+     * cada permiso o vacación; antes, M15 de la auditoría, las
+     * vacaciones siempre se pagaban por ley federal y el permiso
+     * nunca). Cada día con excepción PERMISO o VACACIONES, en día
+     * laboral, sin turno trabajado ese día y marcado con goce,
+     * acredita la tarifa diaria (igual que el descuento por falta,
+     * pero al revés). Sin el dato guardado (días viejos), las
+     * vacaciones se pagan y los permisos no, como antes.
      */
-    private fun vacationCreditCents(c:Context,p:Profile,weekStart:String,weekEnd:String,configuredDays:Int):Long {
+    private fun paidTimeOffCreditCents(c:Context,p:Profile,weekStart:String,weekEnd:String,configuredDays:Int):Long {
         if(p.weeklySalaryCents<=0L||configuredDays<=0)return 0L
         val dailyCents=absenceDeductionCents(p.weeklySalaryCents,configuredDays,1)
         if(dailyCents<=0L)return 0L
@@ -1620,10 +1624,16 @@ object OwnerPayrollStore {
             }
             if(dayName in scheduled){
                 val record=worker.optJSONObject(day)
-                if(record?.optString("exception")=="VACACIONES"){
-                    val shifts=shiftArray(record)
-                    val worked=(0 until shifts.length()).any{shifts.optJSONObject(it)?.optLong("startedAt",0L)?.let{it>0L}?:false}
-                    if(!worked)days++
+                val exception=record?.optString("exception").orEmpty()
+                if(exception=="PERMISO"||exception=="VACACIONES"){
+                    // Sin el dato guardado (días viejos): las
+                    // vacaciones se pagan y los permisos no.
+                    val paid=if(record?.has("exceptionPaid")==true) record.optBoolean("exceptionPaid") else exception=="VACACIONES"
+                    if(paid){
+                        val shifts=shiftArray(record)
+                        val worked=(0 until shifts.length()).any{shifts.optJSONObject(it)?.optLong("startedAt",0L)?.let{it>0L}?:false}
+                        if(!worked)days++
+                    }
                 }
             }
             day=shiftDay(day,1)
@@ -1686,10 +1696,11 @@ object OwnerPayrollStore {
         val periodEndMillis=try{SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(week)?.time?.plus(86399999L)?:0L}catch(_:Exception){0L}
         val accruedNow=if(periodEndMillis>0L)minOf(System.currentTimeMillis(),periodEndMillis) else System.currentTimeMillis()
         val workedGross=if(weekStartMillis>0L)earnedSoFarCents(p.weeklySalaryCents,configuredDays,p.hours,profileId,workedShifts(c,profileId),weekStartMillis,accruedNow) else 0L
-        // M15: las vacaciones se pagan (tarifa diaria por día de
-        // vacaciones en día laboral); el permiso no. El total nunca
-        // pasa del sueldo semanal.
-        val accruedGross=(workedGross+vacationCreditCents(c,p,weekStart,week,configuredDays)).coerceAtMost(p.weeklySalaryCents)
+        // Días con goce de sueldo (orden del dueño 2026-12-06: el
+        // patrón elige con o sin goce al aprobar cada permiso o
+        // vacación; tarifa diaria por día con goce en día laboral).
+        // El total nunca pasa del sueldo semanal.
+        val accruedGross=(workedGross+paidTimeOffCreditCents(c,p,weekStart,week,configuredDays)).coerceAtMost(p.weeklySalaryCents)
         val payrollArray=array(c,PAYROLLS)
         // Sincroniza faltas desde el calendario diario antes de calcular los descuentos.
         syncUnrecordedAbsences(c,p,week,weekStart)

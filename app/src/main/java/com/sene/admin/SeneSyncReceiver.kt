@@ -235,7 +235,8 @@ object SeneSyncReceiver {
                 entryHour = schedule?.entryHour, exitHour = schedule?.exitHour,
                 toleranceMin = schedule?.toleranceMin,
                 pinSalt = pinPair?.first, pinHash = pinPair?.second,
-                vacationPeriods = timeOff.first, permissionPeriods = timeOff.second,
+                vacationPeriods = timeOff.vac, permissionPeriods = timeOff.per,
+                vacationPaidPeriods = timeOff.vacPaid, permissionPaidPeriods = timeOff.perPaid,
                 active = profile.active
             )
             val pkg = AdminProfileSync.buildPackage(
@@ -248,20 +249,24 @@ object SeneSyncReceiver {
     }
 
     /**
-     * Listas VAC y PER actuales de un trabajador (para el TR): se leen
-     * sus días guardados con excepción PERMISO o VACACIONES. Solo
-     * periodos vigentes o futuros; "-" si no hay de ese tipo.
+     * Listas VAC/PER y VAG/PEG actuales de un trabajador (para el
+     * TR): se leen sus días guardados con excepción PERMISO o
+     * VACACIONES. VAC/PER llevan todo lo aprobado; VAG/PEG solo lo
+     * que va con goce de sueldo. Solo periodos vigentes o futuros;
+     * "-" si no hay de ese tipo.
      */
-    fun currentTimeOffFields(context: Context, employeeId: String): Pair<String, String> {
+    fun currentTimeOffFields(context: Context, employeeId: String): AdminProfileSync.TimeOffLists {
         val app = context.applicationContext
         return try {
             val days = AttendanceStore.loadDays(app, employeeId)
                 .filter { it.value.exception == AttendanceCore.EXCEPTION_PERMISO ||
                     it.value.exception == AttendanceCore.EXCEPTION_VACACIONES }
-                .mapValues { it.value.exception }
-            AdminProfileSync.timeOffFields(days, AttendanceStore.today())
+            val typeMap = days.mapValues { it.value.exception }
+            val all = AdminProfileSync.timeOffFields(typeMap, AttendanceStore.today())
+            val paid = AdminProfileSync.timeOffPaidFields(days, AttendanceStore.today())
+            AdminProfileSync.TimeOffLists(all.first, all.second, paid.first, paid.second)
         } catch (_: Exception) {
-            "-" to "-"
+            AdminProfileSync.TimeOffLists("-", "-", "-", "-")
         }
     }
 
@@ -285,7 +290,8 @@ object SeneSyncReceiver {
             val line = AdminProfileSync.timeOffEventLine(
                 eventId = eventId, tsMillis = now,
                 employeeId = employeeId,
-                vacationPeriods = timeOff.first, permissionPeriods = timeOff.second
+                vacationPeriods = timeOff.vac, permissionPeriods = timeOff.per,
+                vacationPaidPeriods = timeOff.vacPaid, permissionPaidPeriods = timeOff.perPaid
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
