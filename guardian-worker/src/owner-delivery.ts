@@ -73,10 +73,12 @@ export function isTransferEvent(value: any): boolean {
   return !!value && value.event_type === "transfer.completed";
 }
 /** A completed activation/renewal, or a one-time sync of an already-active
- * license (license.synced, design section 3): both count as active. The
- * synced event carries no activation code — the plain code of an
- * already-active license cannot be recovered from D1 (only code_hash
- * remains) — so it is valid without a `code` field. */
+ * license (license.synced, design section 3): both count as active. No
+ * event type carries an activation code: the notice is only a knock — the
+ * owner Muse verifies folio + code with the owner tools before notifying
+ * the owner — so every event type is valid without a `code` field. A stray
+ * `code` field, if present, is ignored: it is never used and never
+ * returned. */
 export function isActiveLicenseEvent(value: any): boolean {
   return isCompletedLicenseEvent(value) || isSyncedLicenseEvent(value);
 }
@@ -298,17 +300,17 @@ function validEvent(value: any, eventId: string): boolean {
       typeof value.business_name !== "string" || value.business_name.length < 2 || value.business_name.length > 80 ||
       typeof value.holder_name !== "string" || value.holder_name.length < 2 || value.holder_name.length > 100 ||
       typeof value.whatsapp !== "string" || !/^\d{10,15}$/.test(value.whatsapp)) return false;
-  // The activation code is required for requested and completed events, but
-  // never for a synced event: the plain code of an already-active license
-  // cannot be recovered from D1 (only code_hash remains).
-  const hasCode = typeof value.code === "string" && /^[A-HJ-NP-Z2-9]{10}$/.test(value.code);
+  // The activation code is required for NO event type: the notice is only
+  // a knock (owner rule) — the owner Muse verifies folio + code with the
+  // owner tools before notifying the owner. A stray `code` field, if
+  // present, is ignored: it is never used and never returned.
   if (["activation.requested", "renewal.requested"].includes(value.event_type)) {
-    return hasCode && value.payment_status === "pending" && validDate(value.expires_at);
+    return value.payment_status === "pending" && validDate(value.expires_at);
   }
   if (isCompletedLicenseEvent(value)) {
     // A completed activation/renewal: paid, with a validity window. It has
     // no request expiry; valid_until must be after valid_from.
-    return hasCode && value.payment_status === "paid" &&
+    return value.payment_status === "paid" &&
       validDate(value.valid_from) && validDate(value.valid_until) &&
       Date.parse(value.valid_until) > Date.parse(value.valid_from);
   }

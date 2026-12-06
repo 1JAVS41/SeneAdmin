@@ -249,7 +249,7 @@ test("renewal overwrites validUntil in the license record", async () => {
   assert.equal(record?.requestType, "renewal");
 });
 
-test("license.synced without code is valid, activation.completed without code stays invalid", async () => {
+test("license.synced and activation.completed without code are both valid", async () => {
   const ctx = await deliveryEnv();
   const synced = {
     ...licenseEventBase(),
@@ -258,17 +258,18 @@ test("license.synced without code is valid, activation.completed without code st
   };
   assert.equal("code" in synced, false);
   assert.equal((await deliverEvent(ctx, synced)).status, 202);
+  assert.equal((await readLicenseRecord(ctx.kv))?.folio, "SENE-20261126-ABC128");
+  // No event type requires the activation code: the notice is only a knock —
+  // the owner Muse verifies folio + code with the owner tools.
   const completedNoCode = {
     ...licenseEventBase(),
     event_id: "123e4567-e89b-42d3-a456-426614174105", event_type: "activation.completed",
     folio: "SENE-20261126-ABC129", payment_status: "paid",
   };
   assert.equal("code" in completedNoCode, false);
-  const rejected = await deliverEvent(ctx, completedNoCode);
-  assert.equal(rejected.status, 400);
-  assert.deepEqual(await rejected.json(), { error: "invalid_event" });
-  // The rejected event did not overwrite the record written by the synced one.
-  assert.equal((await readLicenseRecord(ctx.kv))?.folio, "SENE-20261126-ABC128");
+  assert.equal((await deliverEvent(ctx, completedNoCode)).status, 202);
+  // The completed event overwrites the record written by the synced one.
+  assert.equal((await readLicenseRecord(ctx.kv))?.folio, "SENE-20261126-ABC129");
 });
 
 // --- Device transfer: transfer.completed (Parte B) ---
