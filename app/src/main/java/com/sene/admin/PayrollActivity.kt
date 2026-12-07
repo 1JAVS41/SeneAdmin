@@ -1009,24 +1009,45 @@ class PayrollActivity : Activity() {
             val stored=OwnerPayrollStore.oldestPendingPayroll(this,p.id)
             val pay=if(stored!=null) OwnerPayrollStore.createOrGetPayrollForPeriod(this,p.id,stored.period)
                 else OwnerPayrollStore.createOrGetPayroll(this,p.id)
-            val message="PERÍODO: ${pay.period}\nTRABAJADOR: ${p.name}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}\n\nRevisa que SENE VENTAS coincida."
+            // M4 (auditoría 2026-12-07): la semana en curso todavía no
+            // cerró: pagarla ahora la dejaría PAGADA para siempre con un
+            // neto parcial y los días que falten ya no se pagarían. El
+            // botón PAGAR solo sale cuando la semana ya cerró (su día de
+            // pago ya pasó); VENTAS hace lo mismo (su botón solo sale
+            // con semana cerrada pendiente). El día de pago mismo aún
+            // no está cerrado: el periodo se compara con hoy.
+            val hoy=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(java.util.Date())
+            val cerrada=pay.period<hoy
+            val avisoAbierta=if(cerrada)"" else "\n\nEsta semana todavía no termina (cierra el ${pay.period}). El botón PAGAR sale cuando la semana ya cerró: si se pagara ahora, los días que falten ya no se pagarían."
+            val message="PERÍODO: ${pay.period}\nTRABAJADOR: ${p.name}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}\n\nRevisa que SENE VENTAS coincida."+avisoAbierta
             if(pay.status=="PAGADA"){AlertDialog.Builder(this).setTitle("NÓMINA PAGADA").setMessage(message+"\nFecha/hora: ${pay.paidAt}\nCantidad entregada: ${OwnerPayrollStore.money(pay.deliveredCents)}").setPositiveButton("CERRAR",null).show();return}
-            AlertDialog.Builder(this).setTitle("NÓMINA PENDIENTE").setMessage(message)
+            val dialog=AlertDialog.Builder(this).setTitle("NÓMINA PENDIENTE").setMessage(message)
                 .setPositiveButton("REVISAR"){_,_->reviewPayroll(p,pay)}
-                .setNeutralButton("PAGAR"){_,_->payPayroll(p,pay)}
-                .show()
+            if(cerrada)dialog.setNeutralButton("PAGAR"){_,_->payPayroll(p,pay)}
+            dialog.show()
         }catch(e:Exception){AlertDialog.Builder(this).setTitle("NÓMINA").setMessage(e.message?: "No se pudo generar la nómina").setPositiveButton("ACEPTAR",null).show()}
     }
     private fun reviewPayroll(p:OwnerPayrollStore.Profile,pay:OwnerPayrollStore.Payroll){
         val message="TRABAJADOR: ${p.name}\nPERÍODO: ${pay.period}\nSUELDO BASE (PROPORCIONAL DESDE EL INICIO EFECTIVO): ${OwnerPayrollStore.money(pay.grossCents)}\nLos días anteriores al registro o al primer inicio de turno no generan sueldo ni faltas. Solo cuentan los días laborales configurados desde el inicio efectivo.\nDESCUENTO POR FALTAS: ${OwnerPayrollStore.money(pay.absenceCents)}\nDESCUENTO POR SALIDAS ANTICIPADAS: ${OwnerPayrollStore.money(pay.earlyExitCents)}\nPRÉSTAMOS: ${OwnerPayrollStore.money(pay.loanCents)}\nCONSUMOS: ${OwnerPayrollStore.money(pay.consumptionCents)}\nTOTAL NETO: ${OwnerPayrollStore.money(pay.netCents)}\nESTADO: ${pay.status}\n\nCompara con SENE VENTAS > SOY PATRÓN > NÓMINA: trabajador, período, sueldo base, faltas, préstamos, consumos y TOTAL NETO."
-        AlertDialog.Builder(this).setTitle("REVISAR NÓMINA").setMessage(message)
-            .setPositiveButton("PAGAR"){_,_->payPayroll(p,pay)}
-            .setNegativeButton("CERRAR",null).show()
+        // M4 (auditoría 2026-12-07): sin PAGAR mientras la semana siga
+        // abierta (ver payroll()): pagarla ahora la congelaría con un
+        // neto parcial.
+        val hoy=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(java.util.Date())
+        val cerrada=pay.period<hoy
+        val dialog=AlertDialog.Builder(this).setTitle("REVISAR NÓMINA").setMessage(message+if(cerrada)"" else "\n\nEsta semana todavía no termina (cierra el ${pay.period}): el botón PAGAR sale cuando la semana ya cerró.")
+        if(cerrada)dialog.setPositiveButton("PAGAR"){_,_->payPayroll(p,pay)}
+        dialog.setNegativeButton("CERRAR",null).show()
     }
     private fun payPayroll(p:OwnerPayrollStore.Profile,pay:OwnerPayrollStore.Payroll){
         // A3: se recalcula antes de mostrar el diálogo, con los datos
         // de esa semana (lo que se vio en REVISAR puede haber cambiado).
         val fresh=try{OwnerPayrollStore.createOrGetPayrollForPeriod(this,p.id,pay.period)}catch(_:Exception){pay}
+        // M4 (auditoría 2026-12-07): no se marca PAGADA una semana que
+        // aún no cerró, aunque se llegue aquí por otro camino: el
+        // periodo queda congelado con el neto parcial y los días que
+        // falten ya no se pagarían.
+        val hoy=java.text.SimpleDateFormat("yyyy-MM-dd",Locale.US).format(java.util.Date())
+        if(fresh.period>=hoy){AlertDialog.Builder(this).setTitle("NO SE PUEDE PAGAR TODAVÍA").setMessage("Esta semana todavía no termina (cierra el ${fresh.period}). Si la pagas ahora, los días que falten ya no se pagarían. Espera a que cierre la semana e inténtalo de nuevo.").setPositiveButton("ENTENDIDO",null).show();return}
         AlertDialog.Builder(this).setTitle("PAGAR NÓMINA")
             .setMessage("¿Confirmas el pago de ${OwnerPayrollStore.money(fresh.netCents)} a ${p.name}?\n\nPERÍODO: ${fresh.period}\n\nLa nómina quedará marcada PAGADA con la fecha, hora y cantidad entregada.")
             .setPositiveButton("CONFIRMAR"){_,_->
