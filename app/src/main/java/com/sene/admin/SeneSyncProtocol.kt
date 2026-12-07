@@ -31,14 +31,14 @@ object SeneSyncProtocol {
     const val SYNC_CLOSE = "[/SYNC]"
     const val EVENT_PREFIX = "[EC]"
 
-    /** Los 16 tipos del diccionario v1 (§5). TR llegó después: perfil de
+    /** Los 15 tipos del diccionario v1 (§5). TR llegó después: perfil de
      * trabajador (registro o actualización) para que el trabajador exista
      * en SeneAdmin sin depender del reporte de turno. PE (2026-12-02):
      * producto eliminado en VENTAS (SOY PATRÓN): SeneAdmin lo quita de
      * su inventario local. */
     val KNOWN_TYPES = setOf(
         "V", "IE", "IS", "SI", "MC", "PD", "CA", "CC",
-        "AE", "AS", "PR", "AB", "CO", "NP", "TR", "PE"
+        "AE", "AS", "PR", "CO", "NP", "TR", "PE"
     )
 
     data class SyncEvent(
@@ -280,7 +280,7 @@ object SeneSyncProtocol {
                 !validHour(f["H"]!!) -> "H no es hora válida."
                 else -> null
             }
-            "PR", "AB" -> need("EMP") ?: needMoney("IMP", 1L)
+            "PR" -> need("EMP") ?: needMoney("IMP", 1L)
             "CO" -> need("EMP") ?: needSingleProduct() ?: needQty("Q") ?: needMoney("IMP")
             "NP" -> need("EMP") ?: need("PER") ?: needMoney("NET")
             // TR: perfil de trabajador. TEL y PUE son opcionales (el

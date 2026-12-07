@@ -102,7 +102,10 @@ object InventorySyncEngine {
         }
         val items = current.items.toMutableList()
         items[index] = product.copy(stock = product.stock - request.quantity)
-        val next = current.copy(category = "INVENTARIO_MAESTRO", fileName = "CONSUMO-" + request.id,
+        // L12 (auditoría 2026-12-07): la copia decrementada se guarda en
+        // la misma categoría de la foto de origen, no siempre como
+        // INVENTARIO_MAESTRO (una foto SENE no debe pisar la MAESTRO).
+        val next = current.copy(fileName = "CONSUMO-" + request.id,
             updated = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()), items = items)
         if (!InventoryLocalStore.save(c, next)) return false
         return prefs.edit().putBoolean(request.id, true).commit()
@@ -137,7 +140,9 @@ object InventorySyncEngine {
         val items = current.items.toMutableList()
         val product = items[index]
         items[index] = product.copy(stock = product.stock + request.quantity)
-        val next = current.copy(category = "INVENTARIO_MAESTRO", fileName = "DEVOLVER-CONSUMO-" + request.id,
+        // L12 (auditoría 2026-12-07): igual que al autorizar, la
+        // devolución se guarda en la categoría de la foto de origen.
+        val next = current.copy(fileName = "DEVOLVER-CONSUMO-" + request.id,
             updated = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()), items = items)
         if (!InventoryLocalStore.save(c, next)) return false
         return prefs.edit().remove(request.id).remove(request.id + ":sin_bajar").commit()

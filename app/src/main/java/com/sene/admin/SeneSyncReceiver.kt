@@ -455,7 +455,17 @@ object SeneSyncReceiver {
                 try { SeneSyncStore.markDecisionsAwaitingUpload(app, listOf(request.id)) } catch (_: Exception) { }
                 continue
             }
-            if (request.id in awaiting) continue
+            // L13 (auditoría 2026-12-07): una marca "awaiting" huérfana
+            // (la decisión está "sin subir" pero ya no hay paquete con
+            // ella en la bandeja: el apunte del paquete se perdió al
+            // subir) no debe saltarse para siempre: se quita la marca y
+            // la decisión se vuelve a encolar abajo. VENTAS la aplica
+            // sin duplicarla (idempotente por D). Si el paquete sí
+            // sigue en la bandeja, el chequeo de arriba ya hizo
+            // "continue" y no se llega aquí.
+            if (request.id in awaiting) {
+                try { SeneSyncStore.clearDecisionsAwaitingUpload(app, listOf(request.id)) } catch (_: Exception) { }
+            }
             try {
                 if (request.type == "PRESTAMO") queueLoanDecision(app, request, request.status == "APPROVED", request.rejectionReason)
                 else if (request.type == "CONSUMO") queueConsumptionDecision(app, request, request.status == "APPROVED", request.rejectionReason)
