@@ -837,16 +837,15 @@ class AttendanceActivity : Activity() {
     private fun goceSuffix(day: AttendanceCore.DayRecord): String =
         if (day.exception.isBlank()) "" else if (day.exceptionPaid) " · con goce de sueldo" else " · sin goce de sueldo"
 
-    private fun weekMonday(date: String): String {
-        return try {
-            val parsed = SimpleDateFormat("yyyy-MM-dd", Locale.US).parse(date) ?: return date
-            val cal = Calendar.getInstance().apply {
-                time = parsed
-                firstDayOfWeek = Calendar.MONDAY
-                set(Calendar.DAY_OF_WEEK, Calendar.MONDAY)
-            }
-            SimpleDateFormat("yyyy-MM-dd", Locale.US).format(cal.time)
-        } catch (_: Exception) { date }
+    // M6 (2026-12-07): el reporte usa la semana de nómina (domingo→sábado),
+    // no la semana lunes→domingo. Cierra el día de pago del trabajador
+    // (misma fórmula que la nómina: Weekend.periodForDate) y empieza
+    // 6 días antes. Fecha inválida: la fecha misma, para no dejar el
+    // reporte vacío.
+    private fun payrollWeek(date: String, payDay: Int): Pair<String, String> {
+        val periodEnd = Weekend.periodForDate(date, payDay)
+        return if (periodEnd.isBlank()) date to date
+        else addDays(periodEnd, -6) to periodEnd
     }
 
     // ---- Registrar entrada/salida (trabajador con su PIN) ----
@@ -1378,8 +1377,13 @@ class AttendanceActivity : Activity() {
     // ---- Reporte ----
 
     private fun startReport(workerId: String, baseDate: String = AttendanceStore.today()) {
-        reportStart = weekMonday(baseDate)
-        reportEnd = addDays(reportStart, 6)
+        // M6 (2026-12-07): semana de nómina (domingo→sábado) del
+        // trabajador, no lunes→domingo. Día de pago del perfil; sin
+        // perfil o sin día válido, sábado (día de pago de SENE).
+        val payDay = Weekend.payDayNumber(OwnerPayrollStore.profile(this, workerId)?.payDay ?: "")
+        val (start, end) = payrollWeek(baseDate, payDay)
+        reportStart = start
+        reportEnd = end
         reportWorkerId = workerId
         refreshReportText()
         mode = Mode.REPORT
