@@ -314,14 +314,18 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
     // ---- Asistencias (AttendanceStore: attendance_days) ----
 
     override fun recordAttendanceIn(
-        event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?
+        event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?,
+        // Retardo TAR del evento AE (auditoría 2026-12-07 M5): si viene
+        // (> 0) se guarda tal cual en Asistencias; si no viene, el
+        // núcleo lo recalcula con el horario local.
+        lateMinutes: Int = 0
     ): Boolean {
         // La entrada se guarda en attendance_days (AttendanceStore): el
         // módulo de asistencias ya no es provisional. Si ya hay una
         // jornada abierta, AttendanceCore crea el turno aparte y marca
         // ambos como inconsistentes para que el panel pida resolverlos.
         return try {
-            AttendanceStore.applySyncIn(app, event.id, employeeId, date, hour, shift.orEmpty())
+            AttendanceStore.applySyncIn(app, event.id, employeeId, date, hour, shift.orEmpty(), lateMinutes)
         } catch (_: Exception) {
             false
         }

@@ -86,8 +86,12 @@ interface SeneSyncBackend {
      */
     fun recordProviderPayment(event: SyncEvent, code: String, qty: Int, amountCents: Long): Boolean = true
 
-    /** AE: abre un registro de asistencia (estado EN CURSO). */
-    fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?): Boolean
+    /** AE: abre un registro de asistencia (estado EN CURSO).
+     * lateMinutes es el retardo TAR del evento AE (auditoría
+     * 2026-12-07 M5): si viene (> 0) se guarda tal cual en
+     * Asistencias; si no viene (0), el núcleo lo recalcula con el
+     * horario local como respaldo. */
+    fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, lateMinutes: Int = 0): Boolean
 
     /**
      * AS: cierra el mismo registro que abrió su AE. Si no hay AE previo, se
@@ -301,7 +305,7 @@ object SeneSyncApplier {
                 )
                 "AE" -> backend.recordAttendanceIn(
                     event, event.field("EMP")!!, SeneSyncProtocol.dayOf(event.tsMillis),
-                    event.field("H")!!, event.field("TUR")
+                    event.field("H")!!, event.field("TUR"), event.intField("TAR") ?: 0
                 )
                 "AS" -> backend.recordAttendanceOut(
                     event, event.field("EMP")!!, SeneSyncProtocol.dayOf(event.tsMillis),
