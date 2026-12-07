@@ -1546,7 +1546,12 @@ object OwnerPayrollStore {
         // con los minutos realmente trabajados hasta ese momento, igual
         // que si el trabajador pidiera en ese momento en VENTAS.
         val weekStartMillis=try{SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(weekStart)?.time?:return false}catch(_:Exception){return false}
-        val accrued=earnedSoFarCents(p.weeklySalaryCents,configuredDays,p.hours,profileId,workedShifts(c,profileId),weekStartMillis,System.currentTimeMillis())
+        // M3 (auditoría 2026-12-07): el devengado suma el mismo crédito
+        // de goce que usa la nómina (paidTimeOffCreditCents, igual que
+        // VENTAS en capacity/earnedSoFarCents): sin él, un préstamo que
+        // VENTAS permite pedir se rechaza aquí por tope. El total nunca
+        // pasa del sueldo semanal, igual que en la nómina.
+        val accrued=(earnedSoFarCents(p.weeklySalaryCents,configuredDays,p.hours,profileId,workedShifts(c,profileId),weekStartMillis,System.currentTimeMillis())+paidTimeOffCreditCents(c,p,weekStart,week,configuredDays)).coerceAtMost(p.weeklySalaryCents)
         val taken=loansConsumptionsTakenInPeriod(c,profileId,week,selfRequestId)
         return canTakeLoanOrConsumption(accrued,taken.first,taken.second,amountCents)
     }
