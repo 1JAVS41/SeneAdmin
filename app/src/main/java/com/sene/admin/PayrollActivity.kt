@@ -847,8 +847,13 @@ class PayrollActivity : Activity() {
 
         val movementTitle=TextView(this).apply { text="MOVIMIENTOS REGISTRADOS"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK); setPadding(2,14,2,8) }
         box.addView(movementTitle)
-        if(entries.isEmpty())tag("MOVIMIENTOS","Todavía no hay movimientos.")
-        entries.sortedByDescending { it.date }.forEach { tag(it.type+" · "+it.date,OwnerPayrollStore.money(it.amountCents)+" · "+it.description) }
+        // Una FALTA vacía ($0.00 y 0 días sin registro) no se muestra:
+        // syncUnrecordedAbsences escribe una por semana aunque no falte
+        // ningún día, y la lista se llenaba de semanas en $0.00. Los datos
+        // guardados no se tocan y el cálculo de nómina sigue leyéndolos.
+        val visibleEntries=entries.filterNot{it.type=="FALTA"&&it.amountCents==0L&&it.description.trim().endsWith(": 0")}
+        if(visibleEntries.isEmpty())tag("MOVIMIENTOS","Todavía no hay movimientos.")
+        visibleEntries.sortedByDescending { it.date }.forEach { tag(it.type+" · "+it.date,OwnerPayrollStore.money(it.amountCents)+" · "+it.description) }
         val historyTitle=TextView(this).apply { text="HISTORIAL DE NÓMINA"; textSize=14f; typeface=android.graphics.Typeface.DEFAULT_BOLD; setTextColor(GREEN_DARK); setPadding(2,14,2,8) }
         box.addView(historyTitle)
         if(allPayrolls.isEmpty())tag("HISTORIAL","Todavía no hay nóminas.")
