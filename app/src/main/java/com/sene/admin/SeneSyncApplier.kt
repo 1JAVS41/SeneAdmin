@@ -341,12 +341,26 @@ object SeneSyncApplier {
      * un IS por la venta (sería doble). Si algún producto no existe en el
      * inventario local, el evento entero queda en ERROR: no se guarda la
      * venta a medias.
+     *
+     * COR=1 (M20/M30, auditoría 2026-12-07): es una corrección de venta
+     * (mismo D del ticket, cantidades y total negativos), no una venta
+     * nueva. El total negativo se guarda en el log y FIN DE SEMANA suma
+     * totalCents, así que la corrección netea el ticket original en
+     * dinero y no cuenta como venta. Si el producto ya no existe en el
+     * inventario local (se borró después de la venta), la corrección
+     * NO va a ERROR: se salta su ajuste de stock y el total negativo
+     * se guarda igual, para que el dinero netee en vez de perderse el
+     * evento tras 10 intentos en error terminal (caso del M16).
      */
     private fun applySale(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val items = event.products() ?: return false
         val total = event.money("TOT") ?: return false
-        if (items.any { !backend.productExists(it.first) }) return false
+        val isCorrection = event.field("COR")?.trim() == "1"
+        if (!isCorrection && items.any { !backend.productExists(it.first) }) return false
         for ((code, qty) in items) {
+            // En una corrección, un producto borrado ya no tiene
+            // existencia que devolver: se salta solo ese renglón.
+            if (isCorrection && !backend.productExists(code)) continue
             if (!backend.adjustStock(code, -qty, event.id)) return false
         }
         return backend.recordSale(event, items, total)

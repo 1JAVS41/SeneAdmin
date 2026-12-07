@@ -9,8 +9,9 @@ import org.json.JSONObject
  *
  * Contrato fijo (lo implementa el otro agente en paralelo; NO se cambia
  * aquí): base https://server-sene-api.nagavs28.workers.dev
- * - POST /sync/pending {installation_id, limit?}
- *   -> {ok:true, batch, count, package} (package es el texto [SYNC] o null)
+ * - POST /sync/pending {installation_id, limit?, after_seq?}
+ *   -> {ok:true, batch, count, package, has_more, next_after_seq}
+ *      (package es el texto [SYNC] o null)
  * - POST /sync/ack {installation_id, batch, ok:[ids], error:[ids]}
  *   -> {ok:true, batch, acked:[...], still_pending:N}
  *
@@ -38,10 +39,30 @@ object SeneSyncApi {
         val ok: Boolean,
         val batch: String?,
         val packageText: String?,
-        val error: String?
+        val error: String?,
+        /** M15 (auditoría 2026-12-07): paginación por seq (M26): si
+         * es true queda otra página y se pide con [nextAfterSeq]. */
+        val hasMore: Boolean = false,
+        val nextAfterSeq: Long? = null
     )
 
     data class AckResult(val ok: Boolean, val stillPending: Int)
+
+    /**
+     * Resultado de subir un paquete de SeneAdmin (M22, auditoría
+     * 2026-12-07): el servidor responde ok:true aunque algún evento
+     * fuera conflicto y no se guardara, así que "sent" solo ya no
+     * basta para borrar el paquete: solo se borra si
+     * stored + duplicates == received y no hay conflictos.
+     */
+    data class UploadResult(
+        val sent: Boolean,
+        val stored: Int = 0,
+        val received: Int = 0,
+        val conflicts: List<String> = emptyList(),
+        /** Reenvíos con el mismo contenido (ya estaban guardados). */
+        val duplicates: Int = 0
+    )
 
     /**
      * Todas las llamadas /sync/... pasan por aquí. El cuerpo se serializa
@@ -65,11 +86,16 @@ object SeneSyncApi {
         }
     }
 
-    /** Pide los eventos pendientes de este negocio. */
-    fun fetchPending(context: Context, installationId: String, limit: Int = 100): PendingResult {
+    /**
+     * Pide los eventos pendientes de este negocio. Con [afterSeq] se
+     * pide la página siguiente a esa secuencia (M15, bucle con cursor
+     * en SeneSyncReceiver.syncBlocking); sin él, la primera página.
+     */
+    fun fetchPending(context: Context, installationId: String, limit: Int = 100, afterSeq: Long? = null): PendingResult {
         val payload = JSONObject()
             .put("installation_id", installationId)
             .put("limit", limit)
+        if (afterSeq != null) payload.put("after_seq", afterSeq)
         val response = post(context, "/sync/pending", payload)
             ?: return PendingResult(false, null, null, "No se pudo contactar al servidor.")
         if (!response.optBoolean("ok", false)) {
@@ -81,11 +107,18 @@ object SeneSyncApi {
             )
         }
         val packageText = if (response.isNull("package")) null else response.optString("package")
+        val nextAfterSeq = if (response.has("next_after_seq") && !response.isNull("next_after_seq")) {
+            response.optLong("next_after_seq")
+        } else {
+            null
+        }
         return PendingResult(
             ok = true,
             batch = response.optString("batch").ifBlank { null },
             packageText = packageText?.ifBlank { null },
-            error = null
+            error = null,
+            hasMore = response.optBoolean("has_more", false),
+            nextAfterSeq = nextAfterSeq
         )
     }
 
@@ -118,15 +151,31 @@ object SeneSyncApi {
 
     /**
      * Camino inverso (cambio 6): sube un paquete [SYNC] de SeneAdmin a
-     * SENE VENTAS con POST /sync/upload. Hoy el servidor lo rechaza
-     * (FROM debe ser VENTAS): false en ese caso y el paquete queda en la
-     * bandeja de salida para reintentarlo luego. True solo con ok:true.
+     * SENE VENTAS con POST /sync/upload. El servidor acepta
+     * FROM=SENEADMIN desde 2026-12-02. Devuelve cuántos eventos se
+     * recibieron, cuántos se guardaron y cuáles fueron conflicto (M22):
+     * con ok:true pero stored < received, el paquete NO se borra (ver
+     * SeneSyncReceiver.flushAdminOutbox). Sin respuesta del servidor,
+     * sent=false.
      */
-    fun uploadAdminPackage(context: Context, installationId: String, packageText: String): Boolean {
+    fun uploadAdminPackage(context: Context, installationId: String, packageText: String): UploadResult {
         val payload = JSONObject()
             .put("installation_id", installationId)
             .put("package", packageText)
-        val response = post(context, "/sync/upload", payload) ?: return false
-        return response.optBoolean("ok", false)
+        val response = post(context, "/sync/upload", payload) ?: return UploadResult(false)
+        if (!response.optBoolean("ok", false)) return UploadResult(false)
+        val conflicts = mutableListOf<String>()
+        val arr = response.optJSONArray("conflicts")
+        if (arr != null) for (i in 0 until arr.length()) {
+            val id = arr.optString(i)
+            if (id.isNotBlank()) conflicts.add(id)
+        }
+        return UploadResult(
+            sent = true,
+            stored = response.optInt("stored", 0),
+            received = response.optInt("received", 0),
+            conflicts = conflicts,
+            duplicates = response.optInt("duplicates", 0)
+        )
     }
 }

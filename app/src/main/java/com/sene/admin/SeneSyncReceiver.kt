@@ -103,101 +103,148 @@ object SeneSyncReceiver {
         // rechazadas que no tienen paquete en la bandeja.
         try { retryUnqueuedDecisions(app) } catch (_: Exception) { }
         try { flushAdminOutbox(app) } catch (_: Exception) { }
-        val pending = SeneSyncApi.fetchPending(app, installation, SYNC_LIMIT)
-        if (!pending.ok) {
+        // M15 (auditoría 2026-12-07, M26 del lado SeneAdmin): el
+        // receptor pedía una sola tanda de 100 y no paginaba: con más
+        // de 100 eventos pendientes, cada ciclo (push o worker 15 min)
+        // bajaba solo 100. Mismo bucle con cursor after_seq que el
+        // lado VENTAS (M26): se repite mientras el servidor diga
+        // has_more, hasta 20 páginas por ciclo, y cada página se
+        // aplica y se confirma con su propio batch. Sin avance del
+        // cursor, se para para no repetir lo mismo para siempre.
+        val allOk = mutableListOf<String>()
+        val allErrors = mutableListOf<String>()
+        val allSkipped = mutableListOf<String>()
+        var totalApplied = 0
+        var ackSent = true
+        var lastBatch: String? = null
+        var firstError: String? = null
+        var pages = 0
+        var afterSeq: Long? = null
+        var fetchFailed: String? = null
+        var parseFailed: String? = null
+        var anyPackage = false
+        for (page in 0 until 20) {
+            val pending = SeneSyncApi.fetchPending(app, installation, SYNC_LIMIT, afterSeq)
+            if (!pending.ok) {
+                fetchFailed = pending.error ?: "No se pudo contactar al servidor."
+                break
+            }
+            val packageText = pending.packageText
+            if (packageText.isNullOrBlank()) break
+            anyPackage = true
+            pages++
+            val parsed = SeneSyncProtocol.parsePackage(packageText.toString())
+            val pkg = parsed.pkg
+            if (pkg == null) {
+                parseFailed = "El paquete recibido no se pudo interpretar: " +
+                    (parsed.error ?: "formato inválido") +
+                    ". Queda pendiente en el servidor."
+                break
+            }
+            lastBatch = pkg.batch
+            val outcome = SeneSyncApplier.apply(
+                pkg, SeneSyncAndroidBackend(app), SeneSyncStore.appliedIds(app),
+                // Avisos al dueño (orden del dueño 2026-12-03): solo por
+                // eventos NUEVOS (el aplicador solo llama aquí después de
+                // guardar y marcar por primera vez). Un aviso que falla no
+                // rompe el sync: SeneNotifier nunca lanza excepciones.
+                onNewEvent = { event ->
+                    try { SeneNotifier.notifyForEvent(app, event) } catch (_: Exception) { }
+                }
+            )
+            // Texto ACK del protocolo (se envía como JSON al servidor y queda en
+            // el registro local del sync para depuración).
+            @Suppress("UNUSED_VARIABLE")
+            val ackText = SeneSyncProtocol.buildAckText(pkg.batch, outcome.ok, outcome.errors)
+            val ack = SeneSyncApi.sendAck(app, installation, pkg.batch, outcome.ok, outcome.errors)
+            // F-19: el servidor confirmó el ACK: esos eventos quedan 'acked' y
+            // nunca se reenvían, así que sus ids y marcas de stock se pueden
+            // olvidar. Si el ACK no llegó, no se olvida nada: el servidor puede
+            // reenviarlos y las marcas siguen protegiendo contra el doble
+            // aplicado. Las marcas de nómina no se tocan (cruce exacto F-18).
+            if (ack.ok) {
+                SeneSyncStore.forgetAckedEvents(app, outcome.ok)
+            } else {
+                ackSent = false
+            }
+            allOk.addAll(outcome.ok)
+            allErrors.addAll(outcome.errors)
+            allSkipped.addAll(outcome.skipped)
+            totalApplied += outcome.ok.size - outcome.skipped.size
+            if (firstError == null) firstError = outcome.firstError
+            // Sin más páginas, se acabó el barrido de este ciclo.
+            if (!pending.hasMore) break
+            val next = pending.nextAfterSeq ?: break
+            // Sin avance del cursor: no repetir lo mismo para siempre.
+            if (next == afterSeq) break
+            afterSeq = next
+        }
+        if (fetchFailed != null && !anyPackage) {
             return SyncResult(
                 success = false, batch = null,
                 okIds = emptyList(), errorIds = emptyList(),
                 applied = 0, skipped = 0, ackSent = false,
-                message = pending.error ?: "No se pudo contactar al servidor."
+                message = fetchFailed
             )
         }
-        val packageText = pending.packageText
-        if (packageText.isNullOrBlank()) {
+        if (!anyPackage) {
             // Sin pendientes: el ciclo fue exitoso, pero NO llegó nada nuevo,
             // así que la hora de "Última sincronización" NO se mueve (el
             // tablero no debe parecer actualizado cuando no llegó nada).
             return SyncResult(
-                success = true, batch = pending.batch,
+                success = true, batch = lastBatch,
                 okIds = emptyList(), errorIds = emptyList(),
                 applied = 0, skipped = 0, ackSent = true,
                 message = "Sin pendientes."
             )
         }
-        val parsed = SeneSyncProtocol.parsePackage(packageText.toString())
-        val pkg = parsed.pkg
-        if (pkg == null) {
+        if (parseFailed != null) {
             return SyncResult(
-                success = false, batch = pending.batch,
-                okIds = emptyList(), errorIds = emptyList(),
-                applied = 0, skipped = 0, ackSent = false,
-                message = "El paquete recibido no se pudo interpretar: " +
-                    (parsed.error ?: "formato inválido") +
-                    ". Queda pendiente en el servidor."
+                success = allOk.isNotEmpty(), batch = lastBatch,
+                okIds = allOk, errorIds = allErrors,
+                applied = totalApplied, skipped = allSkipped.size, ackSent = ackSent,
+                message = parseFailed
             )
         }
-        val outcome = SeneSyncApplier.apply(
-            pkg, SeneSyncAndroidBackend(app), SeneSyncStore.appliedIds(app),
-            // Avisos al dueño (orden del dueño 2026-12-03): solo por
-            // eventos NUEVOS (el aplicador solo llama aquí después de
-            // guardar y marcar por primera vez). Un aviso que falla no
-            // rompe el sync: SeneNotifier nunca lanza excepciones.
-            onNewEvent = { event ->
-                try { SeneNotifier.notifyForEvent(app, event) } catch (_: Exception) { }
-            }
-        )
-        // Texto ACK del protocolo (se envía como JSON al servidor y queda en
-        // el registro local del sync para depuración).
-        @Suppress("UNUSED_VARIABLE")
-        val ackText = SeneSyncProtocol.buildAckText(pkg.batch, outcome.ok, outcome.errors)
-        val ack = SeneSyncApi.sendAck(app, installation, pkg.batch, outcome.ok, outcome.errors)
-        // F-19: el servidor confirmó el ACK: esos eventos quedan 'acked' y
-        // nunca se reenvían, así que sus ids y marcas de stock se pueden
-        // olvidar. Si el ACK no llegó, no se olvida nada: el servidor puede
-        // reenviarlos y las marcas siguen protegiendo contra el doble
-        // aplicado. Las marcas de nómina no se tocan (cruce exacto F-18).
-        if (ack.ok) {
-            SeneSyncStore.forgetAckedEvents(app, outcome.ok)
-        }
-        val appliedCount = outcome.ok.size - outcome.skipped.size
         // La hora se actualiza solo si llegó al menos un evento NUEVO: si
         // todos los eventos fallaron o ya estaban guardados, nada nuevo
         // llegó y la línea del tablero no debe decir que se sincronizó.
-        val somethingSaved = outcome.ok.isNotEmpty()
-        val somethingNew = appliedCount > 0
+        val somethingSaved = allOk.isNotEmpty()
+        val somethingNew = totalApplied > 0
         if (somethingNew) {
             SeneSyncStore.recordSuccess(
-                app, System.currentTimeMillis(), pkg.batch,
-                outcome.ok.size, outcome.errors.size, outcome.firstError
+                app, System.currentTimeMillis(), lastBatch ?: "",
+                allOk.size, allErrors.size, firstError
             )
-        } else if (outcome.errors.isNotEmpty()) {
+        } else if (allErrors.isNotEmpty()) {
             // Nada nuevo se guardó, pero algo llegó con error: el tablero
             // debe avisar (auditoría, hallazgo 6). La hora de "Última
             // sincronización" no se mueve: nada nuevo llegó.
             SeneSyncStore.recordLastResult(
-                app, pkg.batch, outcome.ok.size, outcome.errors.size, outcome.firstError
+                app, lastBatch ?: "", allOk.size, allErrors.size, firstError
             )
         }
         val message = when {
-            outcome.errors.isEmpty() ->
-                "Sincronizado: ${outcome.ok.size} evento(s) guardado(s)" +
-                    (if (outcome.skipped.isNotEmpty()) " (${outcome.skipped.size} ya estaban guardados)" else "") +
-                    (if (!ack.ok) " · el ACK no llegó al servidor, se reintentará" else "") + "."
-            outcome.ok.isEmpty() ->
-                "No se pudo guardar ningún evento del paquete (${outcome.errors.size} con error). " +
+            allErrors.isEmpty() ->
+                "Sincronizado: ${allOk.size} evento(s) guardado(s)" +
+                    (if (allSkipped.isNotEmpty()) " (${allSkipped.size} ya estaban guardados)" else "") +
+                    (if (pages > 1) " en $pages páginas" else "") +
+                    (if (!ackSent) " · el ACK no llegó al servidor, se reintentará" else "") + "."
+            allOk.isEmpty() ->
+                "No se pudo guardar ningún evento del paquete (${allErrors.size} con error). " +
                     "Quedan pendientes en el servidor."
             else ->
-                "Sincronizado parcialmente: ${outcome.ok.size} guardado(s), " +
-                    "${outcome.errors.size} con error (quedan pendientes)."
+                "Sincronizado parcialmente: ${allOk.size} guardado(s), " +
+                    "${allErrors.size} con error (quedan pendientes)."
         }
         return SyncResult(
             success = somethingSaved,
-            batch = pkg.batch,
-            okIds = outcome.ok,
-            errorIds = outcome.errors,
-            applied = appliedCount,
-            skipped = outcome.skipped.size,
-            ackSent = ack.ok,
+            batch = lastBatch,
+            okIds = allOk,
+            errorIds = allErrors,
+            applied = totalApplied,
+            skipped = allSkipped.size,
+            ackSent = ackSent,
             message = message
         )
     }
@@ -519,8 +566,18 @@ object SeneSyncReceiver {
         if (!force && now - SeneSyncStore.lastAdminUploadAttempt(app) < 2L * 60L * 60L * 1000L) return
         SeneSyncStore.recordAdminUploadAttempt(app, now)
         for (pkg in packages) {
-            val sent = try { SeneSyncApi.uploadAdminPackage(app, installation, pkg) } catch (_: Exception) { false }
-            if (sent) {
+            val result = try { SeneSyncApi.uploadAdminPackage(app, installation, pkg) } catch (_: Exception) { SeneSyncApi.UploadResult(false) }
+            // M22 (auditoría 2026-12-07, B21): el servidor responde
+            // ok:true aunque algún evento fuera conflicto y no se
+            // guardara. Borrar el paquete solo porque "sent" era
+            // true perdía esa decisión/perfil en silencio. Solo se
+            // borra y se marca entregado si TODO el paquete quedó
+            // guardado o ya lo estaba (stored + duplicates ==
+            // received) y sin conflictos; si no, el paquete queda en
+            // la bandeja para reintentarlo y la decisión sigue "sin
+            // subir". Los duplicados con el mismo contenido cuentan
+            // como guardados: un reenvío no deja el paquete atorado.
+            if (result.sent && result.stored + result.duplicates == result.received && result.conflicts.isEmpty()) {
                 // A7/M22: el paquete subió: sus decisiones dejan de
                 // estar "sin subir" y quedan marcadas como entregadas
                 // (para no re-encolarlas en cada ciclo).
