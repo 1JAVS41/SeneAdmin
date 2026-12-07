@@ -1,6 +1,7 @@
 package com.sene.admin
 
 import android.content.Context
+import android.os.SystemClock
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -44,6 +45,11 @@ object ServerPairing {
      * POST con cuerpo ya serializado y encabezados extra. [bodyText] se
      * envía tal cual, byte por byte: SeneSyncApi firma exactamente este
      * texto (A13), así que aquí no se vuelve a serializar nada.
+     *
+     * M18 (auditoría 2026-12-07): la respuesta trae la hora del servidor
+     * en la cabecera Date, guardada en el campo "_server_time" (milisegundos,
+     * 0 si el servidor no la mandó). Quien llama la registra con
+     * [VerifiedServerTime.recordFromResponse] para tener hora verificada.
      */
     fun postRaw(path:String,bodyText:String,headers:Map<String,String> = emptyMap()):JSONObject {
         val connection=(URL(BASE+path).openConnection() as HttpURLConnection).apply{
@@ -57,11 +63,86 @@ object ServerPairing {
             val status=connection.responseCode
             val stream=if(status in 200..299)connection.inputStream else connection.errorStream
             val body=stream?.bufferedReader(Charsets.UTF_8)?.use{it.readText()}.orEmpty()
-            return (if(body.isBlank())JSONObject() else JSONObject(body)).put("_http_status",status)
+            val serverTime=try { connection.getHeaderFieldDate("Date", 0L) } catch (_: Exception) { 0L }
+            val result=if(body.isBlank())JSONObject() else JSONObject(body)
+            result.put("_http_status",status)
+            if (serverTime > 0L) result.put("_server_time", serverTime)
+            return result
         } finally {connection.disconnect()}
     }
     fun post(path:String,payload:JSONObject):JSONObject {
         return postRaw(path, payload.toString())
+    }
+}
+
+/**
+ * Hora verificada del servidor (M18, auditoría 2026-12-07). Igual que
+ * VENTAS (ActivationApi.recordVerifiedTime / trustedNowMillis): cada
+ * respuesta del servidor trae su hora en la cabecera Date; se guarda
+ * esa hora junto con un ancla de elapsedRealtime (un reloj que no se
+ * puede atrasar ni adelantar desde los ajustes) y la hora actual
+ * verificada es la guardada más lo transcurrido desde el ancla.
+ *
+ * Solo vale 24 horas, igual que en VENTAS: tras un reinicio del
+ * teléfono elapsedRealtime se reinicia y el delta sale negativo, así
+ * que esa hora guardada se descarta; y pasadas 24 horas sin respuesta
+ * del servidor también. En ambos casos [trustedNowMillis] devuelve
+ * null y quien firma usa el reloj del teléfono como antes (fallback).
+ */
+object VerifiedServerTime {
+    private const val PREFS = "sene_admin_verified_server_time_v1"
+    private const val KEY_TIME_MILLIS = "verified_time_millis"
+    private const val KEY_TIME_ELAPSED = "verified_time_elapsed"
+    /** La hora verificada solo vale 24 horas, igual que en VENTAS. */
+    const val MAX_AGE_MILLIS = 24L * 60L * 60L * 1000L
+
+    /** Guarda una hora del servidor con su ancla de elapsedRealtime. Nunca lanza. */
+    fun record(context: Context, serverMillis: Long) {
+        if (serverMillis <= 0L) return
+        try {
+            context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+                .putLong(KEY_TIME_MILLIS, serverMillis)
+                .putLong(KEY_TIME_ELAPSED, SystemClock.elapsedRealtime())
+                .apply()
+        } catch (_: Exception) { }
+    }
+
+    /**
+     * Guarda la hora que trae una respuesta en su campo "_server_time"
+     * (cabecera Date capturada por [ServerPairing.postRaw]), si la trae.
+     * Nunca lanza.
+     */
+    fun recordFromResponse(context: Context, response: JSONObject?) {
+        if (response == null) return
+        record(context, response.optLong("_server_time", 0L))
+    }
+
+    /**
+     * Decisión pura (sin teléfono ni red): hora verificada envejecida
+     * con el reloj que no se puede atrasar, o null si nunca se verificó,
+     * el teléfono se reinició o pasaron más de 24 horas.
+     */
+    fun trustedNowMillis(
+        baseMillis: Long,
+        baseElapsedRealtime: Long,
+        nowElapsedRealtime: Long
+    ): Long? {
+        if (baseMillis <= 0L || baseElapsedRealtime <= 0L) return null
+        val elapsedDelta = nowElapsedRealtime - baseElapsedRealtime
+        if (elapsedDelta < 0L || elapsedDelta > MAX_AGE_MILLIS) return null
+        return baseMillis + elapsedDelta
+    }
+
+    /** Última hora verificada guardada en el teléfono, o null si no hay ninguna vigente. */
+    fun trustedNowMillis(context: Context): Long? {
+        return try {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            trustedNowMillis(
+                prefs.getLong(KEY_TIME_MILLIS, 0L),
+                prefs.getLong(KEY_TIME_ELAPSED, 0L),
+                SystemClock.elapsedRealtime()
+            )
+        } catch (_: Exception) { null }
     }
 }
 
@@ -213,6 +294,9 @@ object AdminPayrollRequestSync {
                     .put(SeneWireProtocol.FIELD_REPORT_PUBLIC_KEY,ReportKeyPairStore.publicKeyBase64())
                 p.edit().putLong("last_attempt",now).commit()
                 val response=ServerPairing.post("/admin/payroll/requests/sync",payload)
+                // M18: cada respuesta del servidor deja su hora verificada
+                // guardada (cabecera Date), para firmar con ella después.
+                VerifiedServerTime.recordFromResponse(app, response)
                 if(response.optInt("_http_status",0) !in 200..299)return@Thread
                 if(response.optInt(SeneWireProtocol.FIELD_VERSION,SeneWireProtocol.VERSION)!=SeneWireProtocol.VERSION)return@Thread
                 val requests=response.optJSONArray("items")?:response.optJSONArray("requests")?:JSONArray()

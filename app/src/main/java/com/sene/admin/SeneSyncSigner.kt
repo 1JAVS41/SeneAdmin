@@ -27,6 +27,14 @@ import javax.crypto.spec.SecretKeySpec
  * firmar, como antes: la sincronización nunca se rompe por falta de
  * código. Tampoco se lanza ninguna excepción: cualquier fallo al
  * firmar deja la llamada sin firmar.
+ *
+ * M18 (auditoría 2026-12-07): el timestamp de la firma es la hora
+ * verificada del servidor ([VerifiedServerTime.trustedNowMillis]:
+ * fecha Date de la última respuesta + elapsedRealtime transcurrido),
+ * no el reloj del teléfono: con el reloj desviado más de 300 s la
+ * firma seguiría siendo válida. Si todavía no hay hora verificada
+ * guardada (o caducó a las 24 h, o el teléfono se reinició), se usa
+ * el reloj del teléfono como antes (fallback, no se rompe el sync).
  */
 object SeneSyncSigner {
 
@@ -41,7 +49,8 @@ object SeneSyncSigner {
                 ?.takeIf { it.isNotBlank() } ?: return null
             val keyBytes = MessageDigest.getInstance("SHA-256")
                 .digest(code.toByteArray(Charsets.UTF_8))
-            val timestamp = System.currentTimeMillis() / 1000L
+            val timestamp = (VerifiedServerTime.trustedNowMillis(context.applicationContext)
+                ?: System.currentTimeMillis()) / 1000L
             val prefix = "$timestamp\n${method.uppercase()}\n$path\n"
                 .toByteArray(Charsets.UTF_8)
             val bodyBytes = bodyText.toByteArray(Charsets.UTF_8)

@@ -30,6 +30,11 @@ import org.json.JSONObject
  * pasan por [post]: pending, ack, upload y register-push. SeneAdmin no
  * llama a /sync/status (eso lo hace VENTAS).
  *
+ * M18 (auditoría 2026-12-07): cada respuesta que pasa por [post] deja
+ * guardada la hora verificada del servidor (cabecera Date), y la firma
+ * de la siguiente llamada usa esa hora en vez del reloj del teléfono
+ * (ver [SeneSyncSigner] y [VerifiedServerTime]).
+ *
  * Reutiliza ServerPairing.postRaw (misma base, mismo timeout de 12 s). No se
  * abre ninguna pantalla ni se consulta nada más al servidor.
  */
@@ -76,6 +81,11 @@ object SeneSyncApi {
             val headers = SeneSyncSigner.headersFor(context, "POST", path, bodyText)
                 ?: emptyMap()
             val response = ServerPairing.postRaw(path, bodyText, headers)
+            // M18 (auditoría 2026-12-07): cada respuesta del servidor deja
+            // su hora verificada guardada (cabecera Date en "_server_time"),
+            // antes de mirar el estado: también una 401 trae Date y sirve
+            // para firmar bien la siguiente llamada.
+            VerifiedServerTime.recordFromResponse(context, response)
             val status = response.optInt("_http_status", 0)
             if (status !in 200..299) return null
             response
