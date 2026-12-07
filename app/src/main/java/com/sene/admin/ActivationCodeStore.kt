@@ -20,11 +20,12 @@ import javax.crypto.spec.GCMParameterSpec
  * esto: es la clave de los reportes para Muse y el servidor nunca la ve.
  *
  * El código llega por el pase automático desde SENE VENTAS
- * (QrReceiveActivity, extra "activation_code"). SENE VENTAS hoy todavía
- * no lo manda: mientras no llegue, no hay nada guardado y la
- * sincronización sigue sin firmar (modo transición del servidor, que
- * acepta llamadas sin firma). En cuanto VENTAS lo mande, se guarda aquí
- * y las llamadas /sync/... salen firmadas solas, sin tocar nada más.
+ * (QrReceiveActivity, extra "activation_code"). SENE VENTAS SÍ lo manda
+ * en el pase automático (QrConnectActivity.kt: `putExtra("activation_code",
+ * conn.code)`): al llegar se guarda aquí y las llamadas /sync/... salen
+ * firmadas solas, sin tocar nada más. Si en algún pase no viniera, no
+ * hay nada guardado y la sincronización sigue sin firmar (modo
+ * transición del servidor, que acepta llamadas sin firma).
  *
  * Guardado igual que las demás credenciales: envuelto con AES-GCM y
  * una clave no exportable de Android Keystore. Nunca se muestra en

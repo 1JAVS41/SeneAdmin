@@ -11,19 +11,19 @@ import android.widget.TextView
 import android.widget.Toast
 
 /**
- * Recepción de la conexión desde SENE VENTAS ("PASAR A SENEADMIN").
+ * Recepción de la conexión desde SENE VENTAS (pase automático).
  *
  * SENE VENTAS le manda por intent explícito: installationId, ingestToken
  * y sharedKey. Esta pantalla llena sola los ajustes de GUARDIÁN y la
  * clave compartida, sin escribir nada a mano.
  *
- * Código de activación (A13, auditoría 2026-12-06): si SENE VENTAS
- * manda también el extra "activation_code", se guarda cifrado en
- * ActivationCodeStore para firmar las llamadas /sync/... con HMAC. Hoy
- * SENE VENTAS todavía no lo manda, así que el código no se exige: sin
- * él la vinculación sigue igual y el sync sale sin firmar (modo
- * transición del servidor). La clave compartida NO es el código: es la
- * clave de los reportes para Muse y nunca se usa para firmar.
+ * Código de activación (A13, auditoría 2026-12-06): SENE VENTAS manda
+ * también el extra "activation_code" en el pase automático, y se guarda
+ * cifrado en ActivationCodeStore para firmar las llamadas /sync/... con
+ * HMAC. Si en algún pase no viniera, el código no se exige: sin él la
+ * vinculación sigue igual y el sync sale sin firmar (modo transición del
+ * servidor). La clave compartida NO es el código: es la clave de los
+ * reportes para Muse y nunca se usa para firmar.
  *
  * Seguridad: solo acepta el intent si lo envió SENE VENTAS
  * (paquete com.sene.ventas, verificado con callingActivity, que solo
@@ -52,10 +52,10 @@ class QrReceiveActivity : Activity() {
         val installationId = intent.getStringExtra("installation_id").orEmpty().trim()
         val ingestToken = intent.getStringExtra("ingest_token").orEmpty().trim()
         val sharedKey = intent.getStringExtra("shared_key").orEmpty().trim()
-        // Código de activación (A13): opcional por ahora, SENE VENTAS
-        // todavía no lo manda en el pase automático. Si viene, se guarda
-        // cifrado para firmar las llamadas /sync/*; si no viene, la
-        // vinculación sigue igual y el sync sale sin firmar.
+        // Código de activación (A13): SENE VENTAS lo manda en el pase
+        // automático. Si viene, se guarda cifrado para firmar las
+        // llamadas /sync/*; si no viene, la vinculación sigue igual y
+        // el sync sale sin firmar.
         val activationCode = intent.getStringExtra("activation_code").orEmpty().trim()
         // Nombre del negocio, si SENE VENTAS lo manda (clave "businessName"):
         // se muestra en el encabezado del tablero en vez de "SENE ADMIN".
@@ -75,7 +75,9 @@ class QrReceiveActivity : Activity() {
         try {
             val existing = GuardianConfigStore.read(this)
             // Se conserva el consentimiento que ya tenía; si no había ninguno,
-            // el usuario lo dio al tocar "PASAR A SENEADMIN" en SENE VENTAS.
+            // el usuario lo dio al escanear el QR y confirmar la activación
+            // en SENE VENTAS, que pasa los datos a SeneAdmin sola (pase
+            // automático, sin botón "PASAR A SENEADMIN").
             val consent = existing?.consent ?: true
             // El nombre del negocio se guarda si viene en el pase; si no
             // viene, se conserva el que ya estaba guardado.
@@ -149,6 +151,13 @@ class QrReceiveActivity : Activity() {
                 setPadding(0, dp(4), 0, dp(8))
             })
         }
+        // L51 (auditoría 2026-12-07): VOLVER devuelve RESULT_OK solo si
+        // la configuración de GUARDIÁN y la clave compartida quedaron
+        // guardadas; si alguna falló, devuelve RESULT_CANCELED para que
+        // SENE VENTAS no reporte el pase como éxito. El código de
+        // activación es opcional (sin él el sync sale sin firmar), así
+        // que su fallo no cambia el resultado.
+        val passOk = guardianSaved && keySaved
         root.addView(Button(this).apply {
             text = "VOLVER"
             textSize = 15f
@@ -158,7 +167,7 @@ class QrReceiveActivity : Activity() {
             background = rounded(GREEN_MAIN, 14)
             setPadding(dp(18), dp(12), dp(18), dp(12))
             setOnClickListener {
-                setResult(RESULT_OK)
+                setResult(if (passOk) RESULT_OK else RESULT_CANCELED)
                 finish()
             }
         })
