@@ -35,6 +35,10 @@ class MainActivity : AppCompatActivity() {
     private lateinit var root: LinearLayout
     private var accessGranted = false
     private var biometricFallbackShown = false
+    // M44 (auditoria 2026-12-07): aviso de licencia no vigente, mostrado
+    // una sola vez por instancia de la pantalla para no repetir el dialogo
+    // en cada redibujado del tablero.
+    private var licenseExpiredNoticeShown = false
     // Permiso de avisos (Android 13 en adelante): se pide una sola vez,
     // con palabras sencillas, la primera vez que un aviso no se pudo
     // mostrar por falta de permiso (ver SeneNotifier).
@@ -75,6 +79,52 @@ class MainActivity : AppCompatActivity() {
         } else {
             requestMainAccess()
         }
+    }
+
+    // M44 (auditoria 2026-12-07): puerta de licencia local de SeneAdmin.
+    // Consulta /subscription/status con el installation_id que llego por QR
+    // (GuardianConfigStore). Solo avisa cuando el servidor responde que el
+    // negocio esta vinculado y la licencia no esta vigente; sin red, sin
+    // vinculo o sin respuesta no se avisa nada (no se bloquea la pantalla
+    // por un fallo de red). No se cierra la app ni se borran datos: solo se
+    // avisa que las decisiones locales ya no llegaran a VENTAS hasta
+    // renovar la licencia.
+    private fun checkLicenseStatus() {
+        val installationId = try {
+            GuardianConfigStore.read(this)?.installationId
+        } catch (_: Exception) {
+            null
+        }
+        if (installationId.isNullOrBlank()) return
+        Thread {
+            val response = try {
+                ServerPairing.post("/subscription/status",
+                    org.json.JSONObject().put("installation_id", installationId))
+            } catch (_: Exception) {
+                null
+            } ?: return@Thread
+            if (!response.optBoolean("ok", false)) return@Thread
+            if (!response.optBoolean("linked", false)) return@Thread
+            val active = response.optBoolean("active", false)
+            val expired = response.optBoolean("expired", false)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (active) {
+                    licenseExpiredNoticeShown = false
+                    return@runOnUiThread
+                }
+                if (licenseExpiredNoticeShown) return@runOnUiThread
+                licenseExpiredNoticeShown = true
+                val business = response.optString("business_name").orEmpty()
+                val message = if (expired)
+                    "La licencia de ${business.ifBlank { "tu negocio" }} esta vencida. SENE VENTAS ya no recibe tus decisiones (prestamos, nomina) hasta que renueves la licencia. Lo que ves aqui son datos guardados, no lo ultimo de la caja."
+                else
+                    "La licencia de ${business.ifBlank { "tu negocio" }} no esta vigente. SENE VENTAS ya no recibe tus decisiones (prestamos, nomina) hasta que la licencia se active o se renueve. Lo que ves aqui son datos guardados, no lo ultimo de la caja."
+                AlertDialog.Builder(this).setTitle("LICENCIA NO VIGENTE")
+                    .setMessage(message)
+                    .setPositiveButton("ENTENDIDO", null).show()
+            }
+        }.start()
     }
 
     private fun requestMainAccess() {
@@ -377,6 +427,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showHome() {
+        // M44 (auditoria 2026-12-07): SeneAdmin no tenia ninguna puerta de
+        // licencia local. Al abrir se consulta /subscription/status y, si la
+        // licencia no esta vigente, se avisa: sin esto el dueno seguia
+        // autorizando prestamos y pagando nomina sobre datos viejos que el
+        // servidor ya rechaza (LICENCIA_NO_VIGENTE) sin enterarse.
+        checkLicenseStatus()
         // Primera apertura tras vincular: pedir los datos una vez de
         // inmediato, sin esperar al ciclo automático (auditoría, hallazgo 19).
         requestFirstSyncIfNeeded()
