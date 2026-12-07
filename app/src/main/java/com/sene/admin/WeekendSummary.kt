@@ -38,6 +38,17 @@ import java.util.Locale
  * - El botón FIN DE SEMANA siempre está visible; el resumen solo se
  *   muestra el domingo. Otro día, la pantalla muestra una de las 18
  *   frases del dueño, al azar (notSundayMessages).
+ * - Flechas ← → (orden del dueño 2026-12-07): desde la pantalla se
+ *   puede ir a fines de semana anteriores. Cada fin de semana pasado
+ *   muestra su resumen con los datos reales de ESA semana; la semana
+ *   en curso sigue con su regla (resumen solo el domingo). La flecha
+ *   adelante no pasa del fin de semana actual; la de atrás llega hasta
+ *   la semana más antigua con datos guardados (earliestWeekPeriod).
+ *   La caja de una semana pasada es la última muestra de saldo con
+ *   fecha hasta el sábado de esa semana (lastCashBefore); si no hay
+ *   muestra, las líneas 1 y 6 dicen "Sin datos todavía", nunca se
+ *   inventa un monto. Una semana sin ningún dato (hasWeekData) se
+ *   muestra como "No hay datos de esa semana".
  */
 data class WeekendSummary(
     /** yyyy-MM-dd del sábado de pago que cierra la semana. */
@@ -163,20 +174,115 @@ object Weekend {
         payDay: Int,
         todayMillis: Long,
         lastCashDate: String? = null
+    ): WeekendSummary = summarizeFor(
+        weekPeriod = weekPeriodFor(todayMillis, payDay),
+        sales = sales,
+        supplierPayments = supplierPayments,
+        authorized = authorized,
+        payrollPayments = payrollPayments,
+        cashCents = lastCashCents,
+        payDay = payDay,
+        cashDate = lastCashDate
+    )
+
+    /**
+     * Resumen de una semana dada por su `period` (sábado de pago que la
+     * cierra). Misma cuenta que [summarize], pero la semana se elige
+     * directo: es lo que usan las flechas para ver fines de semana
+     * anteriores. `cashCents` es el saldo de caja de ESA semana (para
+     * la semana en curso, el último conocido; para una pasada, la
+     * última muestra hasta su sábado).
+     */
+    fun summarizeFor(
+        weekPeriod: String,
+        sales: List<Pair<Long, Long>>,
+        supplierPayments: List<Pair<Long, Long>>,
+        authorized: List<Pair<String, Long>>,
+        payrollPayments: List<Pair<String, Long>>,
+        cashCents: Long?,
+        payDay: Int,
+        cashDate: String? = null
     ): WeekendSummary {
-        val weekPeriod = weekPeriodFor(todayMillis, payDay)
         val weekStart = shiftDay(weekPeriod, -6)
         fun inWeek(day: String): Boolean = periodForDate(day, payDay) == weekPeriod
         return WeekendSummary(
             weekPeriod = weekPeriod,
             weekStart = weekStart,
             weekEnd = weekPeriod,
-            totalCashCents = lastCashCents,
-            cashDate = lastCashDate?.takeIf { it.length == 10 },
+            totalCashCents = cashCents,
+            cashDate = cashDate?.takeIf { it.length == 10 },
             weekSalesCents = sales.filter { inWeek(dayOf(it.first)) }.sumOf { it.second },
             weekSupplierCents = supplierPayments.filter { inWeek(dayOf(it.first)) }.sumOf { it.second },
             weekAuthorizedCents = authorized.filter { inWeek(it.first) }.sumOf { it.second },
             weekPayrollCents = payrollPayments.filter { it.first == weekPeriod }.sumOf { it.second }
         )
     }
+
+    /**
+     * La semana (period) más antigua con algún dato de actividad
+     * (ventas, pagos a proveedor, préstamos/consumos autorizados o
+     * nóminas pagadas), o "" si no hay ningún dato. La flecha atrás
+     * llega hasta aquí: más atrás no hay nada guardado que mostrar.
+     */
+    fun earliestWeekPeriod(
+        sales: List<Pair<Long, Long>>,
+        supplierPayments: List<Pair<Long, Long>>,
+        authorized: List<Pair<String, Long>>,
+        payrollPayments: List<Pair<String, Long>>,
+        payDay: Int
+    ): String {
+        val periods = mutableListOf<String>()
+        sales.forEach { periods += periodForDate(dayOf(it.first), payDay) }
+        supplierPayments.forEach { periods += periodForDate(dayOf(it.first), payDay) }
+        authorized.forEach { periods += periodForDate(it.first, payDay) }
+        payrollPayments.forEach { if (it.first.length == 10) periods += it.first }
+        return periods.filter { it.isNotEmpty() }.minOrNull().orEmpty()
+    }
+
+    /** ¿Hay algún dato de actividad en esa semana? (ventas, proveedor, autorizados o nómina). */
+    fun hasWeekData(
+        weekPeriod: String,
+        sales: List<Pair<Long, Long>>,
+        supplierPayments: List<Pair<Long, Long>>,
+        authorized: List<Pair<String, Long>>,
+        payrollPayments: List<Pair<String, Long>>,
+        payDay: Int
+    ): Boolean {
+        fun inWeek(day: String): Boolean = periodForDate(day, payDay) == weekPeriod
+        return sales.any { inWeek(dayOf(it.first)) } ||
+            supplierPayments.any { inWeek(dayOf(it.first)) } ||
+            authorized.any { inWeek(it.first) } ||
+            payrollPayments.any { it.first == weekPeriod }
+    }
+
+    /** Semanas completas entre dos periodos (0 si son el mismo o si el orden va al revés). */
+    fun weeksBetween(earlierPeriod: String, laterPeriod: String): Int {
+        val fmt = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
+        return try {
+            val a = fmt.parse(earlierPeriod)?.time ?: return 0
+            val b = fmt.parse(laterPeriod)?.time ?: return 0
+            val days = Math.round((b - a).toDouble() / 86400000.0).toInt()
+            if (days < 0) 0 else days / 7
+        } catch (_: Exception) {
+            0
+        }
+    }
+
+    /** Milisegundos del inicio del día yyyy-MM-dd (medianoche local), o 0 si es inválido. */
+    fun dayStartMillis(day: String): Long {
+        return try {
+            SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }.parse(day)?.time ?: 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    /**
+     * Última muestra de caja (ts, cents) con TS anterior a
+     * `beforeMillis` — la de TS mayor, no la última de la lista — o
+     * null si no hay ninguna antes. Para una semana pasada, el corte
+     * es el inicio del domingo siguiente a su sábado.
+     */
+    fun lastCashBefore(samples: List<Pair<Long, Long>>, beforeMillis: Long): Pair<Long, Long>? =
+        samples.filter { it.first in 1 until beforeMillis }.maxByOrNull { it.first }
 }

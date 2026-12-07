@@ -24,31 +24,57 @@ import java.util.Locale
  * Solo datos recibidos de SENE VENTAS; nunca se inventa nada. Si nunca
  * llegó dato de caja, las líneas 1 y 6 dicen "Sin datos todavía" en
  * lugar del monto (no se inventa $0.00).
+ *
+ * Flechas ← → (orden del dueño 2026-12-07): la pantalla tiene flechas
+ * para ir a fines de semana anteriores y ver el resumen de cada uno
+ * con los datos reales de ESA semana. La flecha adelante no pasa del
+ * fin de semana actual; la de atrás llega hasta la semana más antigua
+ * con datos guardados. Un fin de semana pasado siempre muestra su
+ * resumen (aunque hoy no sea domingo); la semana en curso sigue con
+ * su regla (resumen solo el domingo, otro día la frase). Si de una
+ * semana no hay ningún dato guardado, se dice claro, sin inventar
+ * números. La caja de una semana pasada es la última muestra de saldo
+ * hasta su sábado; si no hay muestra, las líneas 1 y 6 dicen
+ * "Sin datos todavía".
  */
 class WeekendSummaryActivity : Activity() {
 
     private lateinit var root: LinearLayout
 
+    /** Fines de semana hacia atrás: 0 = el actual, 1 = el anterior, etc. */
+    private var weeksBack: Int = 0
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putInt(KEY_WEEKS_BACK, weeksBack)
+    }
+
+    companion object {
+        private const val KEY_WEEKS_BACK = "weeks_back"
+    }
+
     private fun dp(value: Int) = (value * resources.displayMetrics.density + 0.5f).toInt()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        weeksBack = savedInstanceState?.getInt(KEY_WEEKS_BACK, 0) ?: 0
         render()
     }
 
     private fun money(cents: Long): String = OwnerPayrollStore.money(cents)
 
     /**
-     * Monto de caja con su fecha (B16): si el saldo no es de hoy, se
-     * dice de cuándo es ("saldo del 05/12/2026") en vez de
-     * presentarlo como la caja de hoy. Sin datos de hoy, no se
-     * inventa: si nunca llegó saldo, "Sin datos todavía".
+     * Monto de caja con su fecha (B16): si el saldo no es del día de
+     * referencia, se dice de cuándo es ("saldo del 05/12/2026") en vez
+     * de presentarlo como la caja de ese día. Sin datos, no se inventa:
+     * si nunca llegó saldo, "Sin datos todavía". El día de referencia
+     * es hoy para la semana en curso y el sábado de la semana para
+     * una semana pasada.
      */
-    private fun cashAmountText(summary: WeekendSummary): String {
+    private fun cashAmountText(summary: WeekendSummary, referenceDay: String): String {
         val cents = summary.totalCashCents ?: return "Sin datos todavía"
         val date = summary.cashDate
-        val today = Weekend.dayOf(System.currentTimeMillis())
-        return if (date.isNullOrBlank() || date == today) money(cents)
+        return if (date.isNullOrBlank() || date == referenceDay) money(cents)
             else money(cents) + " (saldo del " + displayDate(date) + ")"
     }
 
@@ -76,7 +102,17 @@ class WeekendSummaryActivity : Activity() {
         }
     }
 
-    private fun loadSummary(): WeekendSummary {
+    /** Datos crudos del resumen: las listas completas, para poder
+     * calcular cualquier semana (la actual o una pasada). */
+    private data class WeekData(
+        val sales: List<Pair<Long, Long>>,
+        val supplierPayments: List<Pair<Long, Long>>,
+        val authorized: List<Pair<String, Long>>,
+        val payrollPayments: List<Pair<String, Long>>,
+        val cashSamples: List<Pair<Long, Long>>
+    )
+
+    private fun loadData(): WeekData {
         val sales = try {
             val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_SALES)
             (0 until log.length()).mapNotNull { log.optJSONObject(it) }.mapNotNull { row ->
@@ -113,25 +149,34 @@ class WeekendSummaryActivity : Activity() {
         } catch (_: Exception) {
             emptyList()
         }
-        // B16: del último saldo también se guarda la fecha, para no
-        // presentar un saldo de días atrás como la caja de hoy.
-        val lastCashBalance = try {
-            SeneSyncStore.lastCashBalance(this)
+        val cashSamples = try {
+            SeneSyncStore.readCashSamples(this)
         } catch (_: Exception) {
-            null
+            emptyList()
         }
-        val lastCash = lastCashBalance?.cents
-        val lastCashDate = lastCashBalance?.let { Weekend.dayOf(it.tsMillis) }
-        return Weekend.summarize(
-            sales = sales,
-            supplierPayments = supplierPayments,
-            authorized = authorized,
-            payrollPayments = payrollPayments,
-            lastCashCents = lastCash,
-            payDay = businessPayDay(),
-            todayMillis = System.currentTimeMillis(),
-            lastCashDate = lastCashDate
-        )
+        return WeekData(sales, supplierPayments, authorized, payrollPayments, cashSamples)
+    }
+
+    /**
+     * Caja de la semana que se está viendo: para la semana en curso,
+     * el último saldo conocido (como siempre); para una semana pasada,
+     * la última muestra de saldo hasta su sábado (si no hay ninguna,
+     * null: las líneas 1 y 6 dicen "Sin datos todavía").
+     */
+    private fun cashForWeek(weeksBack: Int, weekPeriod: String, cashSamples: List<Pair<Long, Long>>): Pair<Long?, String?> {
+        if (weeksBack == 0) {
+            // B16: del último saldo también se guarda la fecha, para no
+            // presentar un saldo de días atrás como la caja de hoy.
+            val lastCashBalance = try {
+                SeneSyncStore.lastCashBalance(this)
+            } catch (_: Exception) {
+                null
+            }
+            return lastCashBalance?.cents to lastCashBalance?.let { Weekend.dayOf(it.tsMillis) }
+        }
+        val cutoff = Weekend.dayStartMillis(Weekend.shiftDay(weekPeriod, 1))
+        val sample = Weekend.lastCashBefore(cashSamples, cutoff)
+        return sample?.second to sample?.let { Weekend.dayOf(it.first) }
     }
 
     // ---- Pantalla ----
@@ -185,8 +230,33 @@ class WeekendSummaryActivity : Activity() {
             setTextColor(GREEN_DARK); setPadding(0, dp(7), 0, dp(5))
         })
 
-        if (!Weekend.isSunday(System.currentTimeMillis())) {
-            // Otro día que no es domingo: una de las frases del dueño, al azar.
+        val payDay = businessPayDay()
+        val now = System.currentTimeMillis()
+        val data = loadData()
+        val currentWeek = Weekend.weekPeriodFor(now, payDay)
+        val earliest = Weekend.earliestWeekPeriod(
+            data.sales, data.supplierPayments, data.authorized, data.payrollPayments, payDay
+        )
+        val maxWeeksBack = if (earliest.isEmpty()) 0 else Weekend.weeksBetween(earliest, currentWeek)
+        if (weeksBack > maxWeeksBack) weeksBack = maxWeeksBack
+        if (weeksBack < 0) weeksBack = 0
+        val targetWeek = Weekend.shiftDay(currentWeek, -7 * weeksBack)
+        val targetStart = Weekend.shiftDay(targetWeek, -6)
+
+        // Flechas ← → para ir a fines de semana anteriores y volver.
+        // La de adelante no pasa del fin de semana actual; la de atrás
+        // llega hasta la semana más antigua con datos guardados.
+        addWeekNav(
+            label = "Semana del " + displayDate(targetStart) + " al " + displayDate(targetWeek),
+            canBack = weeksBack < maxWeeksBack,
+            canForward = weeksBack > 0,
+            onBack = { weeksBack++; render() },
+            onForward = { weeksBack--; render() }
+        )
+
+        if (weeksBack == 0 && !Weekend.isSunday(now)) {
+            // Semana en curso, otro día que no es domingo: una de las
+            // frases del dueño, al azar (comportamiento de siempre).
             root.addView(TextView(this).apply {
                 text = Weekend.notSundayMessages.random(); textSize = 16f
                 typeface = Typeface.DEFAULT_BOLD
@@ -197,28 +267,101 @@ class WeekendSummaryActivity : Activity() {
             return
         }
 
-        val summary = loadSummary()
-        root.addView(TextView(this).apply {
-            text = "Semana del " + displayDate(summary.weekStart) + " al " + displayDate(summary.weekEnd)
-            textSize = 13f; setTextColor(SENE_MUTED); setPadding(0, 0, 0, dp(10))
-        })
+        if (!Weekend.hasWeekData(
+                targetWeek, data.sales, data.supplierPayments, data.authorized, data.payrollPayments, payDay
+            )) {
+            // De esa semana no hay ningún dato guardado: se dice claro,
+            // sin inventar números. Las flechas siguen para ir a otra.
+            root.addView(TextView(this).apply {
+                text = "No hay datos guardados de esa semana."; textSize = 16f
+                typeface = Typeface.DEFAULT_BOLD
+                setTextColor(GREEN_DARK); setPadding(0, dp(10), 0, dp(8))
+            })
+            addButton("VOLVER") { finish() }
+            setContentView(ScrollView(this).apply { isFillViewport = true; clipToPadding = false; addView(root) })
+            return
+        }
+
+        val (cashCents, cashDate) = cashForWeek(weeksBack, targetWeek, data.cashSamples)
+        val summary = Weekend.summarizeFor(
+            weekPeriod = targetWeek,
+            sales = data.sales,
+            supplierPayments = data.supplierPayments,
+            authorized = data.authorized,
+            payrollPayments = data.payrollPayments,
+            cashCents = cashCents,
+            payDay = payDay,
+            cashDate = cashDate
+        )
+        // Para una semana pasada, el día de referencia de la caja es su
+        // sábado; para la semana en curso, hoy (como siempre).
+        val cashReferenceDay = if (weeksBack == 0) Weekend.dayOf(now) else targetWeek
         // Las 6 líneas exactas del dueño, en su orden, con los montos reales.
         // B16: las líneas 1 y 6 usan la caja con su fecha (o "Sin datos
         // todavía"): un saldo de días atrás no se presenta como la caja de hoy.
         val lines = listOf(
             "En el total de tus cajas hoy que es fin de semana deberías tener " +
-                cashAmountText(summary),
+                cashAmountText(summary, cashReferenceDay),
             "En la semana ingresaron de todas tus cajas " + money(summary.weekSalesCents),
             "Pero se pagó a proveedores " + money(summary.weekSupplierCents),
             "En préstamos y consumos autorizaste " + money(summary.weekAuthorizedCents),
             "Pagaste de nóminas " + money(summary.weekPayrollCents),
-            "Entonces deberías tener en total " + cashAmountText(summary) +
+            "Entonces deberías tener en total " + cashAmountText(summary, cashReferenceDay) +
                 " para que te organices y pagues tus recibos como CFE, internet, etc. " +
                 "No olvides ahorrar ni darte un gustito 😁"
         )
         addCard("RESUMEN DE LA SEMANA", lines.joinToString("\n\n"), SENE_TINT)
         addButton("VOLVER") { finish() }
         setContentView(ScrollView(this).apply { isFillViewport = true; clipToPadding = false; addView(root) })
+    }
+
+    /**
+     * Fila de navegación entre fines de semana: flecha atrás, la semana
+     * que se está viendo, flecha adelante. Las flechas son grandes y
+     * obvias; la que no se puede usar se ve apagada y no hace nada.
+     */
+    private fun addWeekNav(
+        label: String,
+        canBack: Boolean,
+        canForward: Boolean,
+        onBack: () -> Unit,
+        onForward: () -> Unit
+    ) {
+        val row = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, dp(4), 0, dp(10))
+        }
+        // Cada botón lleva su propio fondo: un mismo drawable no se
+        // puede compartir entre dos vistas.
+        val back = Button(this).apply {
+            text = "←"; textSize = 24f; setTextColor(GREEN_DARK)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(-1); cornerRadius = dp(14).toFloat(); setStroke(dp(1), SENE_BORDER)
+            }
+            isEnabled = canBack
+            alpha = if (canBack) 1f else 0.35f
+            setOnClickListener { onBack() }
+        }
+        val forward = Button(this).apply {
+            text = "→"; textSize = 24f; setTextColor(GREEN_DARK)
+            background = android.graphics.drawable.GradientDrawable().apply {
+                setColor(-1); cornerRadius = dp(14).toFloat(); setStroke(dp(1), SENE_BORDER)
+            }
+            isEnabled = canForward
+            alpha = if (canForward) 1f else 0.35f
+            setOnClickListener { onForward() }
+        }
+        val labelView = TextView(this).apply {
+            text = label; textSize = 13f; setTextColor(SENE_MUTED)
+            gravity = Gravity.CENTER
+        }
+        row.addView(back, LinearLayout.LayoutParams(dp(64), -2))
+        row.addView(labelView, LinearLayout.LayoutParams(0, -2, 1f).apply {
+            leftMargin = dp(6); rightMargin = dp(6)
+        })
+        row.addView(forward, LinearLayout.LayoutParams(dp(64), -2))
+        root.addView(row, LinearLayout.LayoutParams(-1, -2))
     }
 
     private fun addCard(label: String, value: String, accent: Int) {

@@ -128,6 +128,140 @@ class WeekendSummaryTest {
     }
 
     @Test
+    fun summarizeForPastWeek() {
+        // Flechas (2026-12-07): la semana que cerró el sábado 28/11,
+        // vista después, solo cuenta lo de ESA semana.
+        val sales = listOf(
+            ts("2026-11-24 10:00") to 4000L,
+            ts("2026-11-28 16:00") to 1500L,
+            // Semana siguiente: no cuenta.
+            ts("2026-12-02 12:00") to 99900L
+        )
+        val supplierPayments = listOf(
+            ts("2026-11-25 11:00") to 1000L,
+            ts("2026-12-01 11:00") to 500L
+        )
+        val authorized = listOf(
+            "2026-11-26" to 2000L,
+            "2026-12-03" to 800L
+        )
+        val payrollPayments = listOf(
+            "2026-11-28" to 15000L,
+            "2026-12-05" to 20000L
+        )
+        val summary = Weekend.summarizeFor(
+            weekPeriod = "2026-11-28",
+            sales = sales,
+            supplierPayments = supplierPayments,
+            authorized = authorized,
+            payrollPayments = payrollPayments,
+            cashCents = 100000L,
+            payDay = Calendar.SATURDAY,
+            cashDate = "2026-11-28"
+        )
+        assertEquals("2026-11-28", summary.weekPeriod)
+        assertEquals("2026-11-22", summary.weekStart)
+        assertEquals("2026-11-28", summary.weekEnd)
+        assertEquals(100000L, summary.totalCashCents)
+        assertEquals("2026-11-28", summary.cashDate)
+        assertEquals(5500L, summary.weekSalesCents)
+        assertEquals(1000L, summary.weekSupplierCents)
+        assertEquals(2000L, summary.weekAuthorizedCents)
+        assertEquals(15000L, summary.weekPayrollCents)
+    }
+
+    @Test
+    fun earliestWeekPeriod() {
+        val sales = listOf(
+            ts("2026-11-24 10:00") to 4000L,
+            ts("2026-12-02 12:00") to 5000L
+        )
+        assertEquals(
+            "2026-11-28",
+            Weekend.earliestWeekPeriod(
+                sales, emptyList(), emptyList(), emptyList(), Calendar.SATURDAY
+            )
+        )
+        // Sin ningún dato, no hay semana a la que ir.
+        assertEquals(
+            "",
+            Weekend.earliestWeekPeriod(
+                emptyList(), emptyList(), emptyList(), emptyList(), Calendar.SATURDAY
+            )
+        )
+        // La nómina pagada también marca semana (su period ya es sábado).
+        assertEquals(
+            "2026-11-21",
+            Weekend.earliestWeekPeriod(
+                sales, emptyList(), emptyList(),
+                listOf("2026-11-21" to 10000L), Calendar.SATURDAY
+            )
+        )
+    }
+
+    @Test
+    fun hasWeekData() {
+        val sales = listOf(ts("2026-11-24 10:00") to 4000L)
+        assertTrue(
+            Weekend.hasWeekData(
+                "2026-11-28", sales, emptyList(), emptyList(), emptyList(), Calendar.SATURDAY
+            )
+        )
+        // Semana de en medio sin nada: no hay datos que mostrar.
+        assertFalse(
+            Weekend.hasWeekData(
+                "2026-12-05", sales, emptyList(), emptyList(), emptyList(), Calendar.SATURDAY
+            )
+        )
+        assertFalse(
+            Weekend.hasWeekData(
+                "2026-12-05", emptyList(), emptyList(), emptyList(), emptyList(), Calendar.SATURDAY
+            )
+        )
+    }
+
+    @Test
+    fun weeksBetween() {
+        assertEquals(0, Weekend.weeksBetween("2026-12-05", "2026-12-05"))
+        assertEquals(1, Weekend.weeksBetween("2026-11-28", "2026-12-05"))
+        assertEquals(2, Weekend.weeksBetween("2026-11-21", "2026-12-05"))
+        assertEquals(0, Weekend.weeksBetween("2026-12-05", "2026-11-28"))
+        assertEquals(0, Weekend.weeksBetween("no-es-fecha", "2026-12-05"))
+    }
+
+    @Test
+    fun lastCashBefore() {
+        val samples = listOf(
+            ts("2026-11-26 18:00") to 100000L,
+            ts("2026-11-28 17:00") to 120000L,
+            ts("2026-12-03 18:00") to 130000L
+        )
+        // Corte al inicio del domingo 29/11: la última hasta el sábado 28/11.
+        assertEquals(
+            ts("2026-11-28 17:00") to 120000L,
+            Weekend.lastCashBefore(samples, Weekend.dayStartMillis("2026-11-29"))
+        )
+        // Corte antes de todo: no hay muestra.
+        assertNull(Weekend.lastCashBefore(samples, Weekend.dayStartMillis("2026-11-20")))
+        assertNull(Weekend.lastCashBefore(emptyList(), Weekend.dayStartMillis("2026-11-29")))
+        // Aunque vengan desordenadas, se toma la de TS mayor antes del corte.
+        val shuffled = listOf(
+            ts("2026-12-03 18:00") to 130000L,
+            ts("2026-11-28 17:00") to 120000L
+        )
+        assertEquals(
+            ts("2026-11-28 17:00") to 120000L,
+            Weekend.lastCashBefore(shuffled, Weekend.dayStartMillis("2026-11-29"))
+        )
+    }
+
+    @Test
+    fun dayStartMillis() {
+        assertEquals(ts("2026-11-29 00:00"), Weekend.dayStartMillis("2026-11-29"))
+        assertEquals(0L, Weekend.dayStartMillis("no-es-fecha"))
+    }
+
+    @Test
     fun notSundayMessages() {
         // Las 3 listas del dueño (18 frases): primera, segunda y tercera tanda.
         val expected = listOf(
