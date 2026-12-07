@@ -109,7 +109,7 @@ class SeneSyncApplierTest {
         }
 
         override fun recordAttendanceIn(
-            event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?
+            event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, lateMinutes: Int
         ): Boolean {
             if (attendance.any { it.eventId == event.id }) return true
             attendance.add(JSONObjectRecord(event.id, employeeId, date, hour, "", "EN_CURSO"))
