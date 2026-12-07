@@ -153,9 +153,11 @@ object AdminProfileSync {
     // ---- Vacaciones/permisos aprobados (orden del dueño 2026-12-01) ----
     // Viajan dentro del TR (VAC/PER): la lista COMPLETA de lo aprobado
     // para ese trabajador. Solo los APROBADOS; los pendientes o
-    // cancelados no viajan. Los periodos ya pasados no se mandan (no
-    // pueden bloquear nada y acortan la línea: cada valor se recorta
-    // a 120 caracteres en el TR).
+    // cancelados no viajan. Los periodos que terminan antes de la semana
+    // de nómina en curso no se mandan (M19, auditoría 2026-12-07: antes
+    // el corte era "hoy", así que un TR posterior borraba de VENTAS los
+    // días de permiso/vacaciones ya pasados de esta semana, incluido su
+    // goce). La semana de nómina es domingo→sábado, como la nómina.
 
     /** Formateador nuevo en cada llamada (SimpleDateFormat no es seguro entre hilos). */
     private fun dateFormat(): SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
@@ -205,17 +207,30 @@ object AdminProfileSync {
         if (periods.isEmpty()) "-" else periods.joinToString(",") { it.first + "/" + it.second }
 
     /**
+     * Domingo (día epoch) de la semana de nómina en curso, que es
+     * domingo→sábado como la nómina. Pura. El día epoch 0 es jueves
+     * 1970-01-01, así que (día + 4) % 7 son los días desde el domingo.
+     */
+    fun payrollWeekStartDay(today: String): Long? {
+        val todayDay = dateToDay(today) ?: return null
+        return todayDay - Math.floorMod(todayDay + 4, 7L)
+    }
+
+    /**
      * Listas VAC y PER para el TR a partir de los días con excepción
      * (fecha -> "PERMISO" o "VACACIONES"). Solo periodos que terminan
-     * hoy o después (los ya pasados no se mandan). Devuelve
+     * en la semana de nómina en curso o después (M19, auditoría
+     * 2026-12-07): los días ya pasados de esta semana SÍ se mandan,
+     * para que un TR posterior no los borre de VENTAS (bloqueo y
+     * goce). Los de semanas anteriores no se mandan. Devuelve
      * (vacaciones, permisos), "-" si no hay de ese tipo. Pura.
      */
     fun timeOffFields(days: Map<String, String>, today: String): Pair<String, String> {
-        val todayDay = dateToDay(today) ?: Long.MAX_VALUE
+        val weekStartDay = payrollWeekStartDay(today) ?: Long.MAX_VALUE
         val vacDates = days.filter { it.value == "VACACIONES" }.keys.toList()
         val perDates = days.filter { it.value == "PERMISO" }.keys.toList()
-        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
-        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
+        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
+        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
         return serializePeriods(vac) to serializePeriods(per)
     }
 
@@ -234,15 +249,16 @@ object AdminProfileSync {
      * excepción. Solo los días marcados con goce; los días viejos
      * sin el dato cuentan como antes (vacaciones con goce, permisos
      * sin goce) porque DayRecord ya trae ese valor por defecto. Solo
-     * periodos que terminan hoy o después. Devuelve (vacaciones con
+     * periodos que terminan en la semana de nómina en curso o después
+     * (M19, igual que timeOffFields). Devuelve (vacaciones con
      * goce, permisos con goce), "-" si no hay de ese tipo. Pura.
      */
     fun timeOffPaidFields(days: Map<String, AttendanceCore.DayRecord>, today: String): Pair<String, String> {
-        val todayDay = dateToDay(today) ?: Long.MAX_VALUE
+        val weekStartDay = payrollWeekStartDay(today) ?: Long.MAX_VALUE
         val vacDates = days.filter { it.value.exception == "VACACIONES" && it.value.exceptionPaid }.keys.toList()
         val perDates = days.filter { it.value.exception == "PERMISO" && it.value.exceptionPaid }.keys.toList()
-        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
-        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= todayDay }
+        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
+        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
         return serializePeriods(vac) to serializePeriods(per)
     }
 

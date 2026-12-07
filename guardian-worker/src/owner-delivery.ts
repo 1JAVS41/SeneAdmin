@@ -131,13 +131,16 @@ export function installationRecordKey(installationId: string): string {
 }
 
 /** Device-transfer rebind (transfer.completed): the old installation id
- * keeps pointing at the installation's current id, so the same QR — old
- * installationId + old tokens — keeps connecting Muse (and SeneAdmin
- * ingest) on the new phone. The record has no expirationTtl: license
- * history is kept, and the owner's connector may keep calling with the
- * old id. A re-provisioned old id becomes its own installation again:
- * resolution checks the installation record first, so a record that
- * exists at an id always wins over a rebind pointing away from it. */
+ * keeps pointing at the installation's current id. The rebind is ONLY
+ * followed by the admin scope (revoke): the client Muse / snapshot
+ * scopes do NOT follow it (G3, auditoría 2026-12-07) — after a
+ * transfer, a call with the old id finds no record there and is
+ * rejected, so the old phone loses Muse access. The new phone's Muse
+ * needs a fresh QR provisioned for the new installation id; the same
+ * old QR no longer connects it either. A re-provisioned old id becomes
+ * its own installation again: resolution checks the installation record
+ * first, so a record that exists at an id always wins over a rebind
+ * pointing away from it. */
 export type RebindRecord = {
   schema: 1;
   oldInstallationId: string;
@@ -157,10 +160,18 @@ export type RebindStore = {
  * installation record lives today. Returns the record found (if any) and
  * the canonical id. At most 10 hops; a loop or a dead end stops at the
  * last id seen. When the record exists at the given id, that id is already
- * canonical and no rebind is read. */
+ * canonical and no rebind is read.
+ *
+ * G3 (auditoría 2026-12-07): with followRebind=false the rebind chain
+ * is NOT followed — only a record stored at exactly the given id
+ * counts. The client Muse / snapshot scopes use followRebind=false, so
+ * after a device transfer the old id (and its tokens) stop working:
+ * the old phone loses Muse access and can no longer upload snapshots.
+ * The admin scope (revoke) keeps followRebind=true. */
 export async function resolveInstallation(
   store: RebindStore,
   id: string,
+  followRebind = true,
 ): Promise<{ record: any | null; canonicalId: string }> {
   let current = id;
   const seen = new Set<string>();
@@ -169,6 +180,7 @@ export async function resolveInstallation(
     seen.add(current);
     const record = await store.get(installationRecordKey(current), "json") as any | null;
     if (record) return { record, canonicalId: current };
+    if (!followRebind) break;
     const rebind = await store.get(rebindKey(current), "json") as RebindRecord | null;
     if (!rebind || typeof rebind.installationId !== "string" || !rebind.installationId) break;
     current = rebind.installationId;
@@ -176,17 +188,22 @@ export async function resolveInstallation(
   return { record: null, canonicalId: current };
 }
 /** Move the installation-bound records from the old device to the new one
- * on a device transfer, and store the rebind old → new so the old id
- * keeps resolving (the owner's connector and the old QR keep working).
- * The rebind is stored even when there is nothing to move: a business
- * that never activated has no records yet, but the chain must stay
- * intact if it is provisioned under the new id later. The installation
- * record (token hashes) moves as-is, so the QR's tokens keep working
- * under the new id; the snapshot moves with its installationId rewritten
- * to the new id (a newer snapshot already stored under the new id wins);
- * today's quota counter moves so the transfer day does not grant a fresh
- * 30 requests. Put-then-delete order: a failed put leaves the old records
- * untouched. Nothing here touches server-sene or D1. */
+ * on a device transfer, and store the rebind old → new. The rebind is
+ * stored even when there is nothing to move: a business that never
+ * activated has no records yet, but the chain must stay intact if it is
+ * provisioned under the new id later. The installation record (token
+ * hashes) moves as-is; the snapshot moves with its installationId
+ * rewritten to the new id (a newer snapshot already stored under the new
+ * id wins); today's quota counter moves so the transfer day does not
+ * grant a fresh 30 requests. Put-then-delete order: a failed put leaves
+ * the old records untouched. Nothing here touches server-sene or D1.
+ *
+ * G3 (auditoría 2026-12-07): the rebind is NO LONGER followed by the
+ * client Muse / snapshot scopes (resolveInstallation with
+ * followRebind=false), so storing it does not keep the old phone's
+ * Muse working: the old id finds no record and is rejected. The rebind
+ * is kept only for the admin scope (revoke). The new phone's Muse needs
+ * a fresh QR provisioned for the new installation id. */
 async function moveInstallationOnTransfer(env: OwnerDeliveryEnv, oldInstallationId: string, newInstallationId: string): Promise<void> {
   if (oldInstallationId === newInstallationId) return;
   const now = new Date().toISOString();
@@ -392,7 +409,9 @@ export async function handleOwnerDelivery(request: Request, env: OwnerDeliveryEn
     // Installation rebind on device transfer (transfer.completed): the
     // license record move above only moves the license gate. The tokens,
     // the snapshot and today's quota also move, and the rebind old → new
-    // is stored, so the same QR keeps connecting Muse on the new phone.
+    // is stored (for the admin scope only: the client Muse / snapshot
+    // scopes do NOT follow it, G3, so the old phone's Muse stops
+    // working after the transfer and the new phone needs a fresh QR).
     if (isTransferEvent(event)) {
       await moveInstallationOnTransfer(env, event.old_installation_id, event.installation_id);
     }

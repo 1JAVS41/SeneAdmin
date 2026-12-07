@@ -203,9 +203,10 @@ async function loadLicenseActive(env: Env, id: string): Promise<boolean> {
   return isLicenseRecordActive(record);
 }
 // Token check against an installation record already resolved with
-// resolveInstallation: after a transfer the record lives under the new id
-// and the old id resolves to it, so the same QR keeps working on the new
-// phone. Never call this with an unresolved id.
+// resolveInstallation: the record must live at exactly the id that
+// called (client scopes resolve with followRebind=false, G3), so after
+// a transfer the old id finds no record and the old phone's tokens stop
+// working. Never call this with an unresolved id.
 async function tokenMatches(record: Installation | null, token: string, scope: "ingest" | "muse"): Promise<boolean> {
   if (!record || record.revoked || !token || token.length < 40) return false;
   const expected = scope === "ingest" ? record.ingestTokenHash : record.museTokenHash;
@@ -339,7 +340,12 @@ export default {
         if (!allowedOrigins.includes(origin)) return json({ error: "forbidden_origin" }, 403);
       }
       const id = museMatch[1];
-      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id);
+      // G3 (auditoría 2026-12-07): el ámbito Muse del cliente NO sigue
+      // el rebind del traspaso (followRebind=false): tras un traspaso,
+      // el id viejo ya no resuelve y el Muse del teléfono viejo pierde
+      // el acceso. El teléfono nuevo necesita un QR nuevo provisionado
+      // para su installation id.
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id, false);
       if (!await tokenMatches(record, bearer(request), "muse")) return json({ error: "unauthorized" }, 401);
       return handleMuseMcp(request, canonicalId, async () => {
         const snapshot = await env.GUARDIAN_DATA.get<Snapshot>(`snapshot:v1:${canonicalId}`, "json");
@@ -364,13 +370,16 @@ export default {
       try { value = await readJson(request, 32_000); }
       catch (error) { return json({ error: error instanceof Error && error.message === "payload_too_large" ? "payload_too_large" : "invalid_json" }, error instanceof Error && error.message === "payload_too_large" ? 413 : 400); }
       if (!validSnapshot(value)) return json({ error: "invalid_snapshot" }, 400);
-      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, value.installationId);
+      // G3 (auditoría 2026-12-07): la ingesta tampoco sigue el rebind
+      // (followRebind=false): el teléfono viejo ya no puede seguir
+      // subiendo snapshots con su id viejo tras el traspaso. La app
+      // del teléfono nuevo sube con el id nuevo y el token del QR.
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, value.installationId, false);
       if (!await tokenMatches(record, bearer(request), "ingest"))
         return json({ error: "unauthorized" }, 401);
-      // After a transfer the app posts with the new id and the QR's old
-      // ingest token; the snapshot is stored under the canonical id with
-      // its installationId rewritten, so the scope check in the Muse
-      // endpoint keeps matching.
+      // La snapshot se guarda bajo el id canónico con su installationId
+      // reescrito, para que el chequeo de ámbito del endpoint Muse
+      // siga coincidiendo.
       value.installationId = canonicalId;
       const key = `snapshot:v1:${canonicalId}`;
       const prior = await env.GUARDIAN_DATA.get<Snapshot>(key, "json");
@@ -383,7 +392,9 @@ export default {
 
     if (request.method === "GET" && url.pathname === "/v1/guardian/business-overview") {
       const id = url.searchParams.get("installationId") ?? "";
-      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id);
+      // G3 (auditoría 2026-12-07): como el endpoint Muse del cliente,
+      // no sigue el rebind del traspaso (followRebind=false).
+      const { record, canonicalId } = await resolveInstallation(env.GUARDIAN_DATA, id, false);
       if (!await tokenMatches(record, bearer(request), "muse")) return json({ error: "unauthorized" }, 401);
       // License gate (design section 2): no business data without an active license.
       if (!await loadLicenseActive(env, canonicalId)) return json({ error: "license_expired", message: LICENSE_EXPIRED_MESSAGE }, 403);
