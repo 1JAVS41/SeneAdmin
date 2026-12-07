@@ -323,7 +323,13 @@ object AttendanceStore {
         return result
     }
 
-    /** Salida local: cierra el mismo registro que abrió su entrada y finaliza el día. */
+    /**
+     * Salida local: cierra el mismo registro que abrió su entrada y
+     * finaliza el día. Si la salida cruza la medianoche, el turno
+     * abierto es el de ayer: se busca igual que en sincronización
+     * ([resolveOutTarget], auditoría 2026-12-07 M9) y se cierra ese
+     * día, en vez de dejarlo EN CURSO y guardar una salida huérfana hoy.
+     */
     @Synchronized
     fun clockOut(
         c: Context,
@@ -336,8 +342,12 @@ object AttendanceStore {
         val date = AttendanceCore.dayOf(nowTs)
         val day = loadDay(c, employeeId, date)
         val sched = schedule(c, employeeId)
+        // Sin turno abierto hoy (o abierto después de la hora de
+        // salida), la salida puede ser del turno de ayer.
+        val target = resolveOutTarget(c, employeeId, date, "", day, nowTs)
+        val (targetDay, targetDate) = target ?: (day to date)
         val result = AttendanceCore.registerOut(
-            day, employeeId, date, nowTs, shiftLabel,
+            targetDay, employeeId, targetDate, nowTs, shiftLabel,
             AttendanceCore.SOURCE_PIN_LOCAL, "", motive, sched
         )
         val closedDay = when (result) {
@@ -396,7 +406,12 @@ object AttendanceStore {
         employeeId: String,
         date: String,
         hour: String,
-        shiftLabel: String = ""
+        shiftLabel: String = "",
+        // Retardo TAR del evento AE (auditoría 2026-12-07 M5): si viene
+        // (> 0) se guarda tal cual en Asistencias; si no viene, el
+        // núcleo lo recalcula con el horario local. Quien llama
+        // (SeneSyncAndroidBackend.recordAttendanceIn) debe pasarlo.
+        lateMinutes: Int = 0
     ): Boolean {
         migrateProvisionalAttendance(c)
         val ts = AttendanceCore.tsOf(date, hour)
@@ -404,7 +419,7 @@ object AttendanceStore {
         return try {
             val sched = schedule(c, employeeId)
             val day = loadDay(c, employeeId, date)
-            val next = AttendanceCore.applySyncIn(day, employeeId, date, ts, shiftLabel, eventId, sched)
+            val next = AttendanceCore.applySyncIn(day, employeeId, date, ts, shiftLabel, eventId, sched, lateMinutes)
             val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
             saveDay(c, finalized)
         } catch (_: Exception) {
@@ -813,12 +828,17 @@ object AttendanceStore {
      * Jornada esperada del día: la del horario configurado, o la del perfil
      * (horas por día) cuando no hay horario. Nunca se inventa un horario:
      * sin horario, la medida es la jornada del perfil, no las 08:00.
+     * Turno nocturno (salida <= entrada): la salida es del día siguiente,
+     * así que la jornada es exit + 24 h - entry (auditoría 2026-12-07 M8).
      */
-    private fun expectedMillisPerDay(sched: Schedule?, hours: Int): Long {
+    fun expectedMillisPerDay(sched: Schedule?, hours: Int): Long {
         if (sched != null) {
             val entry = AttendanceCore.hourToMinutes(sched.entryHour)
             val exit = AttendanceCore.hourToMinutes(sched.exitHour)
-            if (entry >= 0 && exit > entry) return (exit - entry).toLong() * 60_000L
+            if (entry >= 0 && exit >= 0) {
+                val minutes = (exit - entry + 1440) % 1440
+                if (minutes > 0) return minutes.toLong() * 60_000L
+            }
         }
         return hours.coerceIn(1, 24).toLong() * 60 * 60_000L
     }
@@ -910,7 +930,7 @@ object AttendanceStore {
     /** Un día del reporte, ya separado para mostrarlo como su propia
      * tarjeta (2026-12-05, orden del dueño: que cada día se diferencie
      * del otro). Mismos datos que dayLine, sin texto armado: título
-     * ("Martes 2026-12-01"), estado ("Jornada completada"), motivo de
+     * ("Miércoles 1 dic"), estado ("Jornada completada"), motivo de
      * permiso/vacaciones, un grupo de líneas por turno ("Entrada 22:13",
      * "Salida 10:48", "Retardo 5 min") y la duración ("12h 35m"). */
     data class ReportDay(
@@ -943,15 +963,15 @@ object AttendanceStore {
         if (day == null && !scheduled) return null
         if (day == null && date >= today) return null
         if (day != null && day.shifts.isEmpty() && day.exception.isBlank() && !scheduled) return null
-        // Día primero, con mayúscula (ej. "Martes 2026-12-01").
-        val weekDay = AttendanceCore.dayOfWeekName(date)
-        val title = (if (weekDay.isNotBlank()) {
-            weekDay.replaceFirstChar { it.uppercaseChar() } + " "
-        } else "") + date
-        val statusLabel = AttendanceCore.dayStatusLabel(status)
-        if (day?.exception?.isNotBlank() == true) {
-            return ReportDay(title, statusLabel, motive = day.exceptionMotive)
+        // Título legible igual que el texto compartido ("Miércoles 1 dic"),
+        // no en ISO (auditoría 2026-12-07 L-1).
+        val title = dayNameDisplay(date).let { name ->
+            if (name.isNotBlank()) "$name ${shortDate(date)}" else shortDate(date)
         }
+        val statusLabel = AttendanceCore.dayStatusLabel(status)
+        // Un día con permiso/vacaciones Y turnos trabajados muestra los
+        // turnos también: antes se perdían en tarjeta y en compartir
+        // (auditoría 2026-12-07 L-2).
         if (day != null && day.shifts.isNotEmpty()) {
             val shifts = day.shifts.map { shift ->
                 val parts = mutableListOf(
@@ -961,12 +981,21 @@ object AttendanceStore {
                 if (shift.late) parts.add("Retardo ${shift.lateMinutes} min")
                 parts
             }
+            // El total solo suma turnos cerrados: con un turno EN CURSO
+            // se dice que es parcial (auditoría 2026-12-07 L-8).
+            val partial = day.shifts.any { it.status == AttendanceCore.SHIFT_EN_CURSO }
+            val duration = formatMillis(AttendanceCore.workedMillis(day)) +
+                if (partial) " (parcial)" else ""
             return ReportDay(
                 title, statusLabel,
+                motive = day.exceptionMotive,
                 shifts = shifts,
-                duration = formatMillis(AttendanceCore.workedMillis(day)),
+                duration = duration,
                 shiftsRaw = day.shifts
             )
+        }
+        if (day?.exception?.isNotBlank() == true) {
+            return ReportDay(title, statusLabel, motive = day.exceptionMotive)
         }
         return ReportDay(title, statusLabel)
     }
@@ -1042,6 +1071,14 @@ object AttendanceStore {
         val label = StringBuilder()
         if (r.motive.isNotBlank()) {
             label.append(head).append(": ").append(r.status).append(" · ").append(r.motive)
+            // Día con permiso/vacaciones Y turnos: las horas trabajadas
+            // también se comparten (auditoría 2026-12-07 L-2).
+            if (r.shiftsRaw.isNotEmpty()) {
+                r.shiftsRaw.forEachIndexed { idx, shift ->
+                    label.append("\n  Turno ${idx + 1}: ").append(shiftShareText(shift))
+                }
+                if (r.duration.isNotBlank()) label.append("\n  Total: ").append(r.duration)
+            }
             return label.toString()
         }
         if (r.shiftsRaw.isNotEmpty()) {
@@ -1087,10 +1124,10 @@ object AttendanceStore {
         var anyData = false
         for (workerId in workerIds) {
             val profile = profileById[workerId]
-            // B17: sin nombre no se muestra el id crudo en la
-            // cabecera cuando es corto (6 caracteres o menos).
+            // B17 + auditoría 2026-12-07 L-9: sin nombre nunca se
+            // muestra el id crudo en la cabecera, sea corto o largo.
             val name = profile?.name?.trim()?.takeIf { it.isNotEmpty() }
-                ?: if (workerId.length <= 6) "Sin datos" else workerId
+                ?: "Sin datos"
             val days = loadDays(c, workerId)
             val workDays = parseWorkDays(profile?.workDays.orEmpty())
             val sched = schedule(c, workerId)
@@ -1158,10 +1195,10 @@ object AttendanceStore {
         val out = mutableListOf<ReportWorker>()
         for (workerId in workerIds) {
             val profile = profileById[workerId]
-            // B17: sin nombre no se muestra el id crudo en la
-            // cabecera cuando es corto (6 caracteres o menos).
+            // B17 + auditoría 2026-12-07 L-9: sin nombre nunca se
+            // muestra el id crudo en la cabecera, sea corto o largo.
             val name = profile?.name?.trim()?.takeIf { it.isNotEmpty() }
-                ?: if (workerId.length <= 6) "Sin datos" else workerId
+                ?: "Sin datos"
             val days = loadDays(c, workerId)
             val workDays = parseWorkDays(profile?.workDays.orEmpty())
             val sched = schedule(c, workerId)

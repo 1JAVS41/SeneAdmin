@@ -220,39 +220,74 @@ object Weekend {
 
     /**
      * La semana (period) más antigua con algún dato de actividad
-     * (ventas, pagos a proveedor, préstamos/consumos autorizados o
-     * nóminas pagadas), o "" si no hay ningún dato. La flecha atrás
-     * llega hasta aquí: más atrás no hay nada guardado que mostrar.
+     * (ventas, pagos a proveedor, préstamos/consumos autorizados,
+     * nóminas pagadas o muestras de saldo de caja), o "" si no hay
+     * ningún dato. La flecha atrás llega hasta aquí: más atrás no hay
+     * nada guardado que mostrar. Una semana con solo saldo de caja
+     * también cuenta (auditoría 2026-12-07 M11): sus líneas 1 y 6
+     * sí tienen monto.
      */
     fun earliestWeekPeriod(
         sales: List<Pair<Long, Long>>,
         supplierPayments: List<Pair<Long, Long>>,
         authorized: List<Pair<String, Long>>,
         payrollPayments: List<Pair<String, Long>>,
-        payDay: Int
+        payDay: Int,
+        cashSamples: List<Pair<Long, Long>> = emptyList()
     ): String {
         val periods = mutableListOf<String>()
         sales.forEach { periods += periodForDate(dayOf(it.first), payDay) }
         supplierPayments.forEach { periods += periodForDate(dayOf(it.first), payDay) }
         authorized.forEach { periods += periodForDate(it.first, payDay) }
         payrollPayments.forEach { if (it.first.length == 10) periods += it.first }
+        cashSamples.forEach { periods += periodForDate(dayOf(it.first), payDay) }
         return periods.filter { it.isNotEmpty() }.minOrNull().orEmpty()
     }
 
-    /** ¿Hay algún dato de actividad en esa semana? (ventas, proveedor, autorizados o nómina). */
+    /** ¿Hay algún dato de actividad en esa semana? (ventas, proveedor,
+     * autorizados, nómina o saldo de caja; auditoría 2026-12-07 M11). */
     fun hasWeekData(
         weekPeriod: String,
         sales: List<Pair<Long, Long>>,
         supplierPayments: List<Pair<Long, Long>>,
         authorized: List<Pair<String, Long>>,
         payrollPayments: List<Pair<String, Long>>,
-        payDay: Int
+        payDay: Int,
+        cashSamples: List<Pair<Long, Long>> = emptyList()
     ): Boolean {
         fun inWeek(day: String): Boolean = periodForDate(day, payDay) == weekPeriod
         return sales.any { inWeek(dayOf(it.first)) } ||
             supplierPayments.any { inWeek(dayOf(it.first)) } ||
             authorized.any { inWeek(it.first) } ||
-            payrollPayments.any { it.first == weekPeriod }
+            payrollPayments.any { it.first == weekPeriod } ||
+            cashSamples.any { inWeek(dayOf(it.first)) }
+    }
+
+    /**
+     * ¿Puede estar incompleta la semana consultada? Los logs de ventas,
+     * pagos a proveedor y nóminas solo guardan los últimos 500 registros
+     * (auditoría 2026-12-07 M12): si la semana empieza antes del dato
+     * guardado más antiguo, sus sumas Y/Z/V pueden haber perdido los
+     * registros más viejos. True = avisar en pantalla; false = la semana
+     * está dentro de lo guardado (o no hay ningún dato con que comparar).
+     */
+    fun weekMayBePartial(
+        weekPeriod: String,
+        sales: List<Pair<Long, Long>>,
+        supplierPayments: List<Pair<Long, Long>>,
+        authorized: List<Pair<String, Long>>,
+        payrollPayments: List<Pair<String, Long>>,
+        cashSamples: List<Pair<Long, Long>>,
+        payDay: Int
+    ): Boolean {
+        val oldest = listOfNotNull(
+            sales.minOfOrNull { dayOf(it.first) },
+            supplierPayments.minOfOrNull { dayOf(it.first) },
+            authorized.minOfOrNull { it.first }.orEmpty().takeIf { it.length == 10 },
+            payrollPayments.minOfOrNull { it.first }.orEmpty().takeIf { it.length == 10 }?.let { shiftDay(it, -6) },
+            cashSamples.minOfOrNull { dayOf(it.first) }
+        ).minOrNull() ?: return false
+        return shiftDay(weekPeriod, -6) < oldest
     }
 
     /** Semanas completas entre dos periodos (0 si son el mismo o si el orden va al revés). */

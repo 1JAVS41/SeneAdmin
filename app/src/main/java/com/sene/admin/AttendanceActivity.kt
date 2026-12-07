@@ -111,7 +111,11 @@ class AttendanceActivity : Activity() {
         AttendanceCore.dayOfWeekName(date) in workDaysSet(profile)
 
     private fun dayStatus(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): String {
-        val expected = (profile.hours.coerceIn(1, 24) * 3600000L)
+        // La jornada esperada es la del horario configurado, igual que
+        // en el reporte: con solo profile.hours el panel y el reporte
+        // discrepaban en INCOMPLETO (auditoría 2026-12-07 L-4).
+        val sched = try { AttendanceStore.schedule(this, profile.id) } catch (_: Exception) { null }
+        val expected = AttendanceStore.expectedMillisPerDay(sched, profile.hours)
         return AttendanceCore.dayStatus(day, panelDate, AttendanceStore.today(), isScheduled(profile, panelDate), expected,
             AttendanceStore.effectiveStartDate(this, profile.id, profile))
     }
@@ -601,8 +605,8 @@ class AttendanceActivity : Activity() {
     private fun dayLine(profile: OwnerPayrollStore.Profile, day: AttendanceCore.DayRecord?): String {
         val status = dayStatus(profile, day)
         val shifts = day?.shifts.orEmpty()
-        if (day?.exception == AttendanceCore.EXCEPTION_PERMISO) return "Permiso"
-        if (day?.exception == AttendanceCore.EXCEPTION_VACACIONES) return "Vacaciones"
+        if (day != null && day.exception == AttendanceCore.EXCEPTION_PERMISO) return "Permiso" + motiveSuffix(day.exceptionMotive) + goceSuffix(day)
+        if (day != null && day.exception == AttendanceCore.EXCEPTION_VACACIONES) return "Vacaciones" + motiveSuffix(day.exceptionMotive) + goceSuffix(day)
         if (status == AttendanceCore.DAY_DESCANSO) return "Descanso"
         if (shifts.isEmpty()) {
             return when (status) {
@@ -963,7 +967,7 @@ class AttendanceActivity : Activity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(20), dp(12), dp(20), dp(4))
             addView(TextView(this@AttendanceActivity).apply {
-                text = "¿A qué hora salió del turno anterior? (Entró a las ${AttendanceCore.hourMinute(openShift.inTs)}.)"
+                text = "¿A qué hora salió del turno anterior? (Entró a las ${AttendanceCore.hourMinute(openShift.inTs)}.) Si salió después de medianoche, escribe esa hora y se toma del día siguiente."
                 textSize = 14f; setTextColor(SENE_TEXT)
             })
             addView(exitField)
@@ -978,7 +982,11 @@ class AttendanceActivity : Activity() {
                     return@setPositiveButton
                 }
                 val openDay = AttendanceCore.dayOf(openShift.inTs)
-                val exitTs = AttendanceCore.tsOf(openDay, exitText)
+                // Si la hora tecleada es <= la entrada, es del día
+                // siguiente (turno nocturno que cruzó la medianoche;
+                // auditoría 2026-12-07 M10).
+                var exitTs = AttendanceCore.tsOf(openDay, exitText)
+                if (exitTs <= openShift.inTs) exitTs += 24L * 60L * 60L * 1000L
                 val now = System.currentTimeMillis()
                 if (exitTs <= openShift.inTs) {
                     toast("La hora de salida debe ser después de la entrada del turno anterior.")
@@ -1065,8 +1073,12 @@ class AttendanceActivity : Activity() {
             if (!AttendanceCore.validHour(entry) || !AttendanceCore.validHour(exit)) {
                 toast("La hora debe ser HH:mm válida (por ejemplo 08:00)."); return@button
             }
-            if (AttendanceCore.hourToMinutes(exit) <= AttendanceCore.hourToMinutes(entry)) {
-                toast("La hora de salida debe ser después de la hora de entrada."); return@button
+            // Horario nocturno (auditoría 2026-12-07 M8): la salida
+            // puede ser menor o igual que la entrada (22:00–06:00, la
+            // salida es del día siguiente). Solo se rechaza que sean
+            // la misma hora (jornada de cero horas).
+            if (AttendanceCore.hourToMinutes(exit) == AttendanceCore.hourToMinutes(entry)) {
+                toast("La hora de salida no puede ser igual a la hora de entrada."); return@button
             }
             val tolerance = toleranceField.text.toString().trim().toIntOrNull()
             if (tolerance == null || tolerance !in 0..120) {

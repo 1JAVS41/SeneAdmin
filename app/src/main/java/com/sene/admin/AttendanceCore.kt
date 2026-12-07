@@ -280,12 +280,24 @@ object AttendanceCore {
      * Minutos de retardo de una entrada: minutos que la entrada pasa de la
      * hora programada más la tolerancia. 0 = a tiempo (dentro de tolerancia).
      * Sin horario no hay retardo que calcular: 0.
+     * Turno nocturno (salida <= entrada, la salida es del día siguiente):
+     * la entrada de después de medianoche pertenece al turno que empezó
+     * el día anterior, así que la diferencia se envuelve a entre -12 h y +12 h:
+     * entrar a las 00:30 a un turno de 22:00 son ~150 min tarde, no 0.
      */
     fun lateMinutes(entryTs: Long, schedule: Schedule?): Int {
         if (schedule == null) return 0
         val scheduled = hourToMinutes(schedule.entryHour)
         if (scheduled < 0) return 0
-        val late = minutesOfDay(entryTs) - scheduled - schedule.toleranceMin.coerceAtLeast(0)
+        var delta = minutesOfDay(entryTs) - scheduled
+        val exit = hourToMinutes(schedule.exitHour)
+        if (exit >= 0 && exit <= scheduled) {
+            // Nocturno: la entrada programada más cercana puede ser la
+            // del día anterior (después de medianoche) o la de hoy.
+            if (delta > 720) delta -= 1440
+            if (delta <= -720) delta += 1440
+        }
+        val late = delta - schedule.toleranceMin.coerceAtLeast(0)
         return late.coerceAtLeast(0)
     }
 
@@ -354,7 +366,11 @@ object AttendanceCore {
         shiftLabel: String,
         source: String,
         eventId: String,
-        schedule: Schedule?
+        schedule: Schedule?,
+        // Retardo ya calculado por quien registró la entrada (TAR del
+        // evento AE, auditoría 2026-12-07 M5): si viene (> 0) se usa
+        // tal cual; si no, se recalcula con el horario local.
+        reportedLateMinutes: Int = 0
     ): InResult {
         val open = openShift(day)
         if (open != null) {
@@ -366,7 +382,10 @@ object AttendanceCore {
         if (base.exception == EXCEPTION_PERMISO || base.exception == EXCEPTION_VACACIONES) {
             return InResult.Blocked(base, base.exception)
         }
-        val late = if (base.shifts.none { it.inTs > 0L }) lateMinutes(nowTs, schedule) else 0
+        // Solo la primera entrada del día puede ser retardo.
+        val late = if (base.shifts.none { it.inTs > 0L }) {
+            if (reportedLateMinutes > 0) reportedLateMinutes else lateMinutes(nowTs, schedule)
+        } else 0
         val shift = ShiftRecord(
             id = shiftId(employeeId, date, stableTs(nowTs)),
             employeeId = employeeId, date = date,
@@ -393,7 +412,8 @@ object AttendanceCore {
         shiftLabel: String,
         source: String,
         eventId: String,
-        schedule: Schedule?
+        schedule: Schedule?,
+        reportedLateMinutes: Int = 0
     ): InResult.Created {
         val base = day ?: DayRecord(employeeId, date, emptyList())
         val open = openShift(base)
@@ -402,7 +422,9 @@ object AttendanceCore {
         } else base.shifts
         // Solo la primera entrada del día puede ser retardo: el segundo
         // turno empieza a su hora propia, no a la de la jornada.
-        val late = if (base.shifts.none { it.inTs > 0L }) lateMinutes(nowTs, schedule) else 0
+        val late = if (base.shifts.none { it.inTs > 0L }) {
+            if (reportedLateMinutes > 0) reportedLateMinutes else lateMinutes(nowTs, schedule)
+        } else 0
         val shift = ShiftRecord(
             id = shiftId(employeeId, date, stableTs(nowTs)),
             employeeId = employeeId, date = date,
@@ -506,12 +528,23 @@ object AttendanceCore {
         if (day.shifts.any { it.status == SHIFT_EN_CURSO }) return day
         val entry = hourToMinutes(schedule.entryHour)
         val exit = hourToMinutes(schedule.exitHour)
-        if (entry < 0 || exit <= entry) return day
-        val expected = (exit - entry).toLong() * 60_000L
+        if (entry < 0 || exit < 0) return day
+        // Turno nocturno (salida <= entrada): la salida es del día
+        // siguiente, así que la jornada es exit + 24 h - entry; con
+        // entrada == salida la jornada sería 0 y no se marca nada.
+        val expectedMinutes = (exit - entry + 1440) % 1440
+        if (expectedMinutes <= 0) return day
+        val expected = expectedMinutes.toLong() * 60_000L
         val total = workedMillis(day)
         val lastClosed = day.shifts.filter { it.inTs > 0L && it.outTs > 0L }
             .maxByOrNull { it.outTs } ?: return day
-        val early = total < expected && minutesOfDay(lastClosed.outTs) < exit
+        // Hora de salida relativa al inicio de la jornada: en un turno
+        // nocturno una salida de después de medianoche (p. ej. 02:00)
+        // se compara con la salida programada del día siguiente (06:00).
+        val exitRel = if (exit <= entry) exit + 1440 else exit
+        var outRel = minutesOfDay(lastClosed.outTs)
+        if (exit <= entry && outRel < entry) outRel += 1440
+        val early = total < expected && outRel < exitRel
         val target = if (early) SHIFT_SALIDA_ANTICIPADA else SHIFT_COMPLETADA
         if (lastClosed.status == target) return day
         if (lastClosed.status != SHIFT_COMPLETADA && lastClosed.status != SHIFT_SALIDA_ANTICIPADA) return day
@@ -542,18 +575,19 @@ object AttendanceCore {
     }
 
     /**
-     * Fecha desde la que un trabajador puede tener faltas: la fecha de
-     * su primer inicio de turno. La fecha de creación de su perfil es
-     * la referencia de ese primer inicio: si no se guardó el primer
-     * turno, se usa la creación; si tampoco se guardó, el primer día
-     * guardado. "" cuando no hay nada: nunca se inventa una fecha. El
-     * orden es fijo: primer turno, creación, primer registro (decisión
-     * del dueño 2026-12-02).
+     * Fecha desde la que un trabajador puede tener faltas: lo más tarde
+     * entre la creación de su perfil y su primer inicio de turno
+     * (igual que OwnerPayrollStore.faltaStartDate y VENTAS
+     * absenceStartMillis; auditoría 2026-12-07 M7). Si el primer turno
+     * es anterior a la creación, los días entre ambos NO son falta.
+     * Solo si no se conoce ninguna de las dos fechas se usa el primer
+     * día guardado; "" cuando no hay nada: nunca se inventa una fecha.
      */
     fun effectiveStartDate(createdAt: String, firstShiftAt: String, earliestRecordDate: String = ""): String {
         val firstShift = isoDate(firstShiftAt)
-        if (firstShift.isNotBlank()) return firstShift
         val created = isoDate(createdAt)
+        if (firstShift.isNotBlank() && created.isNotBlank()) return maxOf(firstShift, created)
+        if (firstShift.isNotBlank()) return firstShift
         if (created.isNotBlank()) return created
         return isoDate(earliestRecordDate)
     }
@@ -872,15 +906,18 @@ object AttendanceCore {
         ts: Long,
         shiftLabel: String,
         eventId: String,
-        schedule: Schedule?
+        schedule: Schedule?,
+        // Retardo TAR del evento AE (auditoría 2026-12-07 M5): si viene
+        // (> 0) se guarda tal cual; si no, el núcleo lo recalcula.
+        reportedLateMinutes: Int = 0
     ): DayRecord {
         val base = day ?: DayRecord(employeeId, date, emptyList())
         if (hasEventId(base, eventId)) return base
         if (base.shifts.any { it.inTs > 0L && it.inTs == stableTs(ts) }) return base
-        return when (val result = registerIn(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule)) {
+        return when (val result = registerIn(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule, reportedLateMinutes)) {
             is InResult.Created -> result.day
             is InResult.Blocked -> base
-            is InResult.AlreadyOpen -> registerInForce(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule).day
+            is InResult.AlreadyOpen -> registerInForce(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule, reportedLateMinutes).day
         }
     }
 

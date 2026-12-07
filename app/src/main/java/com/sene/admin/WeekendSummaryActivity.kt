@@ -158,12 +158,18 @@ class WeekendSummaryActivity : Activity() {
     }
 
     /**
-     * Caja de la semana que se está viendo: para la semana en curso,
-     * el último saldo conocido (como siempre); para una semana pasada,
-     * la última muestra de saldo hasta su sábado (si no hay ninguna,
-     * null: las líneas 1 y 6 dicen "Sin datos todavía").
+     * Caja de la semana que se está viendo: la última muestra de saldo
+     * hasta su sábado (para la semana en curso, hasta el inicio del
+     * domingo: si el domingo ya hubo actividad de la semana nueva, esa
+     * caja ya no es de la semana cerrada; auditoría 2026-12-07 L-7).
+     * Si no hay muestra hasta el sábado, se usa el último saldo global
+     * solo si es anterior al corte; si no hay ninguno, null y las
+     * líneas 1 y 6 dicen "Sin datos todavía".
      */
     private fun cashForWeek(weeksBack: Int, weekPeriod: String, cashSamples: List<Pair<Long, Long>>): Pair<Long?, String?> {
+        val cutoff = Weekend.dayStartMillis(Weekend.shiftDay(weekPeriod, 1))
+        val sample = Weekend.lastCashBefore(cashSamples, cutoff)
+        if (sample != null) return sample.second to Weekend.dayOf(sample.first)
         if (weeksBack == 0) {
             // B16: del último saldo también se guarda la fecha, para no
             // presentar un saldo de días atrás como la caja de hoy.
@@ -172,11 +178,11 @@ class WeekendSummaryActivity : Activity() {
             } catch (_: Exception) {
                 null
             }
-            return lastCashBalance?.cents to lastCashBalance?.let { Weekend.dayOf(it.tsMillis) }
+            if (lastCashBalance != null && lastCashBalance.tsMillis < cutoff) {
+                return lastCashBalance.cents to Weekend.dayOf(lastCashBalance.tsMillis)
+            }
         }
-        val cutoff = Weekend.dayStartMillis(Weekend.shiftDay(weekPeriod, 1))
-        val sample = Weekend.lastCashBefore(cashSamples, cutoff)
-        return sample?.second to sample?.let { Weekend.dayOf(it.first) }
+        return null to null
     }
 
     // ---- Pantalla ----
@@ -235,7 +241,8 @@ class WeekendSummaryActivity : Activity() {
         val data = loadData()
         val currentWeek = Weekend.weekPeriodFor(now, payDay)
         val earliest = Weekend.earliestWeekPeriod(
-            data.sales, data.supplierPayments, data.authorized, data.payrollPayments, payDay
+            data.sales, data.supplierPayments, data.authorized, data.payrollPayments, payDay,
+            data.cashSamples
         )
         val maxWeeksBack = if (earliest.isEmpty()) 0 else Weekend.weeksBetween(earliest, currentWeek)
         if (weeksBack > maxWeeksBack) weeksBack = maxWeeksBack
@@ -268,7 +275,8 @@ class WeekendSummaryActivity : Activity() {
         }
 
         if (!Weekend.hasWeekData(
-                targetWeek, data.sales, data.supplierPayments, data.authorized, data.payrollPayments, payDay
+                targetWeek, data.sales, data.supplierPayments, data.authorized, data.payrollPayments, payDay,
+                data.cashSamples
             )) {
             // De esa semana no hay ningún dato guardado: se dice claro,
             // sin inventar números. Las flechas siguen para ir a otra.
@@ -280,6 +288,22 @@ class WeekendSummaryActivity : Activity() {
             addButton("VOLVER") { finish() }
             setContentView(ScrollView(this).apply { isFillViewport = true; clipToPadding = false; addView(root) })
             return
+        }
+
+        // Auditoría 2026-12-07 M12: si la semana empieza antes del dato
+        // guardado más antiguo, los logs (tope de 500) pueden haber
+        // perdido sus registros más viejos y las líneas Y/Z/V saldrían
+        // menores sin indicación: se avisa en pantalla.
+        val mayBePartial = Weekend.weekMayBePartial(
+            targetWeek, data.sales, data.supplierPayments, data.authorized,
+            data.payrollPayments, data.cashSamples, payDay
+        )
+        if (mayBePartial) {
+            root.addView(TextView(this).apply {
+                text = "Aviso: esta semana puede estar incompleta — solo se guardan los últimos 500 registros de ventas, pagos y nóminas."
+                textSize = 14f
+                setTextColor(SENE_MUTED); setPadding(0, dp(10), 0, dp(8))
+            })
         }
 
         val (cashCents, cashDate) = cashForWeek(weeksBack, targetWeek, data.cashSamples)
