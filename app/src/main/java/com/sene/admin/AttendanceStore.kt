@@ -918,7 +918,10 @@ object AttendanceStore {
         val status: String,
         val motive: String = "",
         val shifts: List<List<String>> = emptyList(),
-        val duration: String = ""
+        val duration: String = "",
+        // Turnos crudos para el texto compartido (detectar salida al
+        // día siguiente y duración por turno sin re-parsar texto).
+        val shiftsRaw: List<AttendanceCore.ShiftRecord> = emptyList()
     )
 
     /** Un trabajador del reporte: sus días y su resumen con etiquetas. */
@@ -961,10 +964,66 @@ object AttendanceStore {
             return ReportDay(
                 title, statusLabel,
                 shifts = shifts,
-                duration = formatMillis(AttendanceCore.workedMillis(day))
+                duration = formatMillis(AttendanceCore.workedMillis(day)),
+                shiftsRaw = day.shifts
             )
         }
         return ReportDay(title, statusLabel)
+    }
+
+    // ---- Texto para compartir (WhatsApp) ----
+    // Día en negrita (*Lunes*), fecha corta ("1 dic"), horas con
+    // flecha y (+1) cuando la salida es al día siguiente, turnos
+    // separados cuando hay más de uno, resumen uno por línea.
+    // Orden del dueño 2026-12-07.
+
+    private fun dayNameDisplay(date: String): String = when (AttendanceCore.dayOfWeekName(date)) {
+        "lunes" -> "Lunes"
+        "martes" -> "Martes"
+        "miercoles" -> "Miércoles"
+        "jueves" -> "Jueves"
+        "viernes" -> "Viernes"
+        "sabado" -> "Sábado"
+        "domingo" -> "Domingo"
+        else -> ""
+    }
+
+    private fun shortDate(date: String): String {
+        // "2026-12-01" -> "1 dic"
+        val parts = date.split("-")
+        if (parts.size != 3) return date
+        val day = parts[2].toIntOrNull()?.toString() ?: return date
+        val month = when (parts[1].toIntOrNull()) {
+            1 -> "ene"; 2 -> "feb"; 3 -> "mar"; 4 -> "abr"
+            5 -> "may"; 6 -> "jun"; 7 -> "jul"; 8 -> "ago"
+            9 -> "sep"; 10 -> "oct"; 11 -> "nov"; 12 -> "dic"
+            else -> return date
+        }
+        return "$day $month"
+    }
+
+    private fun shortDateWithYear(date: String): String {
+        // "2026-12-05" -> "5 dic 2026"
+        val parts = date.split("-")
+        if (parts.size != 3) return date
+        return "${shortDate(date)} ${parts[0]}"
+    }
+
+    private fun shiftShareText(shift: AttendanceCore.ShiftRecord): String {
+        val inHour = AttendanceCore.displayInHour(shift)
+        val outHour = AttendanceCore.displayOutHour(shift)
+        val sb = StringBuilder()
+        sb.append(inHour).append(" → ").append(outHour)
+        if (shift.inTs > 0L && shift.outTs > 0L &&
+            AttendanceCore.dayOf(shift.outTs) != AttendanceCore.dayOf(shift.inTs)
+        ) {
+            sb.append(" (+1)")
+        }
+        if (shift.inTs > 0L && shift.outTs > 0L) {
+            sb.append(" · ").append(formatMillis((shift.outTs - shift.inTs).coerceAtLeast(0L)))
+        }
+        if (shift.late) sb.append(" · Retardo ${shift.lateMinutes} min")
+        return sb.toString()
     }
 
     private fun dayLine(
@@ -978,14 +1037,30 @@ object AttendanceStore {
         // El texto para compartir se arma desde el mismo día
         // estructurado, para que nunca se desincronice de las tarjetas.
         val r = dayReport(day, date, today, scheduled, expectedMillis, faltaStartDate) ?: return null
+        val dayName = dayNameDisplay(date)
+        val head = if (dayName.isNotBlank()) "*$dayName* ${shortDate(date)}" else shortDate(date)
         val label = StringBuilder()
-        label.append(r.title).append(": ")
-        label.append(r.status)
-        if (r.motive.isNotBlank()) label.append(" · ").append(r.motive)
-        else if (r.shifts.isNotEmpty()) {
-            label.append(" · ").append(r.shifts.joinToString(" | ") { it.joinToString(" · ") })
-            label.append(" · ").append(r.duration)
+        if (r.motive.isNotBlank()) {
+            label.append(head).append(": ").append(r.status).append(" · ").append(r.motive)
+            return label.toString()
         }
+        if (r.shiftsRaw.isNotEmpty()) {
+            val showStatus = r.status != "Jornada completada"
+            if (r.shiftsRaw.size == 1) {
+                label.append(head).append(": ")
+                if (showStatus) label.append(r.status).append(" · ")
+                label.append(shiftShareText(r.shiftsRaw[0]))
+                return label.toString()
+            }
+            label.append(head).append(":")
+            if (showStatus) label.append(" ").append(r.status)
+            r.shiftsRaw.forEachIndexed { idx, shift ->
+                label.append("\n  Turno ${idx + 1}: ").append(shiftShareText(shift))
+            }
+            if (r.duration.isNotBlank()) label.append("\n  Total: ").append(r.duration)
+            return label.toString()
+        }
+        label.append(head).append(": ").append(r.status)
         return label.toString()
     }
 
@@ -1043,16 +1118,18 @@ object AttendanceStore {
             }
             anyData = true
             out.append("TRABAJADOR: ").append(name).append("\n")
+            out.append("Semana ").append(shortDate(startDate)).append(" – ")
+                .append(shortDateWithYear(endDate)).append("\n\n")
             for (line in lines) out.append(line).append("\n")
-            out.append("Resumen: días trabajados ").append(summary.workedDays)
-                .append(" · turnos ").append(summary.shifts)
-                .append(" · horas ").append(formatMillis(summary.hoursMillis))
-                .append(" · retardos ").append(summary.lateCount)
-                .append(" · faltas ").append(summary.absenceCount)
-                .append(" · incompletos ").append(summary.incompleteDays)
-                .append(" · permisos ").append(summary.permissionDays)
-                .append(" · vacaciones ").append(summary.vacationDays)
-                .append("\n\n")
+            out.append("\nResumen\n")
+                .append("Días trabajados: ").append(summary.workedDays).append("\n")
+                .append("Turnos: ").append(summary.shifts).append("\n")
+                .append("Horas: ").append(formatMillis(summary.hoursMillis)).append("\n")
+                .append("Retardos: ").append(summary.lateCount).append("\n")
+                .append("Faltas: ").append(summary.absenceCount).append("\n")
+                .append("Incompletos: ").append(summary.incompleteDays).append("\n")
+                .append("Permisos: ").append(summary.permissionDays).append("\n")
+                .append("Vacaciones: ").append(summary.vacationDays).append("\n\n")
         }
         if (!anyData) return "Sin datos"
         return out.toString().trimEnd()
