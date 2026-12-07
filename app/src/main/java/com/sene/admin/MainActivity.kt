@@ -435,6 +435,62 @@ class MainActivity : AppCompatActivity() {
         hero.addView(headerRow)
         root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) })
 
+        // L43: avisos que no se pudieron mostrar por falta de permiso: se
+        // ven en el tablero aunque el dueño haya dicho "AHORA NO", para que
+        // no se pierdan. Tocar un aviso abre su pantalla; el botón activa
+        // los avisos. Solo si el permiso sigue sin concederse.
+        val pendingNotices = try { SeneNotifier.pendingNotices(this) } catch (_: Exception) { emptyList() }
+        val noticesPermissionMissing = android.os.Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) !=
+            android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (pendingNotices.isNotEmpty() && noticesPermissionMissing) {
+            val noticesCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(-1); cornerRadius = dp(18).toFloat()
+                    setStroke(dp(1), SENE_BORDER)
+                }
+                elevation = dp(2).toFloat()
+            }
+            noticesCard.addView(TextView(this).apply {
+                text = "AVISOS SIN MOSTRAR (${pendingNotices.size})"
+                textSize = 12f; typeface = Typeface.DEFAULT_BOLD; setTextColor(0xFF9C2F25.toInt())
+            })
+            noticesCard.addView(TextView(this).apply {
+                text = "Estos avisos no se pudieron mostrar porque los avisos están apagados. Toca uno para verlo."
+                textSize = 12f; setTextColor(SENE_MUTED)
+                setPadding(0, dp(4), 0, dp(8))
+            })
+            for (notice in pendingNotices) {
+                noticesCard.addView(TextView(this).apply {
+                    text = "• ${notice.text}"
+                    textSize = 13f; setTextColor(SENE_TEXT)
+                    setPadding(0, dp(4), 0, dp(4))
+                    isClickable = true; isFocusable = true
+                    setOnClickListener { SeneNotifier.openPendingNotice(this@MainActivity, notice) }
+                })
+            }
+            val enableNoticesButton = TextView(this).apply {
+                text = "ACTIVAR AVISOS"
+                textSize = 13f; typeface = Typeface.DEFAULT_BOLD; setTextColor(-1)
+                gravity = android.view.Gravity.CENTER
+                setPadding(0, dp(10), 0, dp(10))
+                background = android.graphics.drawable.GradientDrawable().apply {
+                    setColor(GREEN_MAIN); cornerRadius = dp(12).toFloat()
+                }
+                isClickable = true; isFocusable = true
+                setOnClickListener {
+                    try {
+                        notificationPermissionLauncher.launch(android.Manifest.permission.POST_NOTIFICATIONS)
+                    } catch (_: Exception) { }
+                }
+            }
+            noticesCard.addView(enableNoticesButton,
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+            root.addView(noticesCard, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) })
+        }
+
         // ---- Tablero de admin: resumen de hoy con datos reales de la app ----
         // Ventas hoy: mismo criterio que ReportPresentation ("Ventas del día")
         // sobre los reportes de hoy ya recibidos. Sin reporte de ventas, la

@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
+import android.widget.Toast
 import androidx.activity.result.ActivityResultLauncher
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
@@ -53,7 +54,8 @@ import org.json.JSONObject
  * por falta de permiso, queda anotado (KEY_PERMISSION_NEEDED) y la
  * próxima vez que el dueño abra el tablero MainActivity le pregunta
  * UNA sola vez, con palabras sencillas. Si dice que no, no se le
- * vuelve a preguntar y la app sigue igual, solo sin avisos.
+ * vuelve a preguntar y la app sigue igual, solo sin avisos; los avisos
+ * que no se pudieron mostrar se ven en el tablero (L43).
  */
 object SeneNotifier {
 
@@ -71,7 +73,9 @@ object SeneNotifier {
     private const val KEY_NOTIFICATION_IDS = "notification_ids"
     private const val KEY_NOTIFICATION_SEQ = "notification_seq"
     private const val KEEP_IDS = 2000
-    private const val KEEP_PENDING_NOTICES = 50
+    private const val KEEP_PENDING_NOTICES = 200
+    /** Avisos viejos descartados al llenarse la cola (L44). */
+    private const val KEY_PENDING_DISCARDED = "pending_notices_discarded"
 
     /** Un aviso guardado porque no se pudo mostrar todavía (A16). */
     data class PendingNotice(val id: String, val type: String, val text: String, val tsMillis: Long, val target: String = "")
@@ -245,9 +249,18 @@ object SeneNotifier {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE)
             as? NotificationManager ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
+        // L42: el canal general también es de importancia alta (con sonido
+        // y aviso flotante), igual que el de cierre: préstamo, consumo e
+        // inicio no deben pasar desapercibidos. Android no deja subir la
+        // importancia de un canal que ya existe: si se creó con importancia
+        // baja, se borra y se vuelve a crear (igual que VENTAS en M34).
+        val existing = try { manager.getNotificationChannel(CHANNEL_ID) } catch (_: Exception) { null }
+        if (existing == null || existing.importance < NotificationManager.IMPORTANCE_HIGH) {
+            if (existing != null) {
+                try { manager.deleteNotificationChannel(CHANNEL_ID) } catch (_: Exception) { }
+            }
             val channel = NotificationChannel(
-                CHANNEL_ID, "Avisos de SeneAdmin", NotificationManager.IMPORTANCE_DEFAULT
+                CHANNEL_ID, "Avisos de SeneAdmin", NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Avisos de lo más importante: solicitudes, turnos y caja."
             }
@@ -358,7 +371,16 @@ object SeneNotifier {
             val list = readPendingNotices(app).toMutableList()
             if (list.any { it.id == event.id }) return
             list.add(PendingNotice(event.id, event.type, text, event.tsMillis, noticeTarget(event)))
-            writePendingNotices(app, list.takeLast(KEEP_PENDING_NOTICES))
+            val kept = list.takeLast(KEEP_PENDING_NOTICES)
+            // L44: si la cola llegó al tope, los avisos más viejos se
+            // descartan: se anota cuántos se perdieron para avisar al
+            // conceder el permiso (ver flushPendingNotices).
+            val dropped = list.size - kept.size
+            if (dropped > 0) {
+                val prev = try { prefs(app).getInt(KEY_PENDING_DISCARDED, 0) } catch (_: Exception) { 0 }
+                prefs(app).edit().putInt(KEY_PENDING_DISCARDED, prev + dropped).apply()
+            }
+            writePendingNotices(app, kept)
         } catch (_: Exception) {
         }
     }
@@ -368,6 +390,28 @@ object SeneNotifier {
         try { readPendingNotices(context.applicationContext) } catch (_: Exception) { emptyList() }
 
     fun pendingNoticeCount(context: Context): Int = pendingNotices(context).size
+
+    /**
+     * Abre la pantalla de un aviso guardado (L43): la solicitud, la caja
+     * del día del cierre o la asistencia del trabajador. Es la misma
+     * pantalla que se abre al tocar el aviso ya mostrado.
+     */
+    fun openPendingNotice(activity: Activity, notice: PendingNotice) {
+        try {
+            val intent = when (notice.type) {
+                "PR", "CO" -> Intent(activity, PayrollActivity::class.java)
+                    .putExtra("show_requests", true)
+                "CC" -> Intent(activity, CashByDateActivity::class.java)
+                    .putExtra("day", notice.target)
+                "AE" -> Intent(activity, AttendanceActivity::class.java).apply {
+                    if (notice.target.isNotEmpty()) putExtra("employee_id", notice.target)
+                }
+                else -> return
+            }
+            activity.startActivity(intent)
+        } catch (_: Exception) {
+        }
+    }
 
     private fun readPendingNotices(app: Context): List<PendingNotice> {
         val raw = try { prefs(app).getString(KEY_PENDING_NOTICES, "[]").orEmpty() } catch (_: Exception) { "" }
@@ -427,6 +471,20 @@ object SeneNotifier {
                 }
             }
             writePendingNotices(app, remaining)
+            // L44: si se descartaron avisos viejos al llenarse la cola, se
+            // avisa al conceder el permiso, para que el dueño lo sepa.
+            val discarded = try { prefs(app).getInt(KEY_PENDING_DISCARDED, 0) } catch (_: Exception) { 0 }
+            if (discarded > 0) {
+                try { prefs(app).edit().putInt(KEY_PENDING_DISCARDED, 0).apply() } catch (_: Exception) { }
+                try {
+                    Toast.makeText(
+                        app,
+                        if (discarded == 1) "Se descartó 1 aviso viejo sin mostrar."
+                        else "Se descartaron $discarded avisos viejos sin mostrar.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                } catch (_: Exception) { }
+            }
             shown
         } catch (_: Exception) {
             0
@@ -470,7 +528,9 @@ object SeneNotifier {
      * Se llama desde MainActivity al volver al tablero, y solo si un
      * aviso no se pudo mostrar por falta de permiso: si nunca hizo
      * falta avisar, no se pregunta nada. Si el dueño dice que no, no
-     * se le vuelve a preguntar y la app sigue igual, solo sin avisos.
+     * se le vuelve a preguntar y la app sigue igual, solo sin avisos;
+     * los avisos guardados se ven en el tablero y ahí puede activar
+     * los avisos (L43).
      */
     fun askPermissionIfNeeded(activity: Activity, launcher: ActivityResultLauncher<String>) {
         try {
@@ -487,7 +547,6 @@ object SeneNotifier {
                 return
             }
             if (!permissionNeeded(app) || permissionAsked(app)) return
-            markPermissionAsked(app)
             AlertDialog.Builder(activity)
                 .setTitle("AVISOS DE SENEADMIN")
                 .setMessage(
@@ -497,9 +556,13 @@ object SeneNotifier {
                         "Si no quieres, la app sigue igual, solo no te aviso."
                 )
                 .setPositiveButton("SÍ, AVÍSAME") { _, _ ->
+                    // L46: la marca se escribe al recibir la respuesta, no
+                    // antes de mostrar el diálogo: si el diálogo no llega
+                    // a mostrarse, se vuelve a preguntar la próxima vez.
+                    markPermissionAsked(app)
                     try { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) } catch (_: Exception) { }
                 }
-                .setNegativeButton("AHORA NO", null)
+                .setNegativeButton("AHORA NO") { _, _ -> markPermissionAsked(app) }
                 .show()
         } catch (_: Exception) {
             // Si no se pudo preguntar, la app sigue igual.
