@@ -317,8 +317,11 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?,
         // Retardo TAR del evento AE (auditoría 2026-12-07 M5): si viene
         // (> 0) se guarda tal cual en Asistencias; si no viene, el
-        // núcleo lo recalcula con el horario local.
-        lateMinutes: Int = 0
+        // núcleo lo recalcula con el horario local. Sin valor por
+        // defecto aquí: Kotlin no permite valores por defecto en una
+        // función override; el valor por defecto (= 0) vive en la
+        // interfaz SeneSyncBackend (SeneSyncApplier.kt).
+        lateMinutes: Int
     ): Boolean {
         // La entrada se guarda en attendance_days (AttendanceStore): el
         // módulo de asistencias ya no es provisional. Si ya hay una
