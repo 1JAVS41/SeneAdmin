@@ -22,6 +22,18 @@ import com.google.firebase.messaging.RemoteMessage
  */
 class SeneFcmService : FirebaseMessagingService() {
 
+    companion object {
+        /**
+         * M27 (auditoría 2026-12-27): candado de push. Dos avisos push
+         * a la vez corren el sync uno tras otro, no al mismo tiempo.
+         * Residual: el Worker de respaldo podría correr el sync a la
+         * vez que un push; el aviso al dueño ya no se repite ni se
+         * pisa por el candado de SeneNotifier, pero cerrar también
+         * eso exigiría tocar SeneSyncReceiver (fuera de este bloque).
+         */
+        private val syncLock = Any()
+    }
+
     override fun onMessageReceived(message: RemoteMessage) {
         try {
             // Solo nos interesan los avisos de novedades [SYNC]. Cualquier
@@ -29,7 +41,9 @@ class SeneFcmService : FirebaseMessagingService() {
             if (message.data["type"] != "sync") return
             Thread {
                 try {
-                    SeneSyncReceiver.syncBlocking(applicationContext)
+                    synchronized(syncLock) {
+                        SeneSyncReceiver.syncBlocking(applicationContext)
+                    }
                 } catch (_: Exception) {
                     // Sin red o servidor caído: el paquete queda pendiente
                     // en el servidor y lo toma el Worker de respaldo.

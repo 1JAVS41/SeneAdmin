@@ -53,10 +53,11 @@ class OwnerPayrollStoreTest {
         assertEquals(2094478L, OwnerPayrollStore.workedMillisOfShift(1796103458937L, 1796105553415L))
     }
 
-    // Falta por primer inicio de turno (nómina, decisión del dueño
-    // 2026-12-02): el primer turno manda; la creación es la referencia
-    // cuando no se guardó el primer turno; si no se guardó nada, la
-    // evidencia más antigua de este perfil.
+    // Falta desde lo más tarde entre creación del perfil y primer
+    // inicio de turno (nómina, decisión del dueño 2026-12-02: nunca
+    // falta antes de la creación); si falta una de las dos fechas se
+    // usa la otra; si no se guardó nada, la evidencia más antigua de
+    // este perfil.
     @Test
     fun faltaStartDateUsesKnownDatesFirst() {
         val withDates = OwnerPayrollStore.Profile("15", "Mónica Isabel", "3325142147", 250000L,
@@ -65,9 +66,10 @@ class OwnerPayrollStoreTest {
         val onlyFirstShift = withDates.copy(createdAt = "", firstShiftAt = "2026-12-01 18:41:00")
         assertEquals("2026-12-01", OwnerPayrollStore.faltaStartDate(onlyFirstShift, "2026-11-20"))
         // Primer turno antes de la creación (Mónica: turno lun 30/11,
-        // perfil creado mar 01/12): manda el primer turno.
+        // perfil creado mar 01/12): manda lo más tarde, la creación;
+        // el 30/11 no puede ser falta.
         val firstShiftBeforeCreation = withDates.copy(firstShiftAt = "2026-11-30 08:00:00")
-        assertEquals("2026-11-30", OwnerPayrollStore.faltaStartDate(firstShiftBeforeCreation, "2026-11-20"))
+        assertEquals("2026-12-01", OwnerPayrollStore.faltaStartDate(firstShiftBeforeCreation, "2026-11-20"))
         // Sin primer turno guardado, la creación es la referencia.
         val onlyCreation = withDates.copy(firstShiftAt = "")
         assertEquals("2026-12-01", OwnerPayrollStore.faltaStartDate(onlyCreation, "2026-11-20"))

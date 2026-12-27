@@ -58,6 +58,19 @@ object SeneSyncProtocol {
 
         /** Lista `P` de una venta: `12:2,18:1` -> [(12, 2), (18, 1)]. */
         fun products(): List<Pair<String, Int>>? = fields["P"]?.let { parseProductList(it) }
+
+        /** A1: ¿este código es la línea sintética de venta libre (sin stock)?
+         * Formato vigente de VENTAS: SENELIBRE:<n> en P y LIB1..LIBn
+         * (nombre~centavos). LIBRE/VENTA-LIBRE/VENTALIBRE son legado. */
+        fun isFreeSaleCode(code: String): Boolean =
+            code.trim().uppercase(Locale.US) in
+                setOf("SENELIBRE", "LIBRE", "VENTA-LIBRE", "VENTALIBRE")
+
+        /** A1: renglones de venta libre LIB1..LIBn (nombre, centavos),
+         * en orden. Vacío si no viajan (legado LIB/LIBNOM o sin libre).
+         * Un LIBn mal formado se omite aquí; validate() lo rechaza. */
+        fun freeSaleItems(): List<Pair<String, Long>> =
+            SeneSyncProtocol.parseFreeSaleItems(fields)
     }
 
     data class SyncPackage(
@@ -77,7 +90,8 @@ object SeneSyncProtocol {
     private val MONEY_REGEX = Regex("^-?\\d+(\\.\\d{1,2})?$")
     private val HOUR_REGEX = Regex("^([01]\\d|2[0-3]):[0-5]\\d$")
     private val BATCH_REGEX = Regex("^\\d{6}$")
-    private val KEY_REGEX = Regex("^[A-Z]+$")
+    // LIB1, LIB2... (venta libre de VENTAS) llevan dígito en la clave.
+    private val KEY_REGEX = Regex("^[A-Z][A-Z0-9]*$")
 
     /**
      * Dinero en texto a centavos, sin usar coma flotante (sin errores de
@@ -115,6 +129,73 @@ object SeneSyncProtocol {
         }
         return out.ifEmpty { null }
     }
+
+    /**
+     * A2: datos de catálogo que pueden viajar con una venta para un
+     * producto que SeneAdmin aún no conoce. Formato esperado de VENTAS
+     * en el campo DET: `codigo~nombre~precio~categoria;codigo2~...`
+     * (precio en pesos con 2 decimales; nombre/categoría pueden ir
+     * vacíos). Sin DET, el producto se crea como ficha provisional.
+     * Devuelve codigo -> (nombre, precioCentavos, categoría).
+     */
+    fun parseCatalogDetail(value: String?): Map<String, Triple<String, Long, String>> {
+        if (value.isNullOrBlank()) return emptyMap()
+        val out = mutableMapOf<String, Triple<String, Long, String>>()
+        for (part in value.split(";")) {
+            val f = part.split("~")
+            if (f.size < 2) continue
+            val code = f[0].trim()
+            if (code.isBlank()) continue
+            val name = f.getOrNull(1)?.trim().orEmpty()
+            val price = f.getOrNull(2)?.trim()?.let { moneyToCents(it) } ?: 0L
+            val category = f.getOrNull(3)?.trim().orEmpty()
+            out[code] = Triple(name, price.coerceAtLeast(0L), category)
+        }
+        return out
+    }
+
+    /**
+     * A1: renglones LIBn de una venta de VENTAS: LIB1=nombre~centavos,
+     * LIB2=... (centavos enteros >= 0, nombre sin ~). En orden numérico.
+     * Los mal formados se omiten; validate() rechaza el evento si
+     * alguno viene mal, para que no se pierda detalle en silencio.
+     */
+    fun parseFreeSaleItems(fields: Map<String, String>): List<Pair<String, Long>> =
+        fields.entries
+            .mapNotNull { (key, value) ->
+                val n = Regex("^LIB(\\d+)$").matchEntire(key)
+                    ?.groupValues?.get(1)?.toIntOrNull() ?: return@mapNotNull null
+                val sep = value.lastIndexOf('~')
+                if (sep <= 0) return@mapNotNull null
+                val name = value.substring(0, sep).trim()
+                val cents = value.substring(sep + 1).trim().toLongOrNull()
+                if (name.isBlank() || cents == null || cents < 0L) null
+                else Triple(n, name, cents)
+            }
+            .sortedBy { it.first }
+            .map { it.second to it.third }
+
+    /** B2: el paquete es de esta instalación (INST ausente = legado, se acepta). */
+    fun installationMatches(packageInstallationId: String?, expectedInstallationId: String): Boolean {
+        val pkg = packageInstallationId?.trim().orEmpty()
+        return pkg.isBlank() || pkg == expectedInstallationId.trim()
+    }
+
+    /** M1: cuántos eventos [EC] trae un paquete (para no borrarlo incompleto). */
+    fun packageEventCount(packageText: String): Int =
+        packageText.lines().count { it.trim().startsWith(EVENT_PREFIX) }
+
+    /**
+     * M1: un paquete inverso solo se puede borrar de la bandeja si el
+     * servidor guardó (o ya tenía) TODOS sus eventos y no reportó
+     * conflictos ni inválidos. Si el servidor excluye los inválidos de
+     * `received`, stored+duplicates < expected y tampoco se borra.
+     */
+    fun uploadFullyStored(
+        expectedEvents: Int, stored: Int, duplicates: Int,
+        conflicts: List<String>, invalid: List<String>
+    ): Boolean = expectedEvents > 0 && conflicts.isEmpty() && invalid.isEmpty() &&
+        stored + duplicates == expectedEvents
 
     /** Hora local `HH:mm` (00:00–23:59). */
     fun validHour(value: String): Boolean = HOUR_REGEX.matches(value.trim())
@@ -253,8 +334,33 @@ object SeneSyncProtocol {
             // F-06: TOT puede ser negativo (corrección de venta: devolución
             // o cambio). Como el ESP del CC tras la F-05: el total es
             // aritmética, no un importe que deba ser >= 0.
+            // A1: venta libre. Formato EXACTO de VENTAS: en P viaja
+            // SENELIBRE:<n> y cada renglón en LIB1..LIBn como
+            // nombre~centavos (su monto ya va en TOT). Legado que
+            // también se acepta: LIB=<monto en TOT> con LIBNOM/LIBQ
+            // opcionales, línea sintética LIBRE:1 en P, P ausente si
+            // el ticket es solo libre, y sin P ni LIB (el TOT se
+            // registra como venta libre para que el dinero no se
+            // pierda). Un LIBn mal formado o un SENELIBRE:<n> sin sus
+            // LIB1..LIBn rechaza el evento: mejor reintentar que
+            // guardar la venta sin su detalle.
             "V" -> need("D") ?: needMoney("TOT", Long.MIN_VALUE)
-                ?: if (event.products() == null) "P no es lista de productos válida." else null
+                ?: (f["LIB"]?.let { needMoney("LIB", Long.MIN_VALUE) })
+                ?: (f["LIBQ"]?.let { needQty("LIBQ") })
+                ?: if (f["P"] != null && event.products() == null) "P no es lista de productos válida."
+                else {
+                    val libKeys = f.keys.filter { Regex("^LIB\\d+$").matches(it) }
+                    val items = event.freeSaleItems()
+                    val declared = event.products().orEmpty()
+                        .firstOrNull { it.first.trim().uppercase(Locale.US) == "SENELIBRE" }
+                        ?.second
+                    when {
+                        libKeys.size != items.size -> "LIBn no es nombre~centavos válido."
+                        declared != null && (declared < 1 || items.size < declared) ->
+                            "SENELIBRE sin sus renglones LIB1..LIBn."
+                        else -> null
+                    }
+                }
             // F-29: PAG es opcional (solo el ingreso con pago lo trae); si
             // viene debe ser dinero válido >= 0. Sin PAG no se inventa pago.
             "IE" -> needSingleProduct() ?: needQty("Q")
@@ -280,8 +386,14 @@ object SeneSyncProtocol {
                 !validHour(f["H"]!!) -> "H no es hora válida."
                 else -> null
             }
-            "PR" -> need("EMP") ?: needMoney("IMP", 1L)
-            "CO" -> need("EMP") ?: needSingleProduct() ?: needQty("Q") ?: needMoney("IMP")
+            // M18: confirmación de entrega de VENTAS: PR/CO con ENT=1 y
+            // D=<id en VENTAS> (sin IMP/P/Q: ya se conocen por D). Es la
+            // señal de que el dinero/producto ya se entregó; hasta que
+            // llega, la nómina de esa semana sigue bloqueada.
+            "PR" -> if (f["ENT"]?.trim() == "1") need("EMP") ?: need("D")
+                else need("EMP") ?: needMoney("IMP", 1L)
+            "CO" -> if (f["ENT"]?.trim() == "1") need("EMP") ?: need("D")
+                else need("EMP") ?: needSingleProduct() ?: needQty("Q") ?: needMoney("IMP")
             "NP" -> need("EMP") ?: need("PER") ?: needMoney("NET")
             // TR: perfil de trabajador. TEL y PUE son opcionales (el
             // formulario de VENTAS los deja opcionales); el resto es

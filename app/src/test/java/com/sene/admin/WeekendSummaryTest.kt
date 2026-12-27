@@ -61,7 +61,9 @@ class WeekendSummaryTest {
 
     @Test
     fun weekStartFor() {
-        assertEquals("2026-11-30", Weekend.shiftDay("2026-12-05", -6))
+        // Semana domingo-sábado: el sábado 2026-12-05 menos 6 días es
+        // el domingo 2026-11-29, inicio de esa semana.
+        assertEquals("2026-11-29", Weekend.shiftDay("2026-12-05", -6))
     }
 
     @Test

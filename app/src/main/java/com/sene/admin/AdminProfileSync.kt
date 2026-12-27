@@ -289,6 +289,67 @@ object AdminProfileSync {
     }
 
     /**
+     * B11: línea [EC] que avisa que se quitó un permiso/vacación de
+     * UN día (también pasado). TR con QPER/QVAC=yyyy-MM-dd: VENTAS
+     * quita ese día de su lista (y su goce) aunque la lista VAC/PER
+     * ya no lo incluya por viejo. Idempotente.
+     */
+    fun timeOffRemovalEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        date: String,
+        isVacation: Boolean
+    ): String {
+        val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
+        sb.append("|TS=").append(tsMillis)
+        sb.append("|EMP=").append(sanitize(employeeId))
+        sb.append(if (isVacation) "|QVAC=" else "|QPER=").append(sanitize(date))
+        return sb.toString()
+    }
+
+    /**
+     * M23: línea [EC] de corrección de turno hacia VENTAS. Reusa el
+     * tipo AE (aceptado por el servidor) con COR=1 para distinguirla
+     * de una entrada normal:
+     * [EC] ID=..|T=AE|TS=..|EMP=..|COR=1|FCH=yyyy-MM-dd|TUR=<id turno>
+     *      |H=HH:mm entrada|HX=HH:mm salida|INMS=<ms>|OUTMS=<ms>|MOT=..
+     * HX/OUTMS se omiten si el turno sigue en curso. OUTMS puede ser
+     * del día siguiente (turno nocturno). VENTAS debe aplicar la
+     * corrección a ese turno/día y recalcular salida anticipada y
+     * nómina; idempotente por ID de evento.
+     */
+    fun shiftCorrectionEventLine(
+        eventId: String,
+        tsMillis: Long,
+        employeeId: String,
+        date: String,
+        shiftId: String,
+        inTs: Long,
+        outTs: Long,
+        motive: String
+    ): String {
+        fun hour(ts: Long): String =
+            SimpleDateFormat("HH:mm", Locale.US).format(java.util.Date(ts))
+        val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=AE")
+        sb.append("|TS=").append(tsMillis)
+        sb.append("|EMP=").append(sanitize(employeeId))
+        sb.append("|COR=1")
+        sb.append("|FCH=").append(sanitize(date))
+        if (shiftId.isNotBlank()) sb.append("|TUR=").append(sanitize(shiftId))
+        if (inTs > 0L) {
+            sb.append("|H=").append(hour(inTs))
+            sb.append("|INMS=").append(inTs)
+        }
+        if (outTs > 0L) {
+            sb.append("|HX=").append(hour(outTs))
+            sb.append("|OUTMS=").append(outTs)
+        }
+        if (motive.isNotBlank()) sb.append("|MOT=").append(sanitize(motive))
+        return sb.toString()
+    }
+
+    /**
      * Línea [EC] de un PR que lleva la decisión de un préstamo a SENE
      * VENTAS (orden del dueño 2026-12-02 00:37 CST). Es el MISMO tipo
      * PR de la solicitud, reutilizado para la vuelta: lo que lo

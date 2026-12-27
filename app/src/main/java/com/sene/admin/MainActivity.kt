@@ -109,17 +109,24 @@ class MainActivity : AppCompatActivity() {
             val expired = response.optBoolean("expired", false)
             runOnUiThread {
                 if (isFinishing || isDestroyed) return@runOnUiThread
+                // M8: se guarda el estado confirmado; si no está
+                // vigente, SeneAdmin queda en solo lectura (se puede
+                // ver todo, no decidir) hasta que se renueve.
+                val wasReadOnly = LicenseGate.isReadOnly(this)
+                LicenseGate.record(this, active)
                 if (active) {
                     licenseExpiredNoticeShown = false
+                    if (wasReadOnly) showHome()
                     return@runOnUiThread
                 }
+                if (!wasReadOnly) showHome()
                 if (licenseExpiredNoticeShown) return@runOnUiThread
                 licenseExpiredNoticeShown = true
                 val business = response.optString("business_name").orEmpty()
                 val message = if (expired)
-                    "La licencia de ${business.ifBlank { "tu negocio" }} esta vencida. SENE VENTAS ya no recibe tus decisiones (prestamos, nomina) hasta que renueves la licencia. Lo que ves aqui son datos guardados, no lo ultimo de la caja."
+                    "La licencia de ${business.ifBlank { "tu negocio" }} esta vencida. Puedes ver tus datos guardados, pero SeneAdmin queda en solo lectura: no se puede autorizar, pagar ni cambiar nada hasta renovar la licencia."
                 else
-                    "La licencia de ${business.ifBlank { "tu negocio" }} no esta vigente. SENE VENTAS ya no recibe tus decisiones (prestamos, nomina) hasta que la licencia se active o se renueve. Lo que ves aqui son datos guardados, no lo ultimo de la caja."
+                    "La licencia de ${business.ifBlank { "tu negocio" }} no esta vigente. Puedes ver tus datos guardados, pero SeneAdmin queda en solo lectura: no se puede autorizar, pagar ni cambiar nada hasta que la licencia se active o se renueve."
                 AlertDialog.Builder(this).setTitle("LICENCIA NO VIGENTE")
                     .setMessage(message)
                     .setPositiveButton("ENTENDIDO", null).show()
@@ -230,7 +237,7 @@ class MainActivity : AppCompatActivity() {
                 showHome()
                 checkForWorkerRecovery()
             } catch (e: Exception) {
-                info("NO SE PUDO VINCULAR", e.message ?: "Android no concedió acceso a la carpeta.")
+                info("NO SE PUDO VINCULAR", "No se pudo vincular la carpeta. Inténtalo de nuevo.")
             }
         }
     }
@@ -487,6 +494,18 @@ class MainActivity : AppCompatActivity() {
             setTextColor(if(guardianLinked) 0xFFDDF4E5.toInt() else 0xFFFFE5D8.toInt())
             setPadding(0, dp(7), 0, 0)
         })
+        // A13 (auditoría 2026-12-27): marca de versión visible, leída de
+        // la app instalada para que nunca se desincronice del build.
+        val installedVersion = try {
+            packageManager.getPackageInfo(packageName, 0).versionName
+        } catch (_: Exception) { null }
+        if (!installedVersion.isNullOrBlank()) {
+            headerText.addView(TextView(this).apply {
+                text = "Versión $installedVersion"
+                textSize = 12f; setTextColor(0xFFDDF4E5.toInt())
+                setPadding(0, dp(3), 0, 0)
+            })
+        }
         headerRow.addView(headerText, LinearLayout.LayoutParams(0, -2, 1f))
         hero.addView(headerRow)
         root.addView(hero, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(20) })
@@ -518,13 +537,26 @@ class MainActivity : AppCompatActivity() {
                 textSize = 12f; setTextColor(SENE_MUTED)
                 setPadding(0, dp(4), 0, dp(8))
             })
-            for (notice in pendingNotices) {
+            // B19 (auditoría 2026-12-27): máximo 10, los más recientes;
+            // tocar uno lo quita de la lista y abre su pantalla.
+            val visibleNotices = SeneNotifier.visiblePendingNotices(pendingNotices)
+            for (notice in visibleNotices) {
                 noticesCard.addView(TextView(this).apply {
                     text = "• ${notice.text}"
                     textSize = 13f; setTextColor(SENE_TEXT)
                     setPadding(0, dp(4), 0, dp(4))
                     isClickable = true; isFocusable = true
-                    setOnClickListener { SeneNotifier.openPendingNotice(this@MainActivity, notice) }
+                    setOnClickListener {
+                        SeneNotifier.removePendingNotice(this@MainActivity, notice.id)
+                        SeneNotifier.openPendingNotice(this@MainActivity, notice)
+                    }
+                })
+            }
+            if (pendingNotices.size > visibleNotices.size) {
+                noticesCard.addView(TextView(this).apply {
+                    text = "Se muestran los ${visibleNotices.size} más recientes de ${pendingNotices.size}."
+                    textSize = 12f; setTextColor(SENE_MUTED)
+                    setPadding(0, dp(6), 0, dp(2))
                 })
             }
             val enableNoticesButton = TextView(this).apply {
@@ -563,6 +595,10 @@ class MainActivity : AppCompatActivity() {
             .replace(Regex("\\s+"), " ").trim()
         var salesToday: String? = null
         var salesFromSync = false
+        // A1: detalle de venta libre de hoy (nombre y monto por
+        // renglón LIBn) para mostrarlo bajo VENTAS HOY.
+        var freeSaleDetailToday = ""
+        var salesReportTs = 0L
         allReports.filter { normalizeReportDate(it.date) == todayIso }
             .sortedBy { reportTimestamp(it) }
             .forEach { report ->
@@ -573,26 +609,44 @@ class MainActivity : AppCompatActivity() {
                     val key = normalizeKey(line.substring(0, sep))
                     if (key in salesKeys || key.startsWith("VENTAS NETAS ")) {
                         val value = line.substring(sep + 1).trim()
-                        if (value.isNotBlank() && value != "-" && !value.equals("N/A", true)) salesToday = value
+                        if (value.isNotBlank() && value != "-" && !value.equals("N/A", true)) {
+                            salesToday = value
+                            salesReportTs = reportTimestamp(report)
+                        }
                     }
                 }
             }
-        // Sin reporte de ventas de hoy, las ventas que ya trajo el [SYNC]
-        // (LOG_SALES): el tablero no dice "Sin datos" cuando el sync ya
-        // trajo ventas.
-        if (salesToday == null) {
-            val syncTotal = try {
+        // B6: ventas de hoy del sync (LOG_SALES) cuando no hay reporte
+        // o cuando el sync trae ventas más nuevas que el reporte: el
+        // tablero no prefiere un reporte viejo sobre datos nuevos.
+        run {
+            var syncTotal = 0L
+            var syncLatestTs = 0L
+            try {
                 val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_SALES)
-                var total = 0L
                 for (i in 0 until log.length()) {
                     val row = log.optJSONObject(i) ?: continue
-                    if (SeneSyncProtocol.dayOf(row.optLong("ts", 0L)) == todayIso) {
-                        total += row.optLong("totalCents", 0L)
+                    val ts = row.optLong("ts", 0L)
+                    if (SeneSyncProtocol.dayOf(ts) == todayIso) {
+                        syncTotal += row.optLong("totalCents", 0L)
+                        if (ts > syncLatestTs) syncLatestTs = ts
+                        val detail = row.optJSONArray("freeItems")
+                        if (detail != null) {
+                            for (j in 0 until detail.length()) {
+                                val item = detail.optJSONObject(j) ?: continue
+                                val label = item.optString("name") + " " +
+                                    OwnerPayrollStore.money(item.optLong("cents", 0L))
+                                if (freeSaleDetailToday.length < 160) {
+                                    freeSaleDetailToday =
+                                        if (freeSaleDetailToday.isBlank()) label
+                                        else freeSaleDetailToday + " · " + label
+                                }
+                            }
+                        }
                     }
                 }
-                total
-            } catch (_: Exception) { 0L }
-            if (syncTotal > 0L) {
+            } catch (_: Exception) { }
+            if (syncTotal > 0L && (salesToday == null || syncLatestTs > salesReportTs)) {
                 salesToday = OwnerPayrollStore.money(syncTotal)
                 salesFromSync = true
             }
@@ -601,15 +655,34 @@ class MainActivity : AppCompatActivity() {
         // (misma fuente que showSeneInventory). Si no hay reporte con
         // inventario, la copia local que dejó el [SYNC] (InventoryLocalStore).
         // Sin inventario en ningún lado, no hay banner.
-        val latestInventory = allReports
+        // B6: se compara la fecha del reporte con la del inventario
+        // del sync y gana el más nuevo (antes el reporte viejo tapaba
+        // los datos nuevos del sync).
+        val latestReportInventory = allReports
             .sortedWith(compareByDescending<SeneReport> { reportTimestamp(it) }.thenByDescending { it.number })
-            .mapNotNull { SharedInventoryManager.inventoryFromReport(it) }
+            .mapNotNull { report ->
+                SharedInventoryManager.inventoryFromReport(report)?.let {
+                    reportTimestamp(report) to it
+                }
+            }
             .firstOrNull()
-        val syncInventory = latestInventory ?: try {
+        val latestInventory = latestReportInventory?.second
+        val syncInventory = try {
             InventoryLocalStore.snapshot(this, "INVENTARIO_MAESTRO")
                 ?: InventoryLocalStore.snapshot(this, "INVENTARIO_SENE")
         } catch (_: Exception) { null }
-        val effectiveInventory = latestInventory ?: syncInventory
+        val syncInventoryTs = syncInventory?.updated?.let { updated ->
+            try {
+                java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+                    .apply { isLenient = false }.parse(updated)?.time ?: 0L
+            } catch (_: Exception) { 0L }
+        } ?: 0L
+        val effectiveInventory = when {
+            syncInventory == null -> latestInventory
+            latestInventory == null -> syncInventory
+            syncInventoryTs >= (latestReportInventory?.first ?: 0L) -> syncInventory
+            else -> latestInventory
+        }
         val lowStockCount = effectiveInventory?.items
             ?.distinctBy { it.code.ifBlank { it.name } }
             ?.count { it.stock <= 5 } ?: 0
@@ -682,6 +755,24 @@ class MainActivity : AppCompatActivity() {
                 setPadding(0, dp(2), 0, dp(14))
             })
         }
+        // M8: aviso fijo de solo lectura (los datos se siguen viendo).
+        if (LicenseGate.isReadOnly(this)) {
+            dashboard.addView(TextView(this).apply {
+                text = "Licencia no vigente: solo lectura. Puedes ver tus datos, " +
+                    "pero no autorizar, pagar ni cambiar nada hasta renovarla."
+                textSize = 12f; setTextColor(0xFF9C2F25.toInt())
+                setPadding(0, dp(2), 0, dp(14))
+            })
+        }
+        // M9: historial de ventas truncado por el tope: avisar.
+        if (try { SeneSyncStore.logTruncated(this, SeneSyncStore.LOG_SALES) } catch (_: Exception) { false }) {
+            dashboard.addView(TextView(this).apply {
+                text = "Aviso: el historial de ventas guardado llegó a su tope y " +
+                    "pudo perder ventas viejas; los totales de semanas pasadas pueden salir menores."
+                textSize = 12f; setTextColor(0xFF9C2F25.toInt())
+                setPadding(0, dp(2), 0, dp(14))
+            })
+        }
         fun dashboardCard(label: String, value: String, sub: String): LinearLayout {
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -718,9 +809,12 @@ class MainActivity : AppCompatActivity() {
         }
         dashboardRow(
             dashboardCard("VENTAS HOY", salesToday ?: "Sin datos de hoy",
-                if (salesToday == null) "Sin reporte de ventas"
+                (if (salesToday == null) "Sin reporte de ventas"
                 else if (salesFromSync) "Según lo recibido hoy"
-                else "Según reportes de hoy"),
+                else "Según reportes de hoy") +
+                    if (freeSaleDetailToday.isNotBlank()) {
+                        "\nVenta libre: " + freeSaleDetailToday
+                    } else ""),
             dashboardCard("PRODUCTOS",
                 effectiveInventory?.let { it.items.size.toString() } ?: "Sin datos",
                 if (effectiveInventory == null) "Sin inventario recibido"
@@ -823,7 +917,7 @@ class MainActivity : AppCompatActivity() {
                 try {
                     startActivity(Intent(this, AttendanceActivity::class.java))
                 } catch (e: Exception) {
-                    Toast.makeText(this, "No se pudo abrir Asistencias: " + (e.message ?: "error desconocido"), Toast.LENGTH_LONG).show()
+                    Toast.makeText(this, "No se pudo abrir Asistencias.", Toast.LENGTH_LONG).show()
                 }
             },
             Triple("⚠", "Dañados") { showDamagedProducts() }

@@ -264,12 +264,10 @@ object Weekend {
     }
 
     /**
-     * ¿Puede estar incompleta la semana consultada? Los logs de ventas,
-     * pagos a proveedor y nóminas solo guardan los últimos 500 registros
-     * (auditoría 2026-12-07 M12): si la semana empieza antes del dato
-     * guardado más antiguo, sus sumas Y/Z/V pueden haber perdido los
-     * registros más viejos. True = avisar en pantalla; false = la semana
-     * está dentro de lo guardado (o no hay ningún dato con que comparar).
+     * ¿Puede estar incompleta la semana consultada? Los historiales
+     * acotados (ventas, proveedor, nóminas, caja) guardan hasta su
+     * tope; si una fuente está en el tope y la semana empieza antes
+     * de su dato más viejo, sus sumas pueden salir menores.
      */
     fun weekMayBePartial(
         weekPeriod: String,
@@ -278,16 +276,51 @@ object Weekend {
         authorized: List<Pair<String, Long>>,
         payrollPayments: List<Pair<String, Long>>,
         cashSamples: List<Pair<Long, Long>>,
-        payDay: Int
+        payDay: Int,
+        // M9/M19: topes vigentes de cada historial acotado.
+        logCap: Int = 5000,
+        cashCap: Int = 5000
     ): Boolean {
-        val oldest = listOfNotNull(
-            sales.minOfOrNull { dayOf(it.first) },
-            supplierPayments.minOfOrNull { dayOf(it.first) },
-            authorized.minOfOrNull { it.first }.orEmpty().takeIf { it.length == 10 },
-            payrollPayments.minOfOrNull { it.first }.orEmpty().takeIf { it.length == 10 }?.let { shiftDay(it, -6) },
-            cashSamples.minOfOrNull { dayOf(it.first) }
-        ).minOrNull() ?: return false
-        return shiftDay(weekPeriod, -6) < oldest
+        // M19 (auditoría 2026-12-27): antes se comparaba contra el
+        // dato más viejo de TODAS las listas, así que casi nunca
+        // avisaba. Ahora cada historial acotado se revisa por
+        // separado: si está en su tope y su dato más viejo es
+        // posterior al inicio de la semana, esa semana pudo perder
+        // registros viejos de esa fuente. Sin llegar al tope, la
+        // fuente está completa desde su inicio y no se avisa.
+        val weekStart = shiftDay(weekPeriod, -6)
+        fun cappedOldestAfterStart(days: List<String>, cap: Int): Boolean {
+            if (days.size < cap) return false
+            val oldest = days.minOrNull() ?: return false
+            return weekStart < oldest
+        }
+        return cappedOldestAfterStart(sales.map { dayOf(it.first) }, logCap) ||
+            cappedOldestAfterStart(supplierPayments.map { dayOf(it.first) }, logCap) ||
+            cappedOldestAfterStart(
+                payrollPayments.map { shiftDay(it.first, -6) }, logCap
+            ) ||
+            cappedOldestAfterStart(cashSamples.map { dayOf(it.first) }, cashCap)
+    }
+
+    /**
+     * M22: nóminas pagadas para FIN DE SEMANA desde las dos fuentes
+     * sin duplicar: confirmaciones NP de VENTAS y nóminas PAGADA en
+     * SeneAdmin. Cada entrada es (trabajador, periodo, centavos); si
+     * el mismo trabajador/periodo está en ambas (VENTAS pagó y aquí
+     * se marcó), cuenta una sola vez.
+     */
+    fun mergePayrollPayments(
+        fromVentas: List<Triple<String, String, Long>>,
+        fromAdmin: List<Triple<String, String, Long>>
+    ): List<Pair<String, Long>> {
+        val byKey = linkedMapOf<Pair<String, String>, Long>()
+        for ((worker, period, cents) in fromVentas) {
+            if (period.length == 10) byKey.putIfAbsent(worker to period, cents)
+        }
+        for ((worker, period, cents) in fromAdmin) {
+            if (period.length == 10) byKey.putIfAbsent(worker to period, cents)
+        }
+        return byKey.entries.map { it.key.second to it.value }
     }
 
     /** Semanas completas entre dos periodos (0 si son el mismo o si el orden va al revés). */

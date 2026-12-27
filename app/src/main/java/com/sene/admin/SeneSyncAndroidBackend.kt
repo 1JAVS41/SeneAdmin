@@ -2,6 +2,7 @@ package com.sene.admin
 
 import android.content.Context
 import com.sene.admin.SeneSyncProtocol.SyncEvent
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -47,9 +48,8 @@ import org.json.JSONObject
  *   revisa el tope del 50% con lo ganado hasta ese momento). El rechazo
  *   no descuenta nada ni baja nada. Un consumo es producto, no dinero
  *   de caja: al autorizarlo NO se revisa la caja.
- * - Abonos (AB): solo registro en SeneSyncStore (provisional):
- *   OwnerPayrollStore no tiene tipo de abono; VENTAS tampoco emite AB hoy
- *   (diccionario §6: sin emisor).
+ * - Entrega confirmada (PR/CO con ENT=1, M18): levanta el bloqueo de
+ *   nómina/reserva de caja de esa autorización (ver OwnerPayrollStore).
  * - Perfil de trabajador (TR): crea o actualiza el perfil en
  *   OwnerPayrollStore (nombre, teléfono, sueldo, día de pago, días
  *   laborales, horas, fecha de creación y puesto). Sin reactivar perfiles
@@ -86,6 +86,63 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         return findItem(snapshot, code) >= 0
     }
 
+    /**
+     * A2: crea la ficha de un producto que SeneAdmin no conocía, con
+     * los datos que viajen o provisional visible. No pisa una ficha
+     * real: solo completa nombre/precio de una provisional. Idempotente.
+     */
+    override fun ensureProduct(
+        code: String, name: String?, priceCents: Long?, category: String?, eventId: String
+    ): Boolean {
+        if (code.isBlank()) return false
+        val base = try { currentSnapshot() } catch (_: Exception) { null }
+        val cleanName = name?.trim().orEmpty()
+        val provisionalName = "Producto $code (sin ficha)"
+        if (base == null) {
+            val item = SharedInventoryManager.Item(
+                code, cleanName.ifBlank { provisionalName },
+                (priceCents ?: 0L).coerceAtLeast(0L) / 100.0, 0, "", ""
+            )
+            val snapshot = SharedInventoryManager.Snapshot(
+                "INVENTARIO_MAESTRO", "SYNC-$eventId",
+                SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
+                listOf(item), false
+            )
+            if (!saveSnapshot(snapshot)) return false
+            return logCatalog(eventId, code, item.name, priceCents, category, 0)
+        }
+        val index = findItem(base, code)
+        if (index >= 0) {
+            val old = base.items[index]
+            val wasProvisional = old.name == provisionalName || old.name == code
+            val newName = if (wasProvisional && cleanName.isNotBlank()) cleanName else old.name
+            val newPrice = if (old.price <= 0.0 && (priceCents ?: 0L) > 0L) {
+                priceCents!! / 100.0
+            } else old.price
+            if (newName == old.name && newPrice == old.price) return true
+            val items = base.items.toMutableList()
+            items[index] = old.copy(name = newName, price = newPrice)
+            val next = base.copy(
+                fileName = "SYNC-$eventId",
+                updated = SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
+                items = items
+            )
+            if (!saveSnapshot(next)) return false
+            return logCatalog(eventId, code, newName, priceCents, category, old.stock)
+        }
+        val item = SharedInventoryManager.Item(
+            code, cleanName.ifBlank { provisionalName },
+            (priceCents ?: 0L).coerceAtLeast(0L) / 100.0, 0, "", ""
+        )
+        val next = base.copy(
+            fileName = "SYNC-$eventId",
+            updated = SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
+            items = base.items + item
+        )
+        if (!saveSnapshot(next)) return false
+        return logCatalog(eventId, code, item.name, priceCents, category, 0)
+    }
+
     override fun adjustStock(code: String, delta: Int, eventId: String): Boolean {
         if (SeneSyncStore.hasStockEffect(app, eventId, code)) return true
         val snapshot = try { currentSnapshot() } catch (_: Exception) { null } ?: return false
@@ -93,8 +150,10 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         if (index < 0) return false
         val items = snapshot.items.toMutableList()
         val old = items[index]
-        // Nunca negativo: si el descuento supera la existencia, queda en 0.
-        items[index] = old.copy(stock = maxOf(0, old.stock + delta))
+        // M5 (auditoría 2026-12-27): el stock puede quedar negativo y
+        // así se guarda y se muestra, como diferencia por revisar.
+        // Recortarlo a 0 escondía faltantes reales.
+        items[index] = old.copy(stock = old.stock + delta)
         val next = snapshot.copy(
             fileName = "SYNC-$eventId",
             updated = SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
@@ -225,6 +284,32 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
             .put("employeeId", event.field("EMP").orEmpty())
             .put("shift", event.field("TUR").orEmpty())
             .put("ts", event.tsMillis)
+        // A1: detalle de venta libre (monto ya incluido en
+        // totalCents). Formato de VENTAS: LIB1..LIBn
+        // nombre~centavos; se guarda cada renglón (freeItems) y el
+        // resumen en freeName/freeCents para mostrarlo en el tablero.
+        // Legado: LIB/LIBNOM, o ticket solo libre sin detalle.
+        val freeItems = event.freeSaleItems()
+        val freeCents = if (freeItems.isNotEmpty()) freeItems.sumOf { it.second }
+            else event.money("LIB")
+                ?: if (items.isNotEmpty() && items.all { event.isFreeSaleCode(it.first) }) {
+                    totalCents
+                } else null
+        if (freeCents != null) {
+            record.put("freeCents", freeCents)
+            record.put(
+                "freeName",
+                if (freeItems.isNotEmpty()) freeItems.joinToString(", ") { it.first }
+                else event.field("LIBNOM")?.ifBlank { null } ?: "VENTA LIBRE"
+            )
+            if (freeItems.isNotEmpty()) {
+                val detail = JSONArray()
+                freeItems.forEach { (name, cents) ->
+                    detail.put(JSONObject().put("name", name).put("cents", cents))
+                }
+                record.put("freeItems", detail)
+            }
+        }
         return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_SALES, record)
     }
 
@@ -421,20 +506,15 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         }
     }
 
-    override fun recordLoanPayment(
-        event: SyncEvent, employeeId: String, doc: String?, amountCents: Long
+    /** M18: VENTAS ya entregó lo autorizado (ENT=1, D): se levanta el bloqueo. */
+    override fun confirmDecisionDelivered(
+        event: SyncEvent, employeeId: String, doc: String
     ): Boolean {
-        // Provisional: OwnerPayrollStore no tiene tipo de abono y VENTAS no
-        // emite AB hoy. El abono queda guardado aquí, ligado al documento D.
-        if (SeneSyncStore.hasInLog(app, SeneSyncStore.LOG_LOAN_PAYMENTS, event.id)) return true
-        val record = JSONObject()
-            .put("eventId", event.id)
-            .put("employeeId", employeeId)
-            .put("doc", doc.orEmpty())
-            .put("amountCents", amountCents)
-            .put("date", SeneSyncProtocol.dayOf(event.tsMillis))
-            .put("ts", event.tsMillis)
-        return SeneSyncStore.appendLog(app, SeneSyncStore.LOG_LOAN_PAYMENTS, record)
+        return try {
+            OwnerPayrollStore.confirmDecisionDelivered(app, employeeId, doc)
+        } catch (_: Exception) {
+            false
+        }
     }
 
     /**
@@ -534,7 +614,7 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
             val target = existing ?: created?.takeIf { it.period == period }
             if (target != null) {
                 try {
-                    OwnerPayrollStore.markPaid(app, target.id, netCents)
+                    OwnerPayrollStore.markPaid(app, target.id, netCents, fromSync = true)
                 } catch (_: Exception) {
                 }
             }

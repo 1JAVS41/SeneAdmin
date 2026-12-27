@@ -1233,15 +1233,21 @@ class AttendanceActivity : Activity() {
             // ANTES de decidir quitar la excepción.
             cardLine(info, "Mientras esté registrado, el trabajador no puede iniciar turno ese día.")
             smallButton(info, "QUITAR EXCEPCIÓN") {
+                // B13/M8: semana pagada o licencia no vigente no se toca.
+                if (LicenseGate.isReadOnly(this)) { toast(LicenseGate.READ_ONLY_MESSAGE); return@smallButton }
+                if (try { AttendanceStore.isPayrollPaidForDate(this, targetId, existingDate) } catch (_: Exception) { false }) {
+                    toast("La nómina de esa semana ya está pagada: no se puede cambiar el permiso."); return@smallButton
+                }
+                val wasVacation = existing.exception == AttendanceCore.EXCEPTION_VACACIONES
                 val ok = try { AttendanceStore.clearException(this, targetId, existingDate) } catch (_: Exception) { false }
                 if (ok) {
-                    // Cambio 6 + vacaciones/permisos: el cambio también
-                    // viaja a SENE VENTAS (TR con la lista VAC/PER
-                    // actualizada, sin ese día).
+                    // Cambio 6 + B11: viaja la lista actualizada y el
+                    // aviso del día quitado (QPER/QVAC), también si ya
+                    // pasó, para que VENTAS lo quite y coincidan.
                     try {
-                        if (SeneSyncReceiver.queueTimeOffUpdate(this, targetId)) {
-                            Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
-                        }
+                        SeneSyncReceiver.queueTimeOffUpdate(this, targetId)
+                        SeneSyncReceiver.queueTimeOffRemoval(this, targetId, existingDate, wasVacation)
+                        Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
                     } catch (_: Exception) { }
                 }
                 toast(if (ok) "Excepción quitada." else "No se pudo quitar la excepción.")
@@ -1258,8 +1264,14 @@ class AttendanceActivity : Activity() {
         cardLine(warnCard, "Durante estos días el trabajador no podrá iniciar turno.", bold = true)
         button(if (isVacation) "GUARDAR VACACIONES" else "GUARDAR PERMISO", primary = true) {
             val date = dateField.text.toString().trim()
-            if (!date.matches(Regex("\\d{4}-\\d{2}-\\d{2}"))) {
-                toast("La fecha debe ser aaaa-mm-dd (por ejemplo 2026-11-30)."); return@button
+            // B15: fecha real (2026-02-31 no se guarda).
+            if (!AttendanceCore.validDate(date)) {
+                toast("La fecha debe ser una fecha real aaaa-mm-dd (por ejemplo 2026-11-30)."); return@button
+            }
+            if (LicenseGate.isReadOnly(this)) { toast(LicenseGate.READ_ONLY_MESSAGE); return@button }
+            // B13: permiso de semana ya pagada bloqueado, como corregir turno.
+            if (try { AttendanceStore.isPayrollPaidForDate(this, targetId, date) } catch (_: Exception) { false }) {
+                toast("La nómina de esa semana ya está pagada: no se puede cambiar el permiso."); return@button
             }
             val motive = motiveField.text.toString().trim()
             // Orden del dueño 2026-12-06: al aprobar se pregunta si
@@ -1326,16 +1338,33 @@ class AttendanceActivity : Activity() {
             }
             val motive = motiveField.text.toString().trim()
             if (motive.isBlank()) { toast("El motivo es obligatorio."); return@button }
+            if (LicenseGate.isReadOnly(this)) { toast(LicenseGate.READ_ONLY_MESSAGE); return@button }
             val newInTs = AttendanceCore.tsOf(correctDate, newIn)
-            val newOutTs = if (newOut.isBlank()) 0L else AttendanceCore.tsOf(correctDate, newOut)
-            if (newOutTs > 0L && newOutTs <= newInTs) {
-                toast("La salida debe ser después de la entrada."); return@button
+            // B14: 22:00-02:00 es nocturno (salida del día siguiente).
+            val newOutTs = AttendanceCore.correctedOutTs(correctDate, newIn, newOut)
+            if (newOutTs < 0L) {
+                toast("La salida debe ser distinta de la entrada (si es menor, se toma del día siguiente)."); return@button
             }
             val result = try {
                 AttendanceStore.applyCorrection(this, targetId, correctDate, correctShiftId, newInTs, newOutTs, motive, "patron")
             } catch (e: Exception) { toast("No se pudo corregir: ${e.message}"); return@button }
             when (result) {
-                is AttendanceCore.CorrectionResult.Applied -> toast("Corrección aplicada.")
+                is AttendanceCore.CorrectionResult.Applied -> {
+                    // M23: la corrección viaja a VENTAS (AE con COR=1)
+                    // para que su salida anticipada y neto coincidan.
+                    val queued = try {
+                        SeneSyncReceiver.queueShiftCorrection(
+                            this, targetId, correctDate, correctShiftId,
+                            newInTs, newOutTs, motive
+                        )
+                    } catch (_: Exception) { false }
+                    if (queued) {
+                        Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+                        toast("Corrección aplicada. Se avisó a SENE VENTAS.")
+                    } else {
+                        toast("Corrección aplicada aquí. El aviso a SENE VENTAS queda pendiente.")
+                    }
+                }
                 is AttendanceCore.CorrectionResult.BlockedByPaidPayroll ->
                     toast("La nómina de ese periodo ya está pagada: la corrección quedó registrada pero la nómina no se tocó.")
                 is AttendanceCore.CorrectionResult.NotFound -> toast("El turno ya no existe.")

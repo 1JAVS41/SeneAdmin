@@ -275,8 +275,10 @@ class AttendanceCoreTest {
         assertEquals("", AttendanceCore.effectiveStartDate("", "", ""))
         assertEquals("", AttendanceCore.effectiveStartDate("No disponible", "", ""))
         // Primer turno antes de la creación (Mónica: turno lun 30/11,
-        // perfil creado mar 01/12): manda el primer turno.
-        assertEquals("2026-11-30",
+        // perfil creado mar 01/12): manda lo más tarde entre creación
+        // y primer turno (decisión del dueño 2026-12-02: nunca falta
+        // antes de la creación del perfil).
+        assertEquals("2026-12-01",
             AttendanceCore.effectiveStartDate("2026-12-01 18:00:00", "2026-11-30 08:00:00", "2026-11-29"))
         // Sin primer turno guardado, la creación es la referencia.
         assertEquals("2026-12-01",
@@ -370,7 +372,7 @@ class AttendanceCoreTest {
             override fun recordDamaged(event: SyncEvent, code: String, qty: Int, motive: String?, doc: String?) = true
             override fun recordCashOpen(event: SyncEvent, shift: String, initialCents: Long) = true
             override fun recordCashClose(event: SyncEvent, shift: String, expectedCents: Long, countedCents: Long?) = true
-            override fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?): Boolean {
+            override fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, lateMinutes: Int): Boolean {
                 days[employeeId + "|" + date] = AttendanceCore.applySyncIn(
                     days[employeeId + "|" + date], employeeId, date,
                     AttendanceCore.tsOf(date, hour), shift ?: "", event.id, schedule)
@@ -383,12 +385,11 @@ class AttendanceCoreTest {
                 return true
             }
             override fun recordLoan(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?) = true
-            override fun recordLoanPayment(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long) = true
             override fun recordConsumption(event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long) = true
             override fun recordPayrollPayment(event: SyncEvent, employeeId: String, period: String, netCents: Long) = true
             // El backend falso no usaba TR; sin este método el archivo no compila
             // (ya estaba roto antes, sin CI nadie lo notó; se agrega al añadir pruebas).
-            override fun recordWorkerProfile(event: SyncEvent, employeeId: String, name: String, phone: String?, salaryCents: Long, payDay: String, workDays: String, hours: Int, createdAt: String, position: String?) = true
+            override fun recordWorkerProfile(event: SyncEvent, employeeId: String, name: String, phone: String?, salaryCents: Long, payDay: String, workDays: String, hours: Int, createdAt: String, position: String?, active: Boolean?) = true
         }
         val applied = object : SeneSyncAppliedIds {
             private val ids = mutableSetOf<String>()
@@ -562,8 +563,13 @@ class AttendanceCoreTest {
         tuesday = AttendanceCore.finalizeDay(tuesday, schedule)!!
         // Miércoles 2026-12-02: sin registro (falta, día laboral pasado).
         val days = mapOf("2026-11-30" to monday, "2026-12-01" to tuesday)
+        // faltaStartDate = primer turno/creación, como lo pasa
+        // AttendanceStore.monthSummary con effectiveStartDate. Sin esa
+        // fecha el día sin registro es "sin registro", no falta (no se
+        // inventa desde cuándo puede tener faltas).
         val summary = AttendanceCore.monthSummary(
-            days, "2026-11-30", "2026-12-02", workDays, "2026-12-03", expectedPerDay
+            days, "2026-11-30", "2026-12-02", workDays, "2026-12-03", expectedPerDay,
+            faltaStartDate = "2026-11-30"
         )
         assertEquals(2, summary.workedDays)
         assertEquals(2, summary.shifts)

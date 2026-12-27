@@ -66,7 +66,9 @@ object SeneSyncApi {
         val received: Int = 0,
         val conflicts: List<String> = emptyList(),
         /** Reenvíos con el mismo contenido (ya estaban guardados). */
-        val duplicates: Int = 0
+        val duplicates: Int = 0,
+        /** M1: eventos que el servidor rechazó por inválidos. */
+        val invalid: List<String> = emptyList()
     )
 
     /**
@@ -174,18 +176,38 @@ object SeneSyncApi {
             .put("package", packageText)
         val response = post(context, "/sync/upload", payload) ?: return UploadResult(false)
         if (!response.optBoolean("ok", false)) return UploadResult(false)
-        val conflicts = mutableListOf<String>()
-        val arr = response.optJSONArray("conflicts")
-        if (arr != null) for (i in 0 until arr.length()) {
-            val id = arr.optString(i)
-            if (id.isNotBlank()) conflicts.add(id)
+        fun idList(vararg keys: String): List<String> {
+            val out = mutableListOf<String>()
+            for (key in keys) {
+                val arr = response.optJSONArray(key)
+                if (arr != null) {
+                    for (i in 0 until arr.length()) {
+                        // Puede venir como texto o como objeto con id.
+                        val item = arr.opt(i)
+                        val id = when (item) {
+                            is JSONObject -> item.optString("id")
+                                .ifBlank { item.optString("event_id") }
+                            else -> arr.optString(i)
+                        }
+                        if (id.isNotBlank()) out.add(id) else out.add(key)
+                    }
+                } else if (response.has(key)) {
+                    // Conteo suelto (invalid=2): se representa para que
+                    // el paquete no se borre aunque no traiga los ids.
+                    val count = response.optInt(key, 0)
+                    repeat(count.coerceAtLeast(0)) { out.add(key) }
+                }
+            }
+            return out
         }
         return UploadResult(
             sent = true,
             stored = response.optInt("stored", 0),
             received = response.optInt("received", 0),
-            conflicts = conflicts,
-            duplicates = response.optInt("duplicates", 0)
+            conflicts = idList("conflicts"),
+            duplicates = response.optInt("duplicates", 0),
+            // M1: nombres posibles del rechazo por inválido.
+            invalid = idList("invalid", "invalids", "rejected", "errors")
         )
     }
 }
