@@ -368,12 +368,8 @@ object SeneSyncProtocol {
             "IS" -> needSingleProduct() ?: needQty("Q")
             "SI" -> needSingleProduct() ?: needIntMin("STOCK", 0)
                 ?: (f["PRC"]?.let { needMoney("PRC") })
-            // Foto de producto (2026-12-27): un MC puede traer solo FOTO
-            // (cambiar/quitar la foto sin tocar precio ni categoría).
-            // FOTO no se valida aquí a propósito: si viene inválida se
-            // ignora al aplicar (ProductPhoto) y el evento no se atora.
             "MC" -> needSingleProduct()
-                ?: if (f["PRC"] == null && f["CAT"].isNullOrBlank() && f["FOTO"].isNullOrBlank()) "MC sin PRC, CAT ni FOTO."
+                ?: if (f["PRC"] == null && f["CAT"].isNullOrBlank()) "MC sin PRC ni CAT."
                 else f["PRC"]?.let { needMoney("PRC") }
             "PD" -> needSingleProduct() ?: needQty("Q")
             // PE: solo el código del producto borrado en VENTAS.

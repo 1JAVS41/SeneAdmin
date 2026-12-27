@@ -18,11 +18,7 @@ object SharedInventoryManager {
     private const val PREFS = "sene_admin_shared_inventory"
     private const val TREE = "tree_uri"
 
-    data class Item(val code: String, val name: String, val price: Double, val stock: Int, val aisle: String, val shelf: String,
-        // Foto de producto (2026-12-27): JPEG chico en base64 o "" sin foto.
-        // Solo vive en la copia local cifrada (InventoryLocalStore); el
-        // archivo compartido .sene no la lleva (compatibilidad VENTAS).
-        val photoBase64: String = "")
+    data class Item(val code: String, val name: String, val price: Double, val stock: Int, val aisle: String, val shelf: String)
     data class Snapshot(val category: String, val fileName: String, val updated: String, val items: List<Item>, val legacy: Boolean)
 
     fun savedTree(c: Context): Uri? = prefs(c).getString(TREE, null)?.let(Uri::parse)
@@ -405,17 +401,6 @@ object SharedInventoryManager {
             parse(section.joinToString("\n"))
         }
         if (items.isEmpty()) return null
-        // Foto de producto (2026-12-27): el reporte no trae fotos; se
-        // conservan las ya guardadas en local por codigo para que esta
-        // actualizacion no las borre.
-        val knownPhotos = listOfNotNull(
-            InventoryLocalStore.snapshot(c, "INVENTARIO_MAESTRO"),
-            InventoryLocalStore.snapshot(c, "INVENTARIO_SENE")
-        ).flatMap { it.items }.associate { it.code.lowercase(Locale.ROOT) to it.photoBase64 }
-        val withPhotos = items.map { item ->
-            val known = knownPhotos[item.code.lowercase(Locale.ROOT)].orEmpty()
-            if (item.photoBase64.isBlank() && known.isNotBlank()) item.copy(photoBase64 = known) else item
-        }
-        return save(c, ownerKey, "INVENTARIO_MAESTRO", withPhotos, incoming)
+        return save(c, ownerKey, "INVENTARIO_MAESTRO", items, incoming)
     }
 }

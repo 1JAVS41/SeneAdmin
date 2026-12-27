@@ -65,9 +65,7 @@ object InventoryLocalStore {
         val items = (0 until rows.length()).mapNotNull { i ->
             val row = rows.optJSONObject(i) ?: return@mapNotNull null
             SharedInventoryManager.Item(row.optString("c"), row.optString("n"), row.optDouble("p"),
-                row.optInt("s"), row.optString("l"), row.optString("h"),
-                // Foto guardada: si quedó inválida se descarta, no rompe la copia.
-                ProductPhoto.normalize(row.optString("f")).orEmpty())
+                row.optInt("s"), row.optString("l"), row.optString("h"))
         }
         return SharedInventoryManager.Snapshot(category, o.optString("file", "SERVER-SENE"),
             o.optString("updated"), items, false)
@@ -76,11 +74,8 @@ object InventoryLocalStore {
     private fun encode(snapshot: SharedInventoryManager.Snapshot, savedAt: Long): JSONObject {
         val rows = JSONArray()
         snapshot.items.forEach { item ->
-            val row = JSONObject().put("c", item.code).put("n", item.name).put("p", item.price)
-                .put("s", item.stock).put("l", item.aisle).put("h", item.shelf)
-            // Sin foto el renglón queda idéntico al formato anterior.
-            ProductPhoto.normalize(item.photoBase64)?.let { row.put("f", it) }
-            rows.put(row)
+            rows.put(JSONObject().put("c", item.code).put("n", item.name).put("p", item.price)
+                .put("s", item.stock).put("l", item.aisle).put("h", item.shelf))
         }
         return JSONObject().put("file", snapshot.fileName).put("updated", snapshot.updated)
             .put("saved_at", savedAt).put("items", rows)

@@ -79,16 +79,6 @@ interface SeneSyncBackend {
     fun updateCatalog(code: String, priceCents: Long?, category: String?, eventId: String): Boolean
 
     /**
-     * Foto de producto (2026-12-27): campo FOTO de un evento de un solo
-     * producto (MC/SI/IE/IS/PD/CO), JPEG chico en base64 o "-" para
-     * quitarla. Se aplica DESPUES del efecto principal y nunca lo tumba:
-     * foto invalida/enorme se ignora (ProductPhoto) y un fallo al
-     * guardarla tampoco deja el evento en ERROR. Por defecto sin efecto
-     * (backends de pruebas); el real de Android la guarda en el Item.
-     */
-    fun applyProductPhoto(code: String, rawFoto: String, eventId: String): Boolean = true
-
-    /**
      * PE: quita el producto del inventario local. Si el producto no
      * existe, no hace nada y devuelve true (el evento no va a ERROR ni
      * bloquea el paquete). Implementación por defecto: sin efecto (los
@@ -302,7 +292,7 @@ object SeneSyncApplier {
             } catch (_: Exception) {
             }
         }
-        val applied = try {
+        return try {
             when (event.type) {
                 "V" -> applySale(event, backend)
                 "IE" -> applyInventoryIn(event, backend)
@@ -375,19 +365,6 @@ object SeneSyncApplier {
         } catch (_: Exception) {
             false
         }
-        // Foto de producto (2026-12-27): solo eventos de un solo producto
-        // (P = un codigo). En V la foto seria ambigua y en PE el producto
-        // ya se quito. Si el efecto principal fallo no se toca la foto:
-        // el evento se reintenta completo. Un fallo de la foto se traga:
-        // nunca convierte un evento bueno en ERROR.
-        if (applied && event.type in setOf("MC", "SI", "IE", "IS", "PD", "CO")) {
-            val foto = event.field("FOTO")
-            val code = event.field("P")
-            if (!foto.isNullOrBlank() && !code.isNullOrBlank()) {
-                try { backend.applyProductPhoto(code, foto, event.id) } catch (_: Exception) { }
-            }
-        }
-        return applied
     }
 
     /**
