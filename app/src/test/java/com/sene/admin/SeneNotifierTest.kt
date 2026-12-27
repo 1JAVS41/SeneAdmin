@@ -104,6 +104,11 @@ class SeneNotifierTest {
             "Nueva solicitud de préstamo: Mónica pide \$500.00. Toca para autorizar. Evento: 27 dic, 9:05 a. m.",
             SeneNotifier.notificationText("PR", "Mónica", "\$500.00", null, null, "27 dic, 9:05 a. m.")
         )
+        // Sin punto final en la hora, se agrega uno solo.
+        assertEquals(
+            "Nueva solicitud de préstamo: Mónica pide \$500.00. Toca para autorizar. Evento: 27 dic, 9:05.",
+            SeneNotifier.notificationText("PR", "Mónica", "\$500.00", null, null, "27 dic, 9:05")
+        )
     }
 
     @Test

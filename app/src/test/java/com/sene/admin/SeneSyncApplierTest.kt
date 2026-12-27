@@ -331,9 +331,11 @@ class SeneSyncApplierTest {
     fun failedEventIsNotConfirmedAndStaysPending() {
         val backend = FakeBackend()
         val ids = FakeIds()
-        // Producto 99 no existe en el inventario local: la venta no se guarda.
+        // Venta inválida sin TOT: no se guarda ni se confirma. (Un
+        // producto desconocido ya NO es error desde A2, ver la prueba
+        // siguiente: se crea su ficha provisional y la venta se guarda.)
         val pkg = packageOf(
-            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=99:1|TOT=10.00|EMP=15|TUR=08",
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=12:1|EMP=15|TUR=08",
             "[EC] ID=E2|T=IE|TS=1732958400000|P=12|Q=5|EMP=15"
         )
         val out = SeneSyncApplier.apply(pkg, backend, ids)
@@ -350,6 +352,28 @@ class SeneSyncApplierTest {
         val retry = SeneSyncApplier.apply(pkg, backend, ids)
         assertEquals(listOf("E1"), retry.errors)
         assertEquals(listOf("E2"), retry.skipped)
+    }
+
+    @Test
+    fun unknownProductSaleCreatesProvisionalAndIsConfirmed() {
+        // A2 (auditoría 2026-12-27): venta de producto nuevo que
+        // SeneAdmin no conoce ya no queda en ERROR ni atora el paquete:
+        // se crea su ficha provisional visible y la venta se guarda.
+        val backend = FakeBackend()
+        val ids = FakeIds()
+        val pkg = packageOf(
+            "[EC] ID=E1|T=V|TS=1732958400000|D=T1|P=99:1|TOT=10.00|EMP=15|TUR=08",
+            "[EC] ID=E2|T=IE|TS=1732958400000|P=12|Q=5|EMP=15"
+        )
+        val out = SeneSyncApplier.apply(pkg, backend, ids)
+        assertEquals(listOf("E1", "E2"), out.ok)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.sales.size)
+        assertTrue(backend.ensured.contains("99"))
+        assertTrue(backend.productExists("99"))
+        assertEquals(15, backend.stock["12"])
+        assertTrue(ids.hasApplied("E1"))
+        assertTrue(ids.hasApplied("E2"))
     }
 
     @Test
@@ -676,19 +700,23 @@ class SeneSyncApplierTest {
     }
 
     @Test
-    fun consumptionOfUnknownProductIsError() {
-        // Consumo de un producto que no está en el inventario local:
-        // no se guarda la solicitud y el evento queda en ERROR para
-        // reintentarse cuando el producto ya esté en SeneAdmin.
+    fun consumptionOfUnknownProductCreatesProvisionalAndIsSaved() {
+        // A2 (auditoría 2026-12-27): consumo de un producto que no está
+        // en el inventario local ya no atora el evento en ERROR: se
+        // crea su ficha provisional visible y la solicitud se guarda
+        // para que el patrón pueda decidir.
         val backend = FakeBackend()
         val ids = FakeIds()
         val pkg = packageOf(
             "[EC] ID=E1|T=CO|TS=1732958400000|D=doc-1|EMP=15|P=99|Q=1|IMP=35.00"
         )
         val out = SeneSyncApplier.apply(pkg, backend, ids)
-        assertEquals(listOf("E1"), out.errors)
-        assertTrue(backend.consumptions.isEmpty())
-        assertFalse(ids.hasApplied("E1"))
+        assertEquals(listOf("E1"), out.ok)
+        assertTrue(out.errors.isEmpty())
+        assertEquals(1, backend.consumptions.size)
+        assertTrue(backend.ensured.contains("99"))
+        assertTrue(backend.productExists("99"))
+        assertTrue(ids.hasApplied("E1"))
     }
 
     @Test

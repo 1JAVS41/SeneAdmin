@@ -151,7 +151,10 @@ object SeneNotifier {
         // tardío no parezca de ahora. Parámetro opcional al final: las
         // llamadas y pruebas anteriores no cambian.
         val eventTime = eventTimeText?.trim()?.takeIf { it.isNotEmpty() }
-        return if (base == null || eventTime == null) base else "$base Evento: $eventTime."
+        // La hora ya puede terminar en punto ("9:05 a. m."): no se
+        // agrega otro, para que no salga "a. m..".
+        val suffix = if (eventTime?.endsWith(".") == true) "" else "."
+        return if (base == null || eventTime == null) base else "$base Evento: $eventTime$suffix"
     }
 
     /**

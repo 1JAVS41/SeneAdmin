@@ -275,8 +275,10 @@ class AttendanceCoreTest {
         assertEquals("", AttendanceCore.effectiveStartDate("", "", ""))
         assertEquals("", AttendanceCore.effectiveStartDate("No disponible", "", ""))
         // Primer turno antes de la creación (Mónica: turno lun 30/11,
-        // perfil creado mar 01/12): manda el primer turno.
-        assertEquals("2026-11-30",
+        // perfil creado mar 01/12): manda lo más tarde entre creación
+        // y primer turno (decisión del dueño 2026-12-02: nunca falta
+        // antes de la creación del perfil).
+        assertEquals("2026-12-01",
             AttendanceCore.effectiveStartDate("2026-12-01 18:00:00", "2026-11-30 08:00:00", "2026-11-29"))
         // Sin primer turno guardado, la creación es la referencia.
         assertEquals("2026-12-01",
@@ -561,8 +563,13 @@ class AttendanceCoreTest {
         tuesday = AttendanceCore.finalizeDay(tuesday, schedule)!!
         // Miércoles 2026-12-02: sin registro (falta, día laboral pasado).
         val days = mapOf("2026-11-30" to monday, "2026-12-01" to tuesday)
+        // faltaStartDate = primer turno/creación, como lo pasa
+        // AttendanceStore.monthSummary con effectiveStartDate. Sin esa
+        // fecha el día sin registro es "sin registro", no falta (no se
+        // inventa desde cuándo puede tener faltas).
         val summary = AttendanceCore.monthSummary(
-            days, "2026-11-30", "2026-12-02", workDays, "2026-12-03", expectedPerDay
+            days, "2026-11-30", "2026-12-02", workDays, "2026-12-03", expectedPerDay,
+            faltaStartDate = "2026-11-30"
         )
         assertEquals(2, summary.workedDays)
         assertEquals(2, summary.shifts)
