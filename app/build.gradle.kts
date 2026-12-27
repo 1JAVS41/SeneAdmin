@@ -6,8 +6,23 @@ android {
         applicationId = "com.sene.admin"
         minSdk = 23
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        // A13 (auditoría 2026-12-27): esquema del dueño, empieza en
+        // 3.0.0 y sube de 1 en 1 con contador propio. Mismo esquema
+        // numérico que VENTAS (3.0.1 = 30001) para que el contador
+        // quede ordenado y comparable entre las dos APK. Verificar
+        // contra la página de descarga antes de publicar.
+        versionCode = 30001
+        versionName = "3.0.1"
+    }
+    buildTypes {
+        // A10 (auditoría 2026-12-27): la APK que se entrega es release,
+        // no depurable. Sin minificar por ahora (mínimo, sin reglas
+        // nuevas que puedan romper la app).
+        release {
+            isDebuggable = false
+            isMinifyEnabled = false
+            isShrinkResources = false
+        }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

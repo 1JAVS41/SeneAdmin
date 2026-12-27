@@ -683,7 +683,11 @@ object AttendanceStore {
         if (type != AttendanceCore.EXCEPTION_PERMISO &&
             type != AttendanceCore.EXCEPTION_VACACIONES
         ) return false
-        if (employeeId.isBlank() || date.length != 10) return false
+        // B15: fecha real, no solo formato. B13: semana ya pagada no
+        // se toca. M8: licencia no vigente = solo lectura.
+        if (employeeId.isBlank() || !AttendanceCore.validDate(date)) return false
+        if (LicenseGate.isReadOnly(c)) return false
+        if (payrollPaid(c, employeeId, date)) return false
         val base = loadDay(c, employeeId, date)
             ?: DayRecord(employeeId, date, emptyList())
         val updated = base.copy(
@@ -696,8 +700,15 @@ object AttendanceStore {
         return saveDay(c, updated)
     }
 
-    /** Quita la excepción de un día. False si no había día guardado. */
+    /** ¿La nómina de la semana de esta fecha ya está PAGADA? (B13) */
+    fun isPayrollPaidForDate(c: Context, employeeId: String, date: String): Boolean =
+        payrollPaid(c, employeeId, date)
+
+    /** Quita la excepción de un día. False si no había día o semana pagada. */
     fun clearException(c: Context, employeeId: String, date: String): Boolean {
+        if (!AttendanceCore.validDate(date)) return false
+        if (LicenseGate.isReadOnly(c)) return false
+        if (payrollPaid(c, employeeId, date)) return false
         val day = loadDay(c, employeeId, date) ?: return false
         if (day.exception.isBlank()) return true
         val updated = day.copy(

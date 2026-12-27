@@ -123,6 +123,9 @@ object SeneSyncReceiver {
         var fetchFailed: String? = null
         var parseFailed: String? = null
         var anyPackage = false
+        // M1: líneas [EC] inválidas/sin interpretar: se cuentan y se
+        // reportan; nunca se confirman ni se borran en silencio.
+        var invalidLines = 0
         for (page in 0 until 20) {
             val pending = SeneSyncApi.fetchPending(app, installation, SYNC_LIMIT, afterSeq)
             if (!pending.ok) {
@@ -141,7 +144,16 @@ object SeneSyncReceiver {
                     ". Queda pendiente en el servidor."
                 break
             }
+            // B2: el paquete debe ser de ESTA instalación. Si trae
+            // otro INST, no se aplica ni se confirma nada: queda
+            // pendiente en el servidor y se reporta.
+            if (!SeneSyncProtocol.installationMatches(pkg.installationId, installation)) {
+                parseFailed = "Llegó un paquete de otra instalación y no se aplicó. " +
+                    "Queda pendiente en el servidor."
+                break
+            }
             lastBatch = pkg.batch
+            invalidLines += pkg.unparseableLines.size
             val outcome = SeneSyncApplier.apply(
                 pkg, SeneSyncAndroidBackend(app), SeneSyncStore.appliedIds(app),
                 // Avisos al dueño (orden del dueño 2026-12-03): solo por
@@ -214,28 +226,34 @@ object SeneSyncReceiver {
         if (somethingNew) {
             SeneSyncStore.recordSuccess(
                 app, System.currentTimeMillis(), lastBatch ?: "",
-                allOk.size, allErrors.size, firstError
+                allOk.size, allErrors.size + invalidLines,
+                firstError ?: if (invalidLines > 0)
+                    "$invalidLines evento(s) inválido(s) no se pudieron leer." else null
             )
-        } else if (allErrors.isNotEmpty()) {
+        } else if (allErrors.isNotEmpty() || invalidLines > 0) {
             // Nada nuevo se guardó, pero algo llegó con error: el tablero
             // debe avisar (auditoría, hallazgo 6). La hora de "Última
             // sincronización" no se mueve: nada nuevo llegó.
             SeneSyncStore.recordLastResult(
-                app, lastBatch ?: "", allOk.size, allErrors.size, firstError
+                app, lastBatch ?: "", allOk.size, allErrors.size + invalidLines,
+                firstError ?: if (invalidLines > 0)
+                    "$invalidLines evento(s) inválido(s) no se pudieron leer." else null
             )
         }
+        val invalidNote = if (invalidLines > 0)
+            " $invalidLines evento(s) inválido(s) no se pudieron leer y quedan pendientes." else ""
         val message = when {
-            allErrors.isEmpty() ->
+            allErrors.isEmpty() && invalidLines == 0 ->
                 "Sincronizado: ${allOk.size} evento(s) guardado(s)" +
                     (if (allSkipped.isNotEmpty()) " (${allSkipped.size} ya estaban guardados)" else "") +
                     (if (pages > 1) " en $pages páginas" else "") +
                     (if (!ackSent) " · el ACK no llegó al servidor, se reintentará" else "") + "."
             allOk.isEmpty() ->
                 "No se pudo guardar ningún evento del paquete (${allErrors.size} con error). " +
-                    "Quedan pendientes en el servidor."
+                    "Quedan pendientes en el servidor." + invalidNote
             else ->
                 "Sincronizado parcialmente: ${allOk.size} guardado(s), " +
-                    "${allErrors.size} con error (quedan pendientes)."
+                    "${allErrors.size} con error (quedan pendientes)." + invalidNote
         }
         return SyncResult(
             success = somethingSaved,
@@ -339,6 +357,72 @@ object SeneSyncReceiver {
                 employeeId = employeeId,
                 vacationPeriods = timeOff.vac, permissionPeriods = timeOff.per,
                 vacationPaidPeriods = timeOff.vacPaid, permissionPaidPeriods = timeOff.perPaid
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * M23: guarda la corrección de un turno para mandarla a VENTAS
+     * (AE con COR=1, ver AdminProfileSync.shiftCorrectionEventLine).
+     * Sin esto, el descuento por salida anticipada de VENTAS quedaba
+     * viejo y los netos diferían. False si no hay vínculo.
+     */
+    fun queueShiftCorrection(
+        context: Context,
+        employeeId: String,
+        date: String,
+        shiftId: String,
+        inTs: Long,
+        outTs: Long,
+        motive: String
+    ): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (employeeId.isBlank() || date.isBlank()) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.shiftCorrectionEventLine(
+                eventId = eventId, tsMillis = now, employeeId = employeeId,
+                date = date, shiftId = shiftId, inTs = inTs, outTs = outTs,
+                motive = motive
+            )
+            val pkg = AdminProfileSync.buildPackage(
+                listOf(line), SeneSyncStore.nextAdminBatch(app), installation
+            ) ?: return false
+            SeneSyncStore.enqueueAdminPackage(app, pkg)
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * B11: guarda el aviso de que se quitó un permiso/vacación de un
+     * día concreto (TR con QPER/QVAC), también si ese día ya pasó:
+     * la lista VAC/PER ya no lo incluye y sin este aviso VENTAS lo
+     * conservaba y los netos diferían.
+     */
+    fun queueTimeOffRemoval(
+        context: Context,
+        employeeId: String,
+        date: String,
+        isVacation: Boolean
+    ): Boolean {
+        val app = context.applicationContext
+        val installation = installationId(app) ?: return false
+        if (employeeId.isBlank() || date.isBlank()) return false
+        return try {
+            val now = System.currentTimeMillis()
+            val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val line = AdminProfileSync.timeOffRemovalEventLine(
+                eventId = eventId, tsMillis = now, employeeId = employeeId,
+                date = date, isVacation = isVacation
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
@@ -577,16 +661,43 @@ object SeneSyncReceiver {
             // la bandeja para reintentarlo y la decisión sigue "sin
             // subir". Los duplicados con el mismo contenido cuentan
             // como guardados: un reenvío no deja el paquete atorado.
-            if (result.sent && result.stored + result.duplicates == result.received && result.conflicts.isEmpty()) {
-                // A7/M22: el paquete subió: sus decisiones dejan de
-                // estar "sin subir" y quedan marcadas como entregadas
-                // (para no re-encolarlas en cada ciclo).
+            // M1: solo se borra si TODOS los eventos del paquete
+            // quedaron guardados (o ya estaban) y el servidor no
+            // reportó conflictos ni inválidos. Si un evento fue
+            // inválido, el paquete queda en la bandeja y se reporta
+            // en el tablero: una decisión no se pierde en silencio.
+            val expected = SeneSyncProtocol.packageEventCount(pkg)
+            if (result.sent && SeneSyncProtocol.uploadFullyStored(
+                    expected, result.stored, result.duplicates,
+                    result.conflicts, result.invalid
+                )
+            ) {
+                // El paquete subió: sus decisiones quedan marcadas como
+                // subidas (para no re-encolarlas). M18: el bloqueo de
+                // nómina/reserva NO se levanta aquí; solo cuando VENTAS
+                // confirme la entrega (PR/CO con ENT=1).
                 try {
                     val reqs = SeneSyncStore.takeAdminPackageRequests(app, pkg)
-                    SeneSyncStore.clearDecisionsAwaitingUpload(app, reqs)
                     SeneSyncStore.markDecisionsDelivered(app, reqs)
+                    // Un rechazo no entrega dinero: al subir, su marca
+                    // se limpia (no espera ENT). La autorización sí
+                    // espera la confirmación de entrega (M18).
+                    val rejected = OwnerPayrollStore.requests(app)
+                        .filter { it.id in reqs && it.status == "REJECTED" }
+                        .map { it.id }
+                    SeneSyncStore.clearDecisionsAwaitingUpload(app, rejected)
                 } catch (_: Exception) { }
                 try { SeneSyncStore.removeAdminPackage(app, pkg) } catch (_: Exception) { }
+            } else if (result.sent && (result.invalid.isNotEmpty() || result.conflicts.isNotEmpty())) {
+                try {
+                    SeneSyncStore.recordLastResult(
+                        app, "", result.stored,
+                        result.invalid.size + result.conflicts.size,
+                        "Un aviso a SENE VENTAS no se pudo guardar completo " +
+                            "(${result.invalid.size} inválido(s), ${result.conflicts.size} conflicto(s)). " +
+                            "Queda pendiente y se reintentará."
+                    )
+                } catch (_: Exception) { }
             }
         }
     }

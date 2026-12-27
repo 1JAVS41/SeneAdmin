@@ -45,8 +45,29 @@ interface SeneSyncBackend {
     fun productExists(code: String): Boolean
 
     /**
-     * Suma (delta > 0) o resta (delta < 0) existencias. Nunca deja el stock
-     * en negativo: si el descuento supera la existencia, queda en 0.
+     * A2: asegura que el producto exista en el inventario local. Si no
+     * existe, crea su ficha con los datos que viajen (nombre/precio/
+     * categoría) o una ficha provisional visible ("Producto <código>
+     * (sin ficha)", precio 0, stock 0) para que la venta/entrada no se
+     * atore. Si ya existe, no pisa datos reales (solo completa una
+     * ficha provisional). False solo si no se pudo guardar.
+     */
+    fun ensureProduct(
+        code: String, name: String?, priceCents: Long?, category: String?, eventId: String
+    ): Boolean = productExists(code)
+
+    /**
+     * M18: VENTAS confirmó la entrega (PR/CO con ENT=1, D=<id>): el
+     * dinero/producto autorizado ya se entregó. Levanta el bloqueo de
+     * pago de nómina y la reserva de caja de esa autorización.
+     * Idempotente; true si quedó anotado (o ya estaba).
+     */
+    fun confirmDecisionDelivered(event: SyncEvent, employeeId: String, doc: String): Boolean = true
+
+    /**
+     * Suma (delta > 0) o resta (delta < 0) existencias. M5 (auditoría
+     * 2026-12-27): el stock puede quedar negativo; se guarda y se
+     * muestra así, como diferencia por revisar, no se recorta a 0.
      * False si el producto no existe (el evento queda en ERROR).
      */
     fun adjustStock(code: String, delta: Int, eventId: String): Boolean
@@ -107,9 +128,6 @@ interface SeneSyncBackend {
      * solicitud quedó guardada (o ya estaba guardada o decidida).
      */
     fun recordLoan(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?): Boolean
-
-    /** AB: guarda el abono al préstamo D del trabajador. */
-    fun recordLoanPayment(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long): Boolean
 
     /**
      * CO: guarda el consumo como solicitud pendiente de autorizar
@@ -249,7 +267,6 @@ object SeneSyncApplier {
         "AE" -> "Entrada de trabajador"
         "AS" -> "Salida de trabajador"
         "PR" -> "Préstamo"
-        "AB" -> "Abono de préstamo"
         "CO" -> "Consumo"
         "NP" -> "Pago de nómina"
         "TR" -> "Perfil de trabajador"
@@ -288,7 +305,15 @@ object SeneSyncApplier {
                     stock = event.intField("STOCK") ?: 0,
                     eventId = event.id
                 )
-                "MC" -> backend.updateCatalog(
+                // A2: MC trae NOM/PRC/CAT. ensureProduct primero: si
+                // SeneAdmin no conoce el código, crea la ficha con su
+                // nombre (antes quedaba el código como nombre); si ya
+                // existe, no pisa su nombre real. Después MC aplica
+                // precio/categoría como siempre.
+                "MC" -> backend.ensureProduct(
+                    event.field("P")!!, event.field("NOM"),
+                    event.money("PRC"), event.field("CAT"), event.id
+                ) && backend.updateCatalog(
                     code = event.field("P")!!,
                     priceCents = event.money("PRC"),
                     category = event.field("CAT"),
@@ -311,11 +336,13 @@ object SeneSyncApplier {
                     event, event.field("EMP")!!, SeneSyncProtocol.dayOf(event.tsMillis),
                     event.field("H")!!, event.field("TUR"), event.field("MOT")
                 )
-                "PR" -> applyLoan(event, backend)
-                "AB" -> backend.recordLoanPayment(
-                    event, event.field("EMP")!!, event.field("D"), event.money("IMP") ?: 0L
-                )
-                "CO" -> applyConsumption(event, backend)
+                // M18: ENT=1 = VENTAS ya entregó lo autorizado (D).
+                "PR", "CO" -> if (event.field("ENT")?.trim() == "1") {
+                    backend.confirmDecisionDelivered(
+                        event, event.field("EMP")!!, event.field("D")!!
+                    )
+                } else if (event.type == "PR") applyLoan(event, backend)
+                else applyConsumption(event, backend)
                 "NP" -> backend.recordPayrollPayment(
                     event, event.field("EMP")!!, event.field("PER")!!, event.money("NET") ?: 0L
                 )
@@ -342,9 +369,12 @@ object SeneSyncApplier {
 
     /**
      * V: registra la venta y baja existencias según P. No se emite además
-     * un IS por la venta (sería doble). Si algún producto no existe en el
-     * inventario local, el evento entero queda en ERROR: no se guarda la
-     * venta a medias.
+     * un IS por la venta (sería doble). A1: la venta libre viaja como
+     * SENELIBRE:<n> en P con LIB1..LIBn nombre~centavos (formato de
+     * VENTAS), o legado LIB/LIBNOM/LIBQ o línea LIBRE:q; nunca baja
+     * stock ni se crea como producto y su monto ya va en TOT.
+     * A2: un producto que SeneAdmin no conoce ya no deja el evento
+     * en ERROR: se crea su ficha (DET o provisional) y la venta se guarda.
      *
      * COR=1 (M20/M30, auditoría 2026-12-07): es una corrección de venta
      * (mismo D del ticket, cantidades y total negativos), no una venta
@@ -357,14 +387,35 @@ object SeneSyncApplier {
      * evento tras 10 intentos en error terminal (caso del M16).
      */
     private fun applySale(event: SyncEvent, backend: SeneSyncBackend): Boolean {
-        val items = event.products() ?: return false
         val total = event.money("TOT") ?: return false
         val isCorrection = event.field("COR")?.trim() == "1"
-        if (!isCorrection && items.any { !backend.productExists(it.first) }) return false
+        val rawItems = event.products().orEmpty()
+        // A1: línea de venta libre. Formato de VENTAS: SENELIBRE:<n>
+        // en P + LIB1..LIBn nombre~centavos (detalle que guarda
+        // recordSale). Legado: LIB trae su monto (ya incluido en
+        // TOT) y LIBRE:q en P es la misma línea sintética. Sin P y
+        // sin LIB/LIBn (legado) todo el TOT es venta libre: se
+        // registra igual para que el dinero cobrado se vea.
+        val freeCents = event.money("LIB")
+        val hasFreeLine = rawItems.any { event.isFreeSaleCode(it.first) }
+        val items = rawItems.toMutableList()
+        if (!hasFreeLine && (freeCents != null || event.freeSaleItems().isNotEmpty() ||
+                rawItems.isEmpty())
+        ) {
+            items.add("LIBRE" to (event.intField("LIBQ") ?: 1))
+        }
+        // A2: producto desconocido ya no atora la venta: se crea su
+        // ficha con los datos de DET si viajan, o provisional. En una
+        // corrección, un producto borrado no se resucita: se salta su
+        // stock y el total negativo netea igual (como antes).
+        val catalog = SeneSyncProtocol.parseCatalogDetail(event.field("DET"))
         for ((code, qty) in items) {
-            // En una corrección, un producto borrado ya no tiene
-            // existencia que devolver: se salta solo ese renglón.
+            if (event.isFreeSaleCode(code)) continue
             if (isCorrection && !backend.productExists(code)) continue
+            val data = catalog[code]
+            if (!backend.ensureProduct(code, data?.first, data?.second, data?.third, event.id)) {
+                return false
+            }
             if (!backend.adjustStock(code, -qty, event.id)) return false
         }
         return backend.recordSale(event, items, total)
@@ -373,6 +424,12 @@ object SeneSyncApplier {
     private fun applyStockMove(event: SyncEvent, backend: SeneSyncBackend, sign: Int): Boolean {
         val code = event.field("P") ?: return false
         val qty = event.intField("Q") ?: return false
+        // A2: entrada/salida de producto nuevo: ficha con NOM/PRC/CAT
+        // si viajan, o provisional; nunca se atora por desconocido.
+        if (!backend.ensureProduct(
+                code, event.field("NOM"), event.money("PRC"), event.field("CAT"), event.id
+            )
+        ) return false
         return backend.adjustStock(code, sign * qty, event.id)
     }
 
@@ -395,6 +452,10 @@ object SeneSyncApplier {
     private fun applyDamaged(event: SyncEvent, backend: SeneSyncBackend): Boolean {
         val code = event.field("P") ?: return false
         val qty = event.intField("Q") ?: return false
+        if (!backend.ensureProduct(
+                code, event.field("NOM"), event.money("PRC"), event.field("CAT"), event.id
+            )
+        ) return false
         if (!backend.adjustStock(code, -qty, event.id)) return false
         return backend.recordDamaged(event, code, qty, event.field("M"), event.field("D"))
     }
@@ -440,6 +501,12 @@ object SeneSyncApplier {
         val qty = event.intField("Q") ?: return false
         val amount = event.money("IMP") ?: return false
         val employeeId = event.field("EMP") ?: return false
+        // A2: consumo de producto nuevo: ficha provisional para que al
+        // autorizar se pueda bajar la existencia sin atorarse.
+        if (!backend.ensureProduct(
+                code, event.field("NOM"), event.money("PRC"), event.field("CAT"), event.id
+            )
+        ) return false
         return backend.recordConsumption(
             event, event.field("EMP")!!, event.field("D"), code, qty, amount
         )

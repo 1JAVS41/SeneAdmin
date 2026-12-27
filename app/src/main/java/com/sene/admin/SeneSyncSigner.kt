@@ -22,11 +22,11 @@ import javax.crypto.spec.SecretKeySpec
  *   inválida el servidor responde 401 FIRMA_INVALIDA; sin firma se
  *   acepta (transición).
  *
- * Si no hay código guardado (SENE VENTAS todavía no lo manda en el
- * pase automático), [headersFor] devuelve null y la llamada sale sin
- * firmar, como antes: la sincronización nunca se rompe por falta de
- * código. Tampoco se lanza ninguna excepción: cualquier fallo al
- * firmar deja la llamada sin firmar.
+ * El código normalmente llega en el pase automático de SENE VENTAS y
+ * queda guardado (QrReceiveActivity). Si no hay código guardado o
+ * firmar falla, [headersFor] devuelve null y la llamada sale sin
+ * firmar (transición): la sincronización nunca se rompe por falta de
+ * código. Tampoco se lanza ninguna excepción.
  *
  * M18 (auditoría 2026-12-07): el timestamp de la firma es la hora
  * verificada del servidor ([VerifiedServerTime.trustedNowMillis]:

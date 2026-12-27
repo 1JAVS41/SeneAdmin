@@ -370,7 +370,7 @@ class AttendanceCoreTest {
             override fun recordDamaged(event: SyncEvent, code: String, qty: Int, motive: String?, doc: String?) = true
             override fun recordCashOpen(event: SyncEvent, shift: String, initialCents: Long) = true
             override fun recordCashClose(event: SyncEvent, shift: String, expectedCents: Long, countedCents: Long?) = true
-            override fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?): Boolean {
+            override fun recordAttendanceIn(event: SyncEvent, employeeId: String, date: String, hour: String, shift: String?, lateMinutes: Int): Boolean {
                 days[employeeId + "|" + date] = AttendanceCore.applySyncIn(
                     days[employeeId + "|" + date], employeeId, date,
                     AttendanceCore.tsOf(date, hour), shift ?: "", event.id, schedule)
@@ -383,12 +383,11 @@ class AttendanceCoreTest {
                 return true
             }
             override fun recordLoan(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long, motive: String?) = true
-            override fun recordLoanPayment(event: SyncEvent, employeeId: String, doc: String?, amountCents: Long) = true
             override fun recordConsumption(event: SyncEvent, employeeId: String, doc: String?, code: String, qty: Int, amountCents: Long) = true
             override fun recordPayrollPayment(event: SyncEvent, employeeId: String, period: String, netCents: Long) = true
             // El backend falso no usaba TR; sin este método el archivo no compila
             // (ya estaba roto antes, sin CI nadie lo notó; se agrega al añadir pruebas).
-            override fun recordWorkerProfile(event: SyncEvent, employeeId: String, name: String, phone: String?, salaryCents: Long, payDay: String, workDays: String, hours: Int, createdAt: String, position: String?) = true
+            override fun recordWorkerProfile(event: SyncEvent, employeeId: String, name: String, phone: String?, salaryCents: Long, payDay: String, workDays: String, hours: Int, createdAt: String, position: String?, active: Boolean?) = true
         }
         val applied = object : SeneSyncAppliedIds {
             private val ids = mutableSetOf<String>()

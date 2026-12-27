@@ -24,7 +24,6 @@ class SeneSyncApplierTest {
         val providerPayments = mutableListOf<SyncEvent>()
         val attendance = mutableListOf<JSONObjectRecord>()
         val loans = mutableListOf<SyncEvent>()
-        val loanPayments = mutableListOf<SyncEvent>()
         val consumptions = mutableListOf<SyncEvent>()
         val payrollPayments = mutableListOf<SyncEvent>()
         val profiles = mutableListOf<SyncEvent>()
@@ -40,6 +39,24 @@ class SeneSyncApplierTest {
         )
 
         override fun productExists(code: String) = code in stock
+
+        val ensured = mutableListOf<String>()
+        val deliveredDocs = mutableListOf<String>()
+        override fun ensureProduct(
+            code: String, name: String?, priceCents: Long?, category: String?, eventId: String
+        ): Boolean {
+            ensured.add(code)
+            stock.putIfAbsent(code, 0)
+            if (priceCents != null && priceCents > 0L) prices[code] = priceCents
+            return true
+        }
+
+        override fun confirmDecisionDelivered(
+            event: SyncEvent, employeeId: String, doc: String
+        ): Boolean {
+            deliveredDocs.add(doc)
+            return true
+        }
 
         override fun adjustStock(code: String, delta: Int, eventId: String): Boolean {
             val mark = "$eventId|$code"
@@ -140,14 +157,6 @@ class SeneSyncApplierTest {
             if (event.id in payrollMoves) return true
             loans.add(event)
             payrollMoves.add(event.id)
-            return true
-        }
-
-        override fun recordLoanPayment(
-            event: SyncEvent, employeeId: String, doc: String?, amountCents: Long
-        ): Boolean {
-            if (loanPayments.any { it.id == event.id }) return true
-            loanPayments.add(event)
             return true
         }
 

@@ -18,7 +18,7 @@ import org.json.JSONObject
  *   de nómina NO (la F-18 las usa de cruce exacto y una solicitud del
  *   servidor puede seguir pendiente semanas).
  * - Los registros [EC] que aún no tienen pantalla propia en SeneAdmin:
- *   ventas, dañados, caja, abonos de préstamo y pagos de nómina.
+ *   ventas, dañados, caja y pagos de nómina.
  *   Las asistencias ya no son provisionales: viven en attendance_days
  *   (AttendanceStore, el almacén real del módulo de asistencias); el log
  *   de asistencias solo conserva el rastro crudo para la migración única.
@@ -59,15 +59,20 @@ object SeneSyncStore {
     /** Muestras de saldo de caja (CAJ) por fecha, para la vista de caja por fecha. */
     const val LOG_CASH_BALANCE = "log_cash_balance"
     const val LOG_ATTENDANCE = "log_attendance"
-    const val LOG_LOAN_PAYMENTS = "log_loan_payments"
     const val LOG_PAYROLL_PAYMENTS = "log_payroll_payments"
     /** Hechos de catálogo (SI/MC): nombre, precio y categoría por producto. */
     const val LOG_CATALOG = "log_catalog"
 
     private const val KEEP_IDS = 1000
-    private const val KEEP_LOG = 500
+    /**
+     * M9 (auditoría 2026-12-27): tope de historiales ampliado de 500 a
+     * 5000 (un día con más de 500 ventas dejaba el tablero incompleto).
+     * Sigue acotado para no crecer sin límite en el teléfono; si se
+     * alcanza, appendLog anota el truncado y la pantalla avisa.
+     */
+    const val KEEP_LOG = 5000
     /** Tope de las muestras de saldo de caja (una por evento con CAJ). */
-    private const val KEEP_CASH_SAMPLES = 2000
+    const val KEEP_CASH_SAMPLES = 5000
     /** Tope de la bandeja de salida del camino inverso (paquetes a SENE VENTAS). */
     private const val KEEP_OUTBOX = 50
     private const val KEY_ADMIN_OUTBOX = "admin_outbox_packages"
@@ -154,17 +159,18 @@ object SeneSyncStore {
         return writeList(c, KEY_PAYROLL_MOVES, moves - eventId)
     }
 
-    // ---- Entrega de decisiones a VENTAS (A7/M22) ----
+    // ---- Entrega de decisiones a VENTAS (A7/M18) ----
     //
-    // Una decisión APROBADA/RECHAZADA no está confirmada cuando se
-    // encola: solo cuando su paquete sube al servidor. Mientras el
-    // paquete siga en la bandeja, VENTAS no la recibió: no se puede
-    // pagar una nómina con ese descuento (M22) y una decisión
-    // aprobada sin paquete en la bandeja se puede re-encolar (A7).
+    // M18: una autorización no está entregada cuando se encola ni
+    // cuando su paquete sube al servidor: solo cuando VENTAS
+    // confirma la entrega (PR/CO con ENT=1). Hasta entonces la marca
+    // de abajo bloquea pagar esa nómina y reserva la caja (M21). La
+    // clave guardada conserva su nombre histórico. Una decisión sin
+    // paquete en la bandeja y sin subir se puede re-encolar (A7).
     private const val KEY_DECISIONS_AWAITING_UPLOAD = "decision_ids_awaiting_upload"
     private const val KEY_DECISION_PACKAGE_REQUESTS = "decision_package_requests"
 
-    /** Solicitudes cuya decisión está encolada pero sin subir todavía. */
+    /** Solicitudes autorizadas/rechazadas sin entrega confirmada por VENTAS. */
     @Synchronized fun decisionsAwaitingUpload(c: Context): Set<String> =
         readList(c, KEY_DECISIONS_AWAITING_UPLOAD).toSet()
 
@@ -290,11 +296,26 @@ object SeneSyncStore {
             val kept = JSONArray()
             val start = maxOf(0, arr.length() - KEEP_LOG)
             for (i in start until arr.length()) kept.put(arr.get(i))
-            prefs(c).edit().putString(logKey, kept.toString()).commit()
+            val editor = prefs(c).edit().putString(logKey, kept.toString())
+            // M9: si el tope recortó registros viejos, queda anotado
+            // (cuántos) para avisar en pantalla en vez de perderlos
+            // en silencio.
+            if (start > 0) {
+                editor.putInt(logKey + "_dropped", logDroppedCount(c, logKey) + start)
+            }
+            editor.commit()
         } catch (_: Exception) {
             false
         }
     }
+
+    /** M9: registros viejos recortados por el tope en este log (0 = ninguno). */
+    fun logDroppedCount(c: Context, logKey: String): Int =
+        prefs(c).getInt(logKey + "_dropped", 0)
+
+    /** M9: ¿este historial ya perdió registros viejos por el tope? */
+    fun logTruncated(c: Context, logKey: String): Boolean =
+        logDroppedCount(c, logKey) > 0
 
     @Synchronized fun readLog(c: Context, logKey: String): JSONArray {
         return try {
@@ -490,6 +511,12 @@ object SeneSyncStore {
         val list = readList(c, LOG_CASH_BALANCE)
         if (key in list) return true
         list.add(key)
+        val dropped = (list.size - KEEP_CASH_SAMPLES).coerceAtLeast(0)
+        if (dropped > 0) {
+            prefs(c).edit()
+                .putInt(LOG_CASH_BALANCE + "_dropped", logDroppedCount(c, LOG_CASH_BALANCE) + dropped)
+                .commit()
+        }
         return writeList(c, LOG_CASH_BALANCE, list.takeLast(KEEP_CASH_SAMPLES))
     }
 

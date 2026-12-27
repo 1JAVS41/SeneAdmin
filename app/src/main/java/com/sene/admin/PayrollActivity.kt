@@ -362,6 +362,8 @@ class PayrollActivity : Activity() {
                                                     Toast.makeText(this@PayrollActivity,msg,Toast.LENGTH_LONG).show()
                                                 }
                                             }
+                                            OwnerPayrollStore.LocalRequestDecision.LICENSE_READ_ONLY ->
+                                                Toast.makeText(this@PayrollActivity,LicenseGate.READ_ONLY_MESSAGE,Toast.LENGTH_LONG).show()
                                             OwnerPayrollStore.LocalRequestDecision.CANNOT_NOTIFY ->
                                                 Toast.makeText(this@PayrollActivity,"No se puede autorizar todavía: esta solicitud no trae el dato para avisar a SENE VENTAS o SeneAdmin no está vinculado. Queda pendiente.",Toast.LENGTH_LONG).show()
                                             OwnerPayrollStore.LocalRequestDecision.INVENTORY_FAILED ->
@@ -428,6 +430,8 @@ class PayrollActivity : Activity() {
                                                     Toast.makeText(this@PayrollActivity,msg,Toast.LENGTH_LONG).show()
                                                 }
                                             }
+                                            OwnerPayrollStore.LocalRequestDecision.LICENSE_READ_ONLY ->
+                                                Toast.makeText(this@PayrollActivity,LicenseGate.READ_ONLY_MESSAGE,Toast.LENGTH_LONG).show()
                                             OwnerPayrollStore.LocalRequestDecision.CANNOT_NOTIFY ->
                                                 Toast.makeText(this@PayrollActivity,"No se puede rechazar todavía: esta solicitud no trae el dato para avisar a SENE VENTAS o SeneAdmin no está vinculado. Queda pendiente.",Toast.LENGTH_LONG).show()
                                             else ->
@@ -1062,6 +1066,7 @@ class PayrollActivity : Activity() {
                     AlertDialog.Builder(this).setTitle("NO SE PUEDE PAGAR TODAVÍA")
                         .setMessage("Hay una autorización (préstamo o consumo) de esta semana que SENE VENTAS todavía no recibió. Si pagas ahora, se le descontaría al trabajador un dinero que nunca recibió. Espera a que llegue el aviso a SENE VENTAS e inténtalo de nuevo.")
                         .setPositiveButton("ENTENDIDO",null).show();return@setPositiveButton}
+                if(LicenseGate.isReadOnly(this)){Toast.makeText(this,LicenseGate.READ_ONLY_MESSAGE,Toast.LENGTH_LONG).show();return@setPositiveButton}
                 if(!OwnerPayrollStore.markPaid(this,toPay.id,toPay.netCents)){Toast.makeText(this,"No se pudo marcar como pagada",Toast.LENGTH_LONG).show();return@setPositiveButton}
                 // M14: se avisa el pago a SENE VENTAS para que limpie
                 // su pendiente de esa semana. Si no se puede encolar

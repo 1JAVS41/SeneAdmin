@@ -2,6 +2,9 @@ package com.sene.admin
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import java.util.Calendar
+import java.util.TimeZone
 import org.junit.Test
 
 /**
@@ -90,5 +93,48 @@ class SeneNotifierTest {
         assertNull(SeneNotifier.notificationText("CA", null, null))
         assertNull(SeneNotifier.notificationText("AS", "Mónica", null))
         assertNull(SeneNotifier.notificationText("TR", "Mónica", null))
+    }
+
+    // B21 (auditoría 2026-12-27): hora del evento, texto público y
+    // límite de la tarjeta. Todo puro, sin Android.
+
+    @Test
+    fun eventTimeIsAppendedWhenKnown() {
+        assertEquals(
+            "Nueva solicitud de préstamo: Mónica pide \$500.00. Toca para autorizar. Evento: 27 dic, 9:05 a. m.",
+            SeneNotifier.notificationText("PR", "Mónica", "\$500.00", null, null, "27 dic, 9:05 a. m.")
+        )
+    }
+
+    @Test
+    fun eventTimeFormatWithFixedZone() {
+        val tz = TimeZone.getTimeZone("America/Mexico_City")
+        val cal = Calendar.getInstance(tz).apply {
+            set(2026, Calendar.DECEMBER, 27, 9, 5, 0)
+            set(Calendar.MILLISECOND, 0)
+        }
+        val text = SeneNotifier.formatEventTime(cal.timeInMillis, tz)
+        assertTrue(text != null && text.startsWith("27 dic") && text.contains("9:05"))
+        assertNull(SeneNotifier.formatEventTime(0L, tz))
+    }
+
+    @Test
+    fun publicTextHasNoNameOrAmount() {
+        assertEquals("Nueva solicitud pendiente. Toca para revisar.", SeneNotifier.publicNotificationText("PR"))
+        assertEquals("Nueva solicitud pendiente. Toca para revisar.", SeneNotifier.publicNotificationText("CO"))
+        assertEquals("Turno cerrado.", SeneNotifier.publicNotificationText("CC"))
+        assertEquals("Inicio de turno registrado.", SeneNotifier.publicNotificationText("AE"))
+        assertNull(SeneNotifier.publicNotificationText("V"))
+    }
+
+    @Test
+    fun visiblePendingNoticesKeepsMostRecentTen() {
+        val list = (1..15).map { SeneNotifier.PendingNotice("id$it", "PR", "aviso $it", it.toLong()) }
+        val visible = SeneNotifier.visiblePendingNotices(list)
+        assertEquals(10, visible.size)
+        assertEquals("id6", visible.first().id)
+        assertEquals("id15", visible.last().id)
+        assertEquals(3, SeneNotifier.visiblePendingNotices(list, 3).size)
+        assertTrue(SeneNotifier.visiblePendingNotices(emptyList()).isEmpty())
     }
 }

@@ -12,7 +12,13 @@ import java.util.UUID
 object OwnerPayrollStore {
     data class Profile(val id:String,val name:String,val phone:String,val weeklySalaryCents:Long,val payDay:String,val workDays:String,val hours:Int,val createdAt:String="",val firstShiftAt:String="",val puesto:String="",val active:Boolean=true)
     data class Entry(val id:String,val profileId:String,val type:String,val date:String,val description:String,val amountCents:Long,val payrollId:String)
-    data class Payroll(val id:String,val profileId:String,val period:String,val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,val loanCents:Long,val consumptionCents:Long,val netCents:Long,val status:String,val createdAt:String,val paidAt:String,val deliveredCents:Long)
+    data class Payroll(val id:String,val profileId:String,val period:String,val grossCents:Long,val absenceCents:Long,val earlyExitCents:Long,val loanCents:Long,val consumptionCents:Long,val netCents:Long,val status:String,val createdAt:String,val paidAt:String,val deliveredCents:Long,
+        // A7: foto de la configuración con la que se calculó la semana
+        // (sueldo/días/horas/día de pago). Al cerrar la semana queda
+        // fija: cambiar el sueldo hoy ya no cambia una semana cerrada
+        // sin pagar. 0/"" en nóminas viejas sin foto.
+        val snapshotSalaryCents:Long=0L,val snapshotWorkDays:String="",val snapshotHours:Int=0,
+        val snapshotPayDay:String="",val snapshotAt:String="")
     /**
      * Milisegundos trabajados de un turno. Solo un turno cerrado CON entrada
      * suma horas: una salida sin entrada (startedAt=0, la salida de un turno
@@ -644,7 +650,9 @@ object OwnerPayrollStore {
          * un consumo: no se crea el descuento y la solicitud sigue
          * pendiente.
          */
-        INVENTORY_FAILED
+        INVENTORY_FAILED,
+        /** M8: licencia no vigente confirmada: solo lectura, sigue pendiente. */
+        LICENSE_READ_ONLY
     }
 
     /**
@@ -773,17 +781,20 @@ object OwnerPayrollStore {
         }
         val updated=old.copy(status="PENDING",decidedBy="",decidedAt=0L,rejectionReason="")
         a.put(index,requestJson(updated))
-        return saveArray(c,REQUESTS,a)
+        if(!saveArray(c,REQUESTS,a))return false
+        // Ya no hay autorización vigente: sin bloqueo ni reserva.
+        SeneSyncStore.clearDecisionsAwaitingUpload(c,listOf(old.id))
+        return true
     }
 
     /**
-     * M22: ¿hay una decisión APROBADA de este trabajador y periodo
-     * que SeneAdmin todavía no le entregó a VENTAS? Su paquete con
-     * la decisión sigue en la bandeja de salida (sin subir al
-     * servidor): VENTAS no la recibió y no entregó el dinero, así
-     * que pagar esa nómina sería descontarle al trabajador un
-     * préstamo que nunca recibió. Solo cubre decisiones tomadas
-     * desde este cambio (antes no se anotaba la entrega).
+     * M18 (auditoría 2026-12-27): ¿hay una decisión APROBADA de este
+     * trabajador y periodo cuya ENTREGA VENTAS todavía no confirma
+     * (PR/CO con ENT=1)? Subir el paquete al servidor ya no levanta
+     * el bloqueo: solo la confirmación de entrega de VENTAS. Pagar
+     * antes sería descontarle al trabajador un préstamo que quizá
+     * nunca recibió. Solo cubre decisiones tomadas desde que se anota
+     * la entrega (antes no se anotaba).
      */
     fun hasUnconfirmedApprovedDecisions(c:Context,profileId:String,period:String):Boolean {
         val awaiting=SeneSyncStore.decisionsAwaitingUpload(c)
@@ -796,6 +807,39 @@ object OwnerPayrollStore {
             val entryDate=entries(c,profileId).firstOrNull{it.id==r.id}?.date ?: r.date
             periodForDate(entryDate,payDay)==period
         }
+    }
+
+    /**
+     * M18: VENTAS confirmó la entrega de una autorización (PR/CO con
+     * ENT=1 y D=<docId>): se levanta el bloqueo de pago de nómina y
+     * la reserva de caja de esa solicitud. Idempotente: confirmar dos
+     * veces o una solicitud desconocida no rompe nada (true).
+     */
+    @Synchronized fun confirmDecisionDelivered(c:Context,profileId:String,docId:String):Boolean {
+        if(docId.isBlank())return false
+        val ids=requests(c).filter{it.docId==docId&&(profileId.isBlank()||it.profileId==profileId)}
+            .map{it.id}
+        if(ids.isEmpty())return true
+        return SeneSyncStore.clearDecisionsAwaitingUpload(c,ids)
+    }
+
+    /**
+     * M21: efectivo ya comprometido por préstamos autorizados cuya
+     * entrega VENTAS aún no confirma. Ese dinero va a salir de la caja
+     * aunque el último saldo CAJ todavía no lo refleje, así que se
+     * reserva: dos préstamos seguidos ya no pasan contra el mismo
+     * saldo. Lógica pura para poder probarla.
+     */
+    fun reservedCashCents(approvedLoanAmountsCents: List<Long>): Long =
+        approvedLoanAmountsCents.filter{it>0L}.sum()
+
+    /** Reserva de caja vigente (todas las autorizaciones sin entregar). */
+    fun cashReservedForApprovedLoans(c:Context,excludeRequestId:String?=null):Long {
+        val awaiting=SeneSyncStore.decisionsAwaitingUpload(c)
+        if(awaiting.isEmpty())return 0L
+        return reservedCashCents(requests(c)
+            .filter{it.status=="APPROVED"&&it.type=="PRESTAMO"&&it.id in awaiting&&it.id!=excludeRequestId}
+            .map{it.amountCents})
     }
 
     /**
@@ -886,6 +930,8 @@ object OwnerPayrollStore {
      * (queueRequestDecision).
      */
     @Synchronized fun decideLocalRequest(c:Context,id:String,approve:Boolean,reason:String=""):LocalRequestDecision {
+        // M8: licencia no vigente confirmada = solo lectura.
+        if(LicenseGate.isReadOnly(c))return LocalRequestDecision.LICENSE_READ_ONLY
         if(id.isBlank())return LocalRequestDecision.NOT_FOUND
         val a=array(c,REQUESTS)
         val index=(0 until a.length()).firstOrNull{a.optJSONObject(it)?.optString("id")==id}?:return LocalRequestDecision.NOT_FOUND
@@ -932,7 +978,10 @@ object OwnerPayrollStore {
             if(old.type=="PRESTAMO") {
                 val cash=lastCashBalance(c)
                 if(cash==null)return LocalRequestDecision.CASH_UNKNOWN
-                if(cash.cents<old.amountCents)return LocalRequestDecision.CASH_SHORT
+                // M21: se resta lo ya comprometido por préstamos
+                // autorizados sin entrega confirmada (reserva de caja).
+                val reserved=cashReservedForApprovedLoans(c,old.id)
+                if(cash.cents-reserved<old.amountCents)return LocalRequestDecision.CASH_SHORT
             }
             // Tope del 50% al autorizar (2026-12-01, movido aquí el
             // 2026-12-02): lo ya tomado son descuentos reales y las
@@ -1130,7 +1179,7 @@ object OwnerPayrollStore {
         val a=array(c,ENTRIES);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);if(o.getString("profileId")!=profileId)null else Entry(o.getString("id"),profileId,o.getString("type"),o.getString("date"),o.optString("description"),o.optLong("amount"),o.optString("payrollId"))}catch(_:Exception){null}}
     }
     fun payrolls(c:Context,profileId:String):List<Payroll>{
-        val a=array(c,PAYROLLS);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);if(o.getString("profileId")!=profileId)null else Payroll(o.getString("id"),profileId,o.getString("period"),o.optLong("gross"),o.optLong("absence"),o.optLong("earlyExit"),o.optLong("loan"),o.optLong("consumption"),o.optLong("net"),o.optString("status"),o.optString("createdAt"),o.optString("paidAt"),o.optLong("delivered"))}catch(_:Exception){null}}
+        val a=array(c,PAYROLLS);return (0 until a.length()).mapNotNull{i->try{val o=a.getJSONObject(i);if(o.getString("profileId")!=profileId)null else Payroll(o.getString("id"),profileId,o.getString("period"),o.optLong("gross"),o.optLong("absence"),o.optLong("earlyExit"),o.optLong("loan"),o.optLong("consumption"),o.optLong("net"),o.optString("status"),o.optString("createdAt"),o.optString("paidAt"),o.optLong("delivered"),o.optLong("snapSalary"),o.optString("snapWorkDays"),o.optInt("snapHours"),o.optString("snapPayDay"),o.optString("snapAt"))}catch(_:Exception){null}}
     }
     /**
      * La nómina pendiente más vieja de un trabajador: la que se le debe.
@@ -1574,9 +1623,10 @@ object OwnerPayrollStore {
     }
 
     /**
-     * A2 (auditoría 2026-12-06): reconstruye las nóminas pendientes
-     * de las semanas cerradas, hasta 8 semanas atrás, igual que
-     * VENTAS. Sin esto, si el dueño abre Nómina por primera vez el
+     * A2 (auditoría 2026-12-06) + A6 (2026-12-27): reconstruye las
+     * nóminas pendientes de las semanas cerradas sin límite de 8
+     * semanas (toda semana con evidencia). Sin esto, si el dueño abre
+     * Nómina por primera vez el
      * domingo, la semana cerrada (por ejemplo periodo 2026-12-05,
      * $1,883.35) no existe nunca y sus préstamos/consumos aprobados
      * no se descuentan en ninguna nómina. Las semanas ya pagadas no
@@ -1587,13 +1637,45 @@ object OwnerPayrollStore {
         val today=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
         val currentWeek=periodForDate(today,payDayNumber(p.payDay))
         if(currentWeek.isBlank())return emptyList()
-        val out=mutableListOf<Payroll>()
+        // A6 (auditoría 2026-12-27): ya no hay límite de 8 semanas.
+        // Se revisan las últimas 8 como antes y además TODA semana
+        // cerrada con evidencia guardada (movimientos, solicitudes,
+        // asistencia o nómina pendiente ya creada), por vieja que sea:
+        // una pendiente mayor de 8 semanas sigue viéndose y se puede
+        // confirmar. No se inventan semanas sin evidencia.
+        val candidates=sortedSetOf<String>()
         var period=currentWeek
         for(i in 1..8){
             period=shiftDay(period,-7)
             if(period.isBlank())break
-            if(payrolls(c,profileId).any{it.period==period&&it.status=="PAGADA"})continue
-            val computed=try{createOrGetPayrollForPeriod(c,profileId,period,createIfEmpty=false)}catch(_:Exception){null}?:continue
+            candidates.add(period)
+        }
+        val payDay=payDayNumber(p.payDay)
+        fun addEvidenceDate(date:String){
+            val d=isoDate(date)
+            if(d.length!=10)return
+            val per=periodForDate(d,payDay)
+            if(per.isNotBlank()&&per<currentWeek)candidates.add(per)
+        }
+        entries(c,profileId).forEach{addEvidenceDate(it.date)}
+        requests(c,profileId).forEach{addEvidenceDate(it.date)}
+        payrolls(c,profileId).filter{it.status!="PAGADA"}.forEach{
+            if(it.period.isNotBlank()&&it.period<currentWeek)candidates.add(it.period)
+        }
+        try{
+            val worker=JSONObject(prefs(c).getString("attendance_days","{}")?:"{}")
+                .optJSONObject(profileId)
+            if(worker!=null){
+                val keys=worker.keys()
+                while(keys.hasNext())addEvidenceDate(keys.next())
+            }
+        }catch(_:Exception){}
+        val out=mutableListOf<Payroll>()
+        for(candidate in candidates.sortedDescending()){
+            if(payrolls(c,profileId).any{it.period==candidate&&it.status=="PAGADA"})continue
+            val computed=try{createOrGetPayrollForPeriod(c,profileId,candidate,createIfEmpty=false)}catch(_:Exception){null}?:continue
+            // También una semana con bruto $0 y préstamo/consumo
+            // aprobado aparece: hay descuento que liquidar.
             if(computed.grossCents>0L||computed.loanCents>0L||computed.consumptionCents>0L)out.add(computed)
         }
         return out
@@ -1610,7 +1692,16 @@ object OwnerPayrollStore {
      * pero al revés). Sin el dato guardado (días viejos), las
      * vacaciones se pagan y los permisos no, como antes.
      */
+    /** M20: el goce solo acredita hasta hoy (igual que VENTAS), nunca días futuros. */
+    fun paidTimeOffThrough(weekEnd:String,today:String):String =
+        if(today.isNotBlank()&&today<weekEnd)today else weekEnd
+
     private fun paidTimeOffCreditCents(c:Context,p:Profile,weekStart:String,weekEnd:String,configuredDays:Int):Long {
+        // M20: en la semana en curso, un permiso/vacación con goce de
+        // un día futuro todavía no acredita (VENTAS solo cuenta hasta
+        // hoy; el día de hoy sí cuenta completo, como antes).
+        val todayStr=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
+        val through=paidTimeOffThrough(weekEnd,todayStr)
         if(p.weeklySalaryCents<=0L||configuredDays<=0)return 0L
         val dailyCents=absenceDeductionCents(p.weeklySalaryCents,configuredDays,1)
         if(dailyCents<=0L)return 0L
@@ -1621,7 +1712,7 @@ object OwnerPayrollStore {
         val worker=try{JSONObject(prefs(c).getString("attendance_days","{}")?:"{}").optJSONObject(p.id)?:JSONObject()}catch(_:Exception){JSONObject()}
         var days=0
         var day=weekStart
-        while(day.isNotBlank()&&day<=weekEnd){
+        while(day.isNotBlank()&&day<=through){
             val cal=try{Calendar.getInstance().apply{time=SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(day)!!}}catch(_:Exception){break}
             val dayName=when(cal.get(Calendar.DAY_OF_WEEK)){
                 Calendar.MONDAY->"lunes";Calendar.TUESDAY->"martes";Calendar.WEDNESDAY->"miercoles"
@@ -1656,7 +1747,23 @@ object OwnerPayrollStore {
      * pero no se guarda.
      */
     fun createOrGetPayrollForPeriod(c:Context,profileId:String,periodEnd:String,createIfEmpty:Boolean=true):Payroll{
-        val p=profile(c,profileId)?:throw IllegalStateException("Perfil no encontrado")
+        val currentProfile=profile(c,profileId)?:throw IllegalStateException("Perfil no encontrado")
+        // A7: si la semana ya cerró y tiene foto de configuración, se
+        // calcula con ESA foto (sueldo/días/horas/día de pago de
+        // entonces), no con la configuración de hoy. Los datos que
+        // lleguen tarde de esa semana sí se siguen sumando.
+        val todayForSnapshot=SimpleDateFormat("yyyy-MM-dd",Locale.US).format(Date())
+        val existingSnapshot=payrolls(c,profileId).firstOrNull{it.period==periodEnd}
+        val p=if(periodEnd<todayForSnapshot&&existingSnapshot!=null&&
+            existingSnapshot.snapshotSalaryCents>0L&&existingSnapshot.snapshotHours in 1..24&&
+            existingSnapshot.snapshotWorkDays.isNotBlank()&&existingSnapshot.snapshotPayDay.isNotBlank()){
+            currentProfile.copy(
+                weeklySalaryCents=existingSnapshot.snapshotSalaryCents,
+                workDays=existingSnapshot.snapshotWorkDays,
+                hours=existingSnapshot.snapshotHours,
+                payDay=existingSnapshot.snapshotPayDay
+            )
+        }else currentProfile
         require(p.name.isNotBlank()) { "Falta el nombre del trabajador" }
         val phoneDigits = p.phone.filter{it.isDigit()}
         require(phoneDigits.isEmpty() || phoneDigits.length in 10..15) { "Configura el celular del trabajador antes de generar la nómina" }
@@ -1769,8 +1876,15 @@ object OwnerPayrollStore {
         val allowedLoan=netResult.loanCents
         val allowedConsumption=netResult.consumptionCents
         val net=netResult.netCents
+        // A7: la foto se toma de la configuración efectiva de ESTE
+        // cálculo. En semana en curso se refresca en cada cálculo (es
+        // la foto que quedará al cerrar); en semana cerrada con foto,
+        // p ya es la foto, así que se conserva tal cual.
         val payroll=Payroll(payrollId,profileId,week,accruedGross,allowedAbsence,allowedEarlyExit,allowedLoan,allowedConsumption,net,"PENDIENTE",
-            existing?.optString("createdAt")?.takeIf{it.isNotBlank()}?:SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date()),"",0L)
+            existing?.optString("createdAt")?.takeIf{it.isNotBlank()}?:SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date()),"",0L,
+            p.weeklySalaryCents,p.workDays,p.hours,p.payDay,
+            existingSnapshot?.snapshotAt?.takeIf{it.isNotBlank()&&week<todayForSnapshot}
+                ?:SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date()))
         // A2: una semana cerrada sin nada que pagar no crea registro:
         // se calcula pero no se guarda (ni se asocian movimientos).
         // Si ya existe un registro pendiente, sí se actualiza.
@@ -1799,7 +1913,12 @@ object OwnerPayrollStore {
     private fun payrollJson(p:Payroll)=JSONObject().put("id",p.id).put("profileId",p.profileId).put("period",p.period)
         .put("gross",p.grossCents).put("absence",p.absenceCents).put("earlyExit",p.earlyExitCents).put("loan",p.loanCents).put("consumption",p.consumptionCents)
         .put("net",p.netCents).put("status",p.status).put("createdAt",p.createdAt).put("paidAt",p.paidAt).put("delivered",p.deliveredCents)
-    fun markPaid(c:Context,payrollId:String,deliveredCents:Long):Boolean{
+        .put("snapSalary",p.snapshotSalaryCents).put("snapWorkDays",p.snapshotWorkDays)
+        .put("snapHours",p.snapshotHours).put("snapPayDay",p.snapshotPayDay).put("snapAt",p.snapshotAt)
+    fun markPaid(c:Context,payrollId:String,deliveredCents:Long,fromSync:Boolean=false):Boolean{
+        // M8: con licencia no vigente no se paga desde SeneAdmin; un
+        // pago que ya hizo VENTAS y llega por sync sí se anota.
+        if(!fromSync&&LicenseGate.isReadOnly(c))return false
         if(deliveredCents<0)return false
         val a=array(c,PAYROLLS);var found=false
         for(i in 0 until a.length()){val o=a.optJSONObject(i)?:continue;if(o.optString("id")==payrollId){

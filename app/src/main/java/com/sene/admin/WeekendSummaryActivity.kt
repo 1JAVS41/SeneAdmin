@@ -139,13 +139,28 @@ class WeekendSummaryActivity : Activity() {
         } catch (_: Exception) {
             emptyList()
         }
+        // M22: cuentan las nóminas pagadas en VENTAS (NP) y también
+        // las pagadas desde SeneAdmin, sin duplicar trabajador/periodo.
         val payrollPayments = try {
             val log = SeneSyncStore.readLog(this, SeneSyncStore.LOG_PAYROLL_PAYMENTS)
-            (0 until log.length()).mapNotNull { log.optJSONObject(it) }.mapNotNull { row ->
-                val period = row.optString("period")
-                if (period.isBlank()) return@mapNotNull null
-                period to row.optLong("netCents", 0L)
+            val fromVentas = (0 until log.length()).mapNotNull { log.optJSONObject(it) }
+                .mapNotNull { row ->
+                    val period = row.optString("period")
+                    if (period.isBlank()) return@mapNotNull null
+                    Triple(row.optString("employeeId"), period, row.optLong("netCents", 0L))
+                }
+            val fromAdmin = OwnerPayrollStore.profiles(this).flatMap { profile ->
+                OwnerPayrollStore.payrolls(this, profile.id)
+                    .filter { it.status == "PAGADA" }
+                    .map { payroll ->
+                        Triple(
+                            profile.id, payroll.period,
+                            if (payroll.deliveredCents > 0L) payroll.deliveredCents
+                            else payroll.netCents
+                        )
+                    }
             }
+            Weekend.mergePayrollPayments(fromVentas, fromAdmin)
         } catch (_: Exception) {
             emptyList()
         }
@@ -296,11 +311,24 @@ class WeekendSummaryActivity : Activity() {
         // menores sin indicación: se avisa en pantalla.
         val mayBePartial = Weekend.weekMayBePartial(
             targetWeek, data.sales, data.supplierPayments, data.authorized,
-            data.payrollPayments, data.cashSamples, payDay
-        )
+            data.payrollPayments, data.cashSamples, payDay,
+            logCap = SeneSyncStore.KEEP_LOG, cashCap = SeneSyncStore.KEEP_CASH_SAMPLES
+        ) || try {
+            // M9: truncado ya anotado (p. ej. del tope viejo de 500) y
+            // la semana empieza antes del dato guardado más viejo.
+            val truncated = SeneSyncStore.logTruncated(this, SeneSyncStore.LOG_SALES) ||
+                SeneSyncStore.logTruncated(this, SeneSyncStore.LOG_CASH) ||
+                SeneSyncStore.logTruncated(this, SeneSyncStore.LOG_PAYROLL_PAYMENTS)
+            val oldest = listOfNotNull(
+                data.sales.minOfOrNull { Weekend.dayOf(it.first) },
+                data.supplierPayments.minOfOrNull { Weekend.dayOf(it.first) },
+                data.payrollPayments.minOfOrNull { Weekend.shiftDay(it.first, -6) }
+            ).minOrNull()
+            truncated && oldest != null && targetStart < oldest
+        } catch (_: Exception) { false }
         if (mayBePartial) {
             root.addView(TextView(this).apply {
-                text = "Aviso: esta semana puede estar incompleta — solo se guardan los últimos 500 registros de ventas, pagos y nóminas."
+                text = "Aviso: esta semana puede estar incompleta — el historial guardado llegó a su tope y pudo perder registros viejos."
                 textSize = 14f
                 setTextColor(SENE_MUTED); setPadding(0, dp(10), 0, dp(8))
             })

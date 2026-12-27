@@ -94,7 +94,7 @@ class QrReceiveActivity : Activity() {
                 GuardianAutoSyncScheduler.enqueueImmediate(this)
             }
         } catch (e: Exception) {
-            lines.add("No se pudo guardar la configuración de GUARDIÁN: " + (e.message ?: "error"))
+            lines.add("No se pudo guardar la conexión. Inténtalo de nuevo.")
         }
         try {
             // Este intent ya está verificado (solo lo envía SENE VENTAS), así que
@@ -127,7 +127,7 @@ class QrReceiveActivity : Activity() {
             setPadding(0, 0, 0, dp(12))
         })
         if (guardianSaved) {
-            lines.add(0, "✓ Conexión de GUARDIÁN guardada (identificador y token).")
+            lines.add(0, "✓ Conexión guardada.")
         }
         if (keySaved) {
             lines.add(if (keyReplaced)
@@ -138,7 +138,7 @@ class QrReceiveActivity : Activity() {
             lines.add("La clave compartida no se pudo guardar.")
         }
         if (codeSaved) {
-            lines.add("✓ Código de activación guardado para firmar la sincronización.")
+            lines.add("✓ Código de activación guardado.")
         }
         if (guardianSaved && keySaved) {
             lines.add("Ya no tienes que escribir nada a mano.")

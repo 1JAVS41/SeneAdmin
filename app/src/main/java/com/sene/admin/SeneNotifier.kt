@@ -3,6 +3,7 @@ package com.sene.admin
 import android.Manifest
 import android.app.Activity
 import android.app.AlertDialog
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -17,6 +18,10 @@ import androidx.core.content.ContextCompat
 import com.sene.admin.SeneSyncProtocol.SyncEvent
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 
 /**
  * Avisos al dueño (orden del dueño 2026-12-03 19:06 y 19:07 CST):
@@ -59,9 +64,26 @@ import org.json.JSONObject
  */
 object SeneNotifier {
 
-    const val CHANNEL_ID = "sene_avisos"
+    // M24 (auditoría 2026-12-27): IDs nuevos _v2. Android recuerda la
+    // importancia de un canal borrado si se recrea con el mismo ID, así
+    // que borrar y recrear el viejo no subía la importancia en
+    // instalaciones viejas; un ID nuevo sí nace en importancia alta.
+    const val CHANNEL_ID = "sene_avisos_v2"
     /** Canal del aviso de cierre de turno: importancia alta y sonido (M34). */
-    const val CHANNEL_CLOSE_ID = "sene_cierre_turno"
+    const val CHANNEL_CLOSE_ID = "sene_cierre_turno_v2"
+    private const val OLD_CHANNEL_ID = "sene_avisos"
+    private const val OLD_CHANNEL_CLOSE_ID = "sene_cierre_turno"
+
+    /**
+     * M27 (auditoría 2026-12-27): candado único de avisos. Dos push a la
+     * vez no pueden repetir un aviso ni pisarse el número. Es
+     * reentrante: notify/flush llaman a notificationIdFor ya con el
+     * candado tomado. Residual: el Worker de respaldo podría correr el
+     * sync a la vez que un push; el aviso ya no se repite ni se pisa
+     * por este candado, pero cerrar también el sync exigiría tocar
+     * SeneSyncReceiver (fuera de este bloque).
+     */
+    private val lock = Any()
 
     private const val PREFS = "sene_admin_notifier_v1"
     private const val KEY_NOTIFIED_IDS = "notified_event_ids"
@@ -89,11 +111,11 @@ object SeneNotifier {
      * o no se sabe. Si falta un dato, el texto sale en neutro sin ese
      * dato. Null si el tipo no tiene aviso (solo PR, CO, CC, AE).
      */
-    fun notificationText(type: String, workerName: String?, amountText: String?, lateMinutes: Int? = null, expectedAmountText: String? = null): String? {
+    fun notificationText(type: String, workerName: String?, amountText: String?, lateMinutes: Int? = null, expectedAmountText: String? = null, eventTimeText: String? = null): String? {
         val name = workerName?.trim()?.takeIf { it.isNotEmpty() }
         val amount = amountText?.trim()?.takeIf { it.isNotEmpty() }
         val expected = expectedAmountText?.trim()?.takeIf { it.isNotEmpty() }
-        return when (type) {
+        val base = when (type) {
             "PR", "CO" -> {
                 val what = if (type == "PR") "préstamo" else "consumo"
                 when {
@@ -125,14 +147,56 @@ object SeneNotifier {
             }
             else -> null
         }
+        // M28 (auditoría 2026-12-27): hora del evento, para que un aviso
+        // tardío no parezca de ahora. Parámetro opcional al final: las
+        // llamadas y pruebas anteriores no cambian.
+        val eventTime = eventTimeText?.trim()?.takeIf { it.isNotEmpty() }
+        return if (base == null || eventTime == null) base else "$base Evento: $eventTime."
     }
+
+    /**
+     * M28: hora del evento en palabras simples ("27 dic, 9:05 a. m.").
+     * Puro salvo la zona que se le pase; null si no hay hora válida.
+     */
+    fun formatEventTime(tsMillis: Long, timeZone: TimeZone = TimeZone.getDefault()): String? {
+        if (tsMillis <= 0L) return null
+        return try {
+            SimpleDateFormat("d MMM, h:mm a", Locale("es", "MX")).apply {
+                this.timeZone = timeZone
+            }.format(Date(tsMillis))
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * M29 (auditoría 2026-12-27): texto para la pantalla bloqueada, sin
+     * nombre ni cantidad. Puro. Null si el tipo no tiene aviso.
+     */
+    fun publicNotificationText(type: String): String? = when (type) {
+        "PR", "CO" -> "Nueva solicitud pendiente. Toca para revisar."
+        "CC" -> "Turno cerrado."
+        "AE" -> "Inicio de turno registrado."
+        else -> null
+    }
+
+    /**
+     * B19 (auditoría 2026-12-27): avisos que se muestran en la tarjeta
+     * del tablero: máximo [max], los más recientes (la cola guarda los
+     * viejos primero). Puro.
+     */
+    fun visiblePendingNotices(list: List<PendingNotice>, max: Int = 10): List<PendingNotice> =
+        if (max <= 0) emptyList() else list.takeLast(max)
 
     /**
      * Avisa por un evento recién aplicado. True si el aviso se mostró.
      * Se llama solo para eventos nuevos (ver SeneSyncReceiver): si el
      * evento ya se avisó antes, no se repite.
      */
-    fun notifyForEvent(context: Context, event: SyncEvent): Boolean {
+    fun notifyForEvent(context: Context, event: SyncEvent): Boolean =
+        synchronized(lock) { notifyForEventLocked(context, event) }
+
+    private fun notifyForEventLocked(context: Context, event: SyncEvent): Boolean {
         return try {
             val app = context.applicationContext
             if (event.type != "PR" && event.type != "CO" &&
@@ -166,7 +230,7 @@ object SeneNotifier {
             // VENTAS con el horario fijo): solo si llegó tarde. Sin TAR
             // el aviso sale como antes, sin el retardo.
             val lateMinutes = if (event.type == "AE") event.intField("TAR")?.takeIf { it > 0 } else null
-            val text = notificationText(event.type, workerName, amountText, lateMinutes, expectedText) ?: return false
+            val text = notificationText(event.type, workerName, amountText, lateMinutes, expectedText, formatEventTime(event.tsMillis)) ?: return false
             // Android 13 en adelante: sin permiso no se puede avisar.
             // A16: el aviso NO se pierde: queda en la cola de
             // pendientes y se muestra cuando el dueño conceda el
@@ -195,7 +259,7 @@ object SeneNotifier {
     }
 
     private fun buildNotification(app: Context, event: SyncEvent, text: String) =
-        buildNotificationFor(app, event.type, event.id, noticeTarget(event), text)
+        buildNotificationFor(app, event.type, event.id, noticeTarget(event), text, event.tsMillis)
 
     /** Destino al tocar el aviso: día del cierre (CC) o trabajador (AE). */
     private fun noticeTarget(event: SyncEvent): String = when (event.type) {
@@ -204,15 +268,37 @@ object SeneNotifier {
         else -> ""
     }
 
-    private fun buildNotificationFor(app: Context, type: String, eventId: String, target: String, text: String) =
-        NotificationCompat.Builder(app, if (type == "CC") CHANNEL_CLOSE_ID else CHANNEL_ID)
+    private fun buildNotificationFor(
+        app: Context, type: String, eventId: String, target: String, text: String,
+        tsMillis: Long = 0L
+    ): Notification {
+        val channelId = if (type == "CC") CHANNEL_CLOSE_ID else CHANNEL_ID
+        val builder = NotificationCompat.Builder(app, channelId)
             .setSmallIcon(R.drawable.sene_admin_icon_color)
             .setContentTitle("SeneAdmin")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(pendingIntentFor(app, type, eventId, target))
             .setAutoCancel(true)
-            .build()
+            // M29: en pantalla bloqueada solo la versión pública, sin
+            // nombre ni cantidad; el texto completo al desbloquear.
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+        publicNotificationText(type)?.let { publicText ->
+            builder.setPublicVersion(
+                NotificationCompat.Builder(app, channelId)
+                    .setSmallIcon(R.drawable.sene_admin_icon_color)
+                    .setContentTitle("SeneAdmin")
+                    .setContentText(publicText)
+                    .build()
+            )
+        }
+        // M28: la hora que muestra el aviso es la del evento.
+        if (tsMillis > 0L) {
+            builder.setWhen(tsMillis)
+            builder.setShowWhen(true)
+        }
+        return builder.build()
+    }
 
     /** Al tocar el aviso se abre la pantalla de ese aviso. */
     private fun pendingIntent(app: Context, event: SyncEvent): PendingIntent? =
@@ -249,20 +335,18 @@ object SeneNotifier {
         if (Build.VERSION.SDK_INT < 26) return
         val manager = app.getSystemService(Context.NOTIFICATION_SERVICE)
             as? NotificationManager ?: return
-        // L42: el canal general también es de importancia alta (con sonido
-        // y aviso flotante), igual que el de cierre: préstamo, consumo e
-        // inicio no deben pasar desapercibidos. Android no deja subir la
-        // importancia de un canal que ya existe: si se creó con importancia
-        // baja, se borra y se vuelve a crear (igual que VENTAS en M34).
-        val existing = try { manager.getNotificationChannel(CHANNEL_ID) } catch (_: Exception) { null }
-        if (existing == null || existing.importance < NotificationManager.IMPORTANCE_HIGH) {
-            if (existing != null) {
-                try { manager.deleteNotificationChannel(CHANNEL_ID) } catch (_: Exception) { }
-            }
+        // M24: se borran los canales viejos y se crean los _v2 en
+        // importancia alta. Recrear el mismo ID no sube la importancia
+        // en instalaciones viejas (Android la recuerda); el ID nuevo sí.
+        // M29: el canal también queda privado en pantalla bloqueada.
+        try { manager.deleteNotificationChannel(OLD_CHANNEL_ID) } catch (_: Exception) { }
+        try { manager.deleteNotificationChannel(OLD_CHANNEL_CLOSE_ID) } catch (_: Exception) { }
+        if (manager.getNotificationChannel(CHANNEL_ID) == null) {
             val channel = NotificationChannel(
                 CHANNEL_ID, "Avisos de SeneAdmin", NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Avisos de lo más importante: solicitudes, turnos y caja."
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             try { manager.createNotificationChannel(channel) } catch (_: Exception) { }
         }
@@ -273,6 +357,7 @@ object SeneNotifier {
                 CHANNEL_CLOSE_ID, "Cierre de turno", NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Aviso cuando se cierra un turno."
+                lockscreenVisibility = Notification.VISIBILITY_PRIVATE
             }
             try { manager.createNotificationChannel(closeChannel) } catch (_: Exception) { }
         }
@@ -287,7 +372,10 @@ object SeneNotifier {
     private fun notificationIdFor(app: Context, event: SyncEvent): Int =
         notificationIdFor(app, event.id, event.type)
 
-    private fun notificationIdFor(app: Context, eventId: String, type: String): Int {
+    private fun notificationIdFor(app: Context, eventId: String, type: String): Int =
+        synchronized(lock) { notificationIdForLocked(app, eventId, type) }
+
+    private fun notificationIdForLocked(app: Context, eventId: String, type: String): Int {
         if (eventId.isBlank()) return 0
         val base = when (type) {
             "PR" -> 100000
@@ -396,7 +484,25 @@ object SeneNotifier {
      * del día del cierre o la asistencia del trabajador. Es la misma
      * pantalla que se abre al tocar el aviso ya mostrado.
      */
+    /**
+     * B19: quita un aviso de la cola y lo marca como avisado para que
+     * no reaparezca ni se vuelva a mostrar al conceder el permiso.
+     */
+    fun removePendingNotice(context: Context, id: String) {
+        synchronized(lock) {
+            try {
+                val app = context.applicationContext
+                val kept = readPendingNotices(app).filter { it.id != id }
+                writePendingNotices(app, kept)
+                markNotified(app, id)
+            } catch (_: Exception) {
+            }
+        }
+    }
+
     fun openPendingNotice(activity: Activity, notice: PendingNotice) {
+        // B19: al tocarlo sale de la lista, no se queda hasta 200.
+        removePendingNotice(activity, notice.id)
         try {
             val intent = when (notice.type) {
                 "PR", "CO" -> Intent(activity, PayrollActivity::class.java)
@@ -444,7 +550,10 @@ object SeneNotifier {
      * hay permiso. Devuelve cuántos se mostraron. Los que no se
      * pudieron mostrar quedan en la cola.
      */
-    fun flushPendingNotices(context: Context): Int {
+    fun flushPendingNotices(context: Context): Int =
+        synchronized(lock) { flushPendingNoticesLocked(context) }
+
+    private fun flushPendingNoticesLocked(context: Context): Int {
         val app = context.applicationContext
         return try {
             if (Build.VERSION.SDK_INT >= 33 &&
@@ -462,7 +571,7 @@ object SeneNotifier {
                 try {
                     manager.notify(
                         notificationIdFor(app, notice.id, notice.type),
-                        buildNotificationFor(app, notice.type, notice.id, notice.target, notice.text)
+                        buildNotificationFor(app, notice.type, notice.id, notice.target, notice.text, notice.tsMillis)
                     )
                     markNotified(app, notice.id)
                     shown++

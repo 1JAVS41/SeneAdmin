@@ -249,6 +249,32 @@ object AttendanceCore {
 
     fun validHour(hour: String): Boolean = hourToMinutes(hour) >= 0
 
+    /** B15: fecha yyyy-MM-dd real (2026-02-31 no vale). */
+    fun validDate(day: String): Boolean {
+        if (!Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(day.trim())) return false
+        return try {
+            dateFormat("yyyy-MM-dd").parse(day.trim()) != null
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    /**
+     * B14: salida corregida en ms. Si la hora de salida es menor que
+     * la de entrada es turno nocturno: la salida es del día siguiente
+     * (22:00-02:00). Salida igual a entrada no vale (0). Sin salida
+     * (vacío) devuelve 0 = sigue en curso.
+     */
+    fun correctedOutTs(date: String, inHour: String, outHour: String): Long {
+        if (outHour.isBlank()) return 0L
+        val inMin = hourToMinutes(inHour)
+        val outMin = hourToMinutes(outHour)
+        if (inMin < 0 || outMin < 0 || outMin == inMin) return -1L
+        val base = tsOf(date, outHour.trim())
+        if (base <= 0L) return -1L
+        return if (outMin < inMin) base + 24L * 60L * 60L * 1000L else base
+    }
+
     /** Nombre del día de la semana en minúsculas sin acentos (lunes..domingo). */
     fun dayOfWeekName(date: String): String {
         return try {
