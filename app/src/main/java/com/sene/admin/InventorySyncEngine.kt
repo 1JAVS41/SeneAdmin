@@ -36,6 +36,12 @@ object InventorySyncEngine {
         // El primer evento de cada categoría lleva una fotografía completa; los siguientes son deltas compactos.
         if (!fullSnapshot && base == null) return false
         val items = if (fullSnapshot) mutableListOf() else base!!.items.toMutableList()
+        // Foto de producto (2026-12-27): una foto completa del servidor
+        // no debe borrar las fotos ya guardadas si sus renglones no las
+        // traen; se conservan por codigo. Si un renglon trae FOTO/foto
+        // se aplica (valida reemplaza, "-" quita, invalida se ignora).
+        val previousPhotos = (InventoryLocalStore.snapshot(c, category)?.items ?: emptyList())
+            .associate { it.code.lowercase(Locale.ROOT) to it.photoBase64 }
         var acceptedRows = 0
         for (i in 0 until rows.length()) {
             val row = rows.optJSONObject(i) ?: continue
@@ -44,15 +50,23 @@ object InventorySyncEngine {
             if (code.isBlank() || stock < 0) continue
             acceptedRows++
             val index = items.indexOfFirst { it.code.equals(code, true) }
+            val rawFoto = when {
+                row.has("FOTO") -> row.optString("FOTO")
+                row.has("foto") -> row.optString("foto")
+                else -> null
+            }
             if (index >= 0) {
                 val old = items[index]
                 items[index] = old.copy(stock = stock,
                     name = if (row.has("n")) row.optString("n") else old.name,
                     price = if (row.has("a")) row.optLong("a", 0L).toDouble() / 100.0 else old.price,
                     aisle = if (row.has("l")) row.optString("l") else old.aisle,
-                    shelf = if (row.has("h")) row.optString("h") else old.shelf)
+                    shelf = if (row.has("h")) row.optString("h") else old.shelf,
+                    photoBase64 = ProductPhoto.resolve(rawFoto, old.photoBase64))
             } else items.add(SharedInventoryManager.Item(code, row.optString("n"),
-                row.optLong("a", 0L).toDouble() / 100.0, stock, row.optString("l"), row.optString("h")))
+                row.optLong("a", 0L).toDouble() / 100.0, stock, row.optString("l"), row.optString("h"),
+                ProductPhoto.resolve(rawFoto,
+                    previousPhotos[code.lowercase(Locale.ROOT)].orEmpty())))
         }
         // Un snapshot completo vacío también es una fotografía válida del inventario.
         // Los deltas sin filas válidas nunca se confirman.

@@ -258,6 +258,35 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
      * el producto no está, no hace nada y devuelve true (el evento se
      * confirma y no bloquea el paquete). Quitar dos veces deja lo mismo.
      */
+    /**
+     * Foto de producto (2026-12-27): guarda el FOTO ya validado en el
+     * Item local. Invalida/enorme = se ignora y queda la anterior;
+     * FOTO=-/0 la quita; sin producto o sin inventario no hace nada.
+     * Siempre true: la foto nunca atora el sync ni tumba el evento que
+     * la trajo (precio/stock ya se aplicaron). Idempotente: la misma
+     * foto no reescribe la copia ni mete historial nuevo.
+     */
+    override fun applyProductPhoto(code: String, rawFoto: String, eventId: String): Boolean {
+        return try {
+            val base = currentSnapshot() ?: return true
+            val index = findItem(base, code)
+            if (index < 0) return true
+            val old = base.items[index]
+            val nextPhoto = ProductPhoto.resolve(rawFoto, old.photoBase64)
+            if (nextPhoto == old.photoBase64) return true
+            val items = base.items.toMutableList()
+            items[index] = old.copy(photoBase64 = nextPhoto)
+            saveSnapshot(base.copy(
+                fileName = "SYNC-$eventId",
+                updated = SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
+                items = items
+            ))
+            true
+        } catch (_: Exception) {
+            true
+        }
+    }
+
     override fun deleteProduct(code: String, eventId: String): Boolean {
         val base = try { currentSnapshot() } catch (_: Exception) { null } ?: return true
         val index = findItem(base, code)

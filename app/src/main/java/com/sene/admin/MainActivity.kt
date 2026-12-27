@@ -7,8 +7,14 @@ import androidx.biometric.BiometricPrompt
 import androidx.core.content.ContextCompat
 import android.app.AlertDialog
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Matrix
 import android.graphics.Typeface
+import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.util.Base64
 import android.text.InputType
 import android.view.ViewGroup
 import android.widget.EditText
@@ -18,6 +24,7 @@ import android.widget.ProgressBar
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
+import java.io.ByteArrayOutputStream
 import java.util.Locale
 
 internal const val GREEN_MAIN=0xFF00A651.toInt()
@@ -45,6 +52,14 @@ class MainActivity : AppCompatActivity() {
     private val notificationPermissionLauncher =
         registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
             try { SeneNotifier.onPermissionResult(this, granted) } catch (_: Exception) { }
+        }
+    // Foto de producto (2026-12-27): elegir de la galeria sin pedir
+    // permiso de almacenamiento (selector del sistema, sin manifest).
+    private var pendingPhotoCode = ""
+    private var pendingPhotoCategory = ""
+    private val productPhotoLauncher =
+        registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+            if (uri != null) savePickedProductPhoto(uri)
         }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -1491,6 +1506,8 @@ class MainActivity : AppCompatActivity() {
         addLabel(content, "ÚLTIMA ACTUALIZACIÓN", snapshot.updated, SENE_TINT)
         addLabel(content, "PRODUCTOS REGISTRADOS", snapshot.items.size.toString(), SENE_TINT)
         addLabel(content, "EXISTENCIAS TOTALES", snapshot.items.sumOf { it.stock.coerceAtLeast(0).toLong() }.toString(), 0xFFA5D6A7.toInt())
+        // El reporte no trae fotos: se cruzan una sola vez con la copia local.
+        val localPhotos = localPhotosByCode()
         snapshot.items.sortedBy { it.name.lowercase(Locale.ROOT) }.forEach { item ->
             val card = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
@@ -1501,6 +1518,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             addLabel(card, "PRODUCTO", item.name, 0xFFFFE082.toInt())
+            addProductPhoto(card, item, localPhotos[item.code.lowercase(Locale.ROOT)].orEmpty())
             addLabel(card, "CÓDIGO", item.code)
             val category = categoryFor(item.code)
             if (category.isNotBlank()) addLabel(card, "CATEGORÍA", category)
@@ -1595,6 +1613,184 @@ class MainActivity : AppCompatActivity() {
         info("CLAVE NO NECESARIA", "La vinculación y los datos nuevos se protegen automáticamente. Los reportes históricos cifrados con el formato anterior no se importan desde este flujo.")
     }
 
+
+    // ---- Foto de producto (2026-12-27) ----
+    // Se muestra solo si existe y decodifica; sin foto la tarjeta queda
+    // como siempre. La foto puede venir de VENTAS (campo FOTO) o elegirse
+    // aqui mismo: queda guardada solo en este telefono (copia local
+    // cifrada) y una foto nueva de VENTAS la reemplaza.
+
+    /** Fotos guardadas en local por codigo, leidas una sola vez por lista. */
+    private fun localPhotosByCode(): Map<String, String> {
+        return try {
+            listOfNotNull(
+                InventoryLocalStore.snapshot(this, "INVENTARIO_MAESTRO"),
+                InventoryLocalStore.snapshot(this, "INVENTARIO_SENE")
+            ).flatMap { it.items }
+                .associate { it.code.lowercase(Locale.ROOT) to it.photoBase64 }
+        } catch (_: Exception) { emptyMap() }
+    }
+
+    private fun addProductPhoto(
+        parent: LinearLayout, item: SharedInventoryManager.Item, fallbackPhoto: String = ""
+    ) {
+        val photo = ProductPhoto.normalize(item.photoBase64)
+            ?: ProductPhoto.normalize(fallbackPhoto) ?: return
+        val bitmap = decodeProductPhoto(photo) ?: return
+        val height = (180 * resources.displayMetrics.density).toInt()
+        parent.addView(ImageView(this).apply {
+            setImageBitmap(bitmap)
+            scaleType = ImageView.ScaleType.FIT_CENTER
+            adjustViewBounds = true
+            contentDescription = "Foto de " + item.name
+            setBackgroundColor(SENE_TINT)
+            setPadding(6, 6, 6, 6)
+        }, LinearLayout.LayoutParams(-1, height).apply { bottomMargin = 8 })
+    }
+
+    /** Decodifica con muestreo: una foto chica en KB pero gigante en pixeles no tumba la pantalla. */
+    private fun decodeProductPhoto(base64: String): Bitmap? {
+        return try {
+            val bytes = Base64.decode(base64, Base64.NO_WRAP)
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
+        } catch (_: Exception) { null }
+    }
+
+    private fun showProductPhotoOptions(item: SharedInventoryManager.Item, category: String) {
+        if (LicenseGate.isReadOnly(this)) {
+            Toast.makeText(this, LicenseGate.READ_ONLY_MESSAGE, Toast.LENGTH_LONG).show()
+            return
+        }
+        val hasPhoto = ProductPhoto.normalize(item.photoBase64) != null
+        val options = if (hasPhoto) {
+            arrayOf("Cambiar foto desde la galeria", "Quitar foto")
+        } else {
+            arrayOf("Elegir foto desde la galeria")
+        }
+        AlertDialog.Builder(this).setTitle(item.name)
+            .setItems(options) { _, which ->
+                if (which == 0) {
+                    pendingPhotoCode = item.code
+                    pendingPhotoCategory = category
+                    try {
+                        productPhotoLauncher.launch("image/*")
+                    } catch (_: Exception) {
+                        Toast.makeText(this, "No se pudo abrir la galeria.", Toast.LENGTH_LONG).show()
+                    }
+                } else if (saveProductPhotoLocal(category, item.code, "")) {
+                    Toast.makeText(this, "Foto quitada.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this, "No se pudo quitar la foto.", Toast.LENGTH_LONG).show()
+                }
+            }
+            .setNegativeButton("CANCELAR", null).show()
+    }
+
+    /** Guarda (o quita, con "") la foto en la copia local de esa categoria. */
+    private fun saveProductPhotoLocal(category: String, code: String, photoBase64: String): Boolean {
+        return try {
+            val base = InventoryLocalStore.snapshot(this, category) ?: return false
+            val index = base.items.indexOfFirst { it.code.equals(code, true) }
+            if (index < 0) return false
+            val items = base.items.toMutableList()
+            items[index] = items[index].copy(photoBase64 = photoBase64)
+            InventoryLocalStore.save(this, base.copy(
+                fileName = "FOTO-LOCAL-" + System.currentTimeMillis(),
+                updated = SeneSyncProtocol.dateTimeOf(System.currentTimeMillis()),
+                items = items
+            ))
+        } catch (_: Exception) { false }
+    }
+
+    private fun savePickedProductPhoto(uri: Uri) {
+        val code = pendingPhotoCode
+        val category = pendingPhotoCategory
+        pendingPhotoCode = ""
+        pendingPhotoCategory = ""
+        if (code.isBlank() || category.isBlank()) return
+        val bitmap = decodePickedPhoto(uri)
+        if (bitmap == null) {
+            Toast.makeText(this, "No se pudo leer esa imagen.", Toast.LENGTH_LONG).show()
+            return
+        }
+        // Comprimir igual que VENTAS: JPEG chico (<= ~55 KB) para que la
+        // copia local no crezca. Si no cabe, se achica y se reintenta.
+        var current = bitmap
+        var saved = false
+        for (attempt in 0 until 6) {
+            for (quality in intArrayOf(80, 65, 50, 35)) {
+                val out = ByteArrayOutputStream()
+                if (!current.compress(Bitmap.CompressFormat.JPEG, quality, out)) continue
+                val bytes = out.toByteArray()
+                if (bytes.size > 55 * 1024) continue
+                val encoded = ProductPhoto.normalize(
+                    Base64.encodeToString(bytes, Base64.NO_WRAP)) ?: continue
+                saved = saveProductPhotoLocal(category, code, encoded)
+                break
+            }
+            if (saved) break
+            if (current.width <= 160 && current.height <= 160) break
+            current = Bitmap.createScaledBitmap(
+                current,
+                maxOf(1, current.width * 3 / 4),
+                maxOf(1, current.height * 3 / 4),
+                true
+            )
+        }
+        Toast.makeText(
+            this,
+            if (saved) "Foto guardada. Se ve en Inventario."
+            else "No se pudo guardar la foto.",
+            Toast.LENGTH_LONG
+        ).show()
+    }
+
+    /** Lee la imagen elegida muestreada a <=512 px y derecha segun su orientacion. */
+    private fun decodePickedPhoto(uri: Uri): Bitmap? {
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            } ?: return null
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+            var sample = 1
+            while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 512) sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            val bitmap = contentResolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, options)
+            } ?: return null
+            rotatePickedPhoto(uri, bitmap)
+        } catch (_: Exception) { null }
+    }
+
+    private fun rotatePickedPhoto(uri: Uri, bitmap: Bitmap): Bitmap {
+        if (Build.VERSION.SDK_INT < 24) return bitmap
+        return try {
+            val orientation = contentResolver.openInputStream(uri)?.use { stream ->
+                android.media.ExifInterface(stream).getAttributeInt(
+                    android.media.ExifInterface.TAG_ORIENTATION,
+                    android.media.ExifInterface.ORIENTATION_NORMAL
+                )
+            } ?: return bitmap
+            val degrees = when (orientation) {
+                android.media.ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+                android.media.ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+                android.media.ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+                else -> 0f
+            }
+            if (degrees == 0f) bitmap else Bitmap.createBitmap(
+                bitmap, 0, 0, bitmap.width, bitmap.height,
+                Matrix().apply { postRotate(degrees) }, true
+            )
+        } catch (_: Exception) { bitmap }
+    }
+
     private fun showInventory(category: String) {
         val title = if (category == "INVENTARIO_MAESTRO") "INVENTARIO MAESTRO" else "INVENTARIO SENE"
         // Esta pantalla consulta exclusivamente la caché local que SeneAdmin recibió
@@ -1644,6 +1840,7 @@ class MainActivity : AppCompatActivity() {
                 setTextColor(GREEN_DARK)
                 setPadding(0, 0, 0, 7)
             })
+            addProductPhoto(card, item)
             addLabel(card, "Código", item.code)
             val category = categoryFor(item.code)
             if (category.isNotBlank()) addLabel(card, "Categoría", category)
@@ -1652,6 +1849,18 @@ class MainActivity : AppCompatActivity() {
                 if (item.stock > 0) 0xFFDDF4E5.toInt() else 0xFFFFE8E5.toInt())
             if (item.aisle.isNotBlank()) addLabel(card, "Pasillo", item.aisle)
             if (item.shelf.isNotBlank()) addLabel(card, "Estante", item.shelf)
+            if (!LicenseGate.isReadOnly(this)) {
+                card.isClickable = true
+                card.isFocusable = true
+                card.setOnClickListener { showProductPhotoOptions(item, latest.category) }
+                card.addView(TextView(this).apply {
+                    text = if (item.photoBase64.isBlank()) "Toca para ponerle una foto"
+                        else "Toca para cambiar o quitar la foto"
+                    textSize = 12f
+                    setTextColor(SENE_MUTED)
+                    setPadding(4, 2, 4, 4)
+                })
+            }
             val lp = LinearLayout.LayoutParams(-1, -2)
             lp.bottomMargin = 10
             content.addView(card, lp)
