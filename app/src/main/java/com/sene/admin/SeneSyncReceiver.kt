@@ -1,5 +1,7 @@
 package com.sene.admin
 
+import org.json.JSONObject
+
 import android.content.Context
 
 /**
@@ -102,6 +104,9 @@ object SeneSyncReceiver {
         // A7: antes de vaciar, se re-encolan las decisiones aprobadas o
         // rechazadas que no tienen paquete en la bandeja.
         try { retryUnqueuedDecisions(app) } catch (_: Exception) { }
+        // 2026-12-27: correcciones, permisos y NP que no se pudieron
+        // encolar se reintentan en cada ciclo; no se pierden.
+        try { retryPendingReverseEvents(app) } catch (_: Exception) { }
         try { flushAdminOutbox(app) } catch (_: Exception) { }
         // M15 (auditoría 2026-12-07, M26 del lado SeneAdmin): el
         // receptor pedía una sola tanda de 100 y no paginaba: con más
@@ -291,6 +296,7 @@ object SeneSyncReceiver {
             val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
             val pinPair = if (!newPin.isNullOrBlank()) AdminProfileSync.ventasPinSaltAndHash(newPin) else null
             val timeOff = currentTimeOffFields(app, profile.id)
+            val version = SeneSyncStore.nextProfileVersion(app, profile.id)
             val line = AdminProfileSync.profileEventLine(
                 eventId = eventId, tsMillis = now,
                 employeeId = profile.id, name = profile.name, phone = profile.phone,
@@ -302,7 +308,7 @@ object SeneSyncReceiver {
                 pinSalt = pinPair?.first, pinHash = pinPair?.second,
                 vacationPeriods = timeOff.vac, permissionPeriods = timeOff.per,
                 vacationPaidPeriods = timeOff.vacPaid, permissionPaidPeriods = timeOff.perPaid,
-                active = profile.active
+                active = profile.active, version = version
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
@@ -320,15 +326,15 @@ object SeneSyncReceiver {
      * que va con goce de sueldo. Solo periodos vigentes o futuros;
      * "-" si no hay de ese tipo.
      */
-    fun currentTimeOffFields(context: Context, employeeId: String): AdminProfileSync.TimeOffLists {
+    fun currentTimeOffFields(context: Context, employeeId: String, includeDate: String? = null): AdminProfileSync.TimeOffLists {
         val app = context.applicationContext
         return try {
             val days = AttendanceStore.loadDays(app, employeeId)
                 .filter { it.value.exception == AttendanceCore.EXCEPTION_PERMISO ||
                     it.value.exception == AttendanceCore.EXCEPTION_VACACIONES }
             val typeMap = days.mapValues { it.value.exception }
-            val all = AdminProfileSync.timeOffFields(typeMap, AttendanceStore.today())
-            val paid = AdminProfileSync.timeOffPaidFields(days, AttendanceStore.today())
+            val all = AdminProfileSync.timeOffFields(typeMap, AttendanceStore.today(), includeDate)
+            val paid = AdminProfileSync.timeOffPaidFields(days, AttendanceStore.today(), includeDate)
             AdminProfileSync.TimeOffLists(all.first, all.second, paid.first, paid.second)
         } catch (_: Exception) {
             AdminProfileSync.TimeOffLists("-", "-", "-", "-")
@@ -344,25 +350,39 @@ object SeneSyncReceiver {
      * el paquete. No llama al servidor: el envío lo hace
      * [flushAdminOutbox].
      */
-    fun queueTimeOffUpdate(context: Context, employeeId: String): Boolean {
+    fun queueTimeOffUpdate(context: Context, employeeId: String, includeDate: String? = null): Boolean {
         val app = context.applicationContext
-        val installation = installationId(app) ?: return false
         if (employeeId.isBlank()) return false
+        val pendingJson = JSONObject().put("employeeId", employeeId)
+            .put("includeDate", includeDate.orEmpty()).toString()
+        val installation = installationId(app)
+        if (installation == null) {
+            // 2026-12-27: queda pendiente visible y se reintenta.
+            SeneSyncStore.addPendingTimeOffUpdate(app, pendingJson)
+            return false
+        }
         return try {
             val now = System.currentTimeMillis()
             val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
-            val timeOff = currentTimeOffFields(app, employeeId)
+            // includeDate: permiso/goce de día pasado viaja igual.
+            val timeOff = currentTimeOffFields(app, employeeId, includeDate)
+            val version = SeneSyncStore.nextProfileVersion(app, employeeId)
             val line = AdminProfileSync.timeOffEventLine(
                 eventId = eventId, tsMillis = now,
                 employeeId = employeeId,
                 vacationPeriods = timeOff.vac, permissionPeriods = timeOff.per,
-                vacationPaidPeriods = timeOff.vacPaid, permissionPaidPeriods = timeOff.perPaid
+                vacationPaidPeriods = timeOff.vacPaid, permissionPaidPeriods = timeOff.perPaid,
+                version = version
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
-            ) ?: return false
-            SeneSyncStore.enqueueAdminPackage(app, pkg)
+            )
+            val queued = pkg != null && SeneSyncStore.enqueueAdminPackage(app, pkg)
+            if (queued) SeneSyncStore.removePendingTimeOffUpdate(app, pendingJson)
+            else SeneSyncStore.addPendingTimeOffUpdate(app, pendingJson)
+            queued
         } catch (_: Exception) {
+            SeneSyncStore.addPendingTimeOffUpdate(app, pendingJson)
             false
         }
     }
@@ -383,8 +403,16 @@ object SeneSyncReceiver {
         motive: String
     ): Boolean {
         val app = context.applicationContext
-        val installation = installationId(app) ?: return false
         if (employeeId.isBlank() || date.isBlank()) return false
+        val pendingJson = JSONObject().put("employeeId", employeeId).put("date", date)
+            .put("shiftId", shiftId).put("inTs", inTs).put("outTs", outTs)
+            .put("motive", motive).toString()
+        val installation = installationId(app)
+        if (installation == null) {
+            // 2026-12-27: la corrección queda pendiente visible.
+            SeneSyncStore.addPendingShiftCorrection(app, pendingJson)
+            return false
+        }
         return try {
             val now = System.currentTimeMillis()
             val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
@@ -395,9 +423,13 @@ object SeneSyncReceiver {
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
-            ) ?: return false
-            SeneSyncStore.enqueueAdminPackage(app, pkg)
+            )
+            val queued = pkg != null && SeneSyncStore.enqueueAdminPackage(app, pkg)
+            if (queued) SeneSyncStore.removePendingShiftCorrection(app, pendingJson)
+            else SeneSyncStore.addPendingShiftCorrection(app, pendingJson)
+            queued
         } catch (_: Exception) {
+            SeneSyncStore.addPendingShiftCorrection(app, pendingJson)
             false
         }
     }
@@ -420,9 +452,10 @@ object SeneSyncReceiver {
         return try {
             val now = System.currentTimeMillis()
             val eventId = AdminProfileSync.newEventId(now, SeneSyncStore.nextAdminEventSeq(app))
+            val version = SeneSyncStore.nextProfileVersion(app, employeeId)
             val line = AdminProfileSync.timeOffRemovalEventLine(
                 eventId = eventId, tsMillis = now, employeeId = employeeId,
-                date = date, isVacation = isVacation
+                date = date, isVacation = isVacation, version = version
             )
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
@@ -554,10 +587,60 @@ object SeneSyncReceiver {
             val pkg = AdminProfileSync.buildPackage(
                 listOf(line), SeneSyncStore.nextAdminBatch(app), installation
             ) ?: return false
-            SeneSyncStore.enqueueAdminPackage(app, pkg)
+            val queued = SeneSyncStore.enqueueAdminPackage(app, pkg)
+            // NP lleva el NET conciliado; se marca para no re-encolarlo
+            // en cada sync y para reintentarlo si no se pudo encolar.
+            if (queued) SeneSyncStore.markPayrollNpQueued(app, employeeId, period)
+            queued
         } catch (_: Exception) {
             false
         }
+    }
+
+    /**
+     * 2026-12-27: reintenta lo inverso que no se pudo encolar:
+     * correcciones de turno, avisos de permiso/vacación y NP de
+     * nóminas ya pagadas aquí. Cada uno sale de su lista pendiente
+     * solo cuando el paquete quedó en la bandeja.
+     */
+    fun retryPendingReverseEvents(context: Context) {
+        val app = context.applicationContext
+        if (installationId(app) == null) return
+        for (raw in SeneSyncStore.pendingShiftCorrections(app)) {
+            try {
+                val o = JSONObject(raw)
+                queueShiftCorrection(app, o.optString("employeeId"), o.optString("date"),
+                    o.optString("shiftId"), o.optLong("inTs"), o.optLong("outTs"),
+                    o.optString("motive"))
+            } catch (_: Exception) { }
+        }
+        for (raw in SeneSyncStore.pendingTimeOffUpdates(app)) {
+            try {
+                val o = JSONObject(raw)
+                queueTimeOffUpdate(app, o.optString("employeeId"),
+                    o.optString("includeDate").takeIf { it.isNotBlank() })
+            } catch (_: Exception) { }
+        }
+        try {
+            for (profile in OwnerPayrollStore.profiles(app)) {
+                for (payroll in OwnerPayrollStore.payrolls(app, profile.id)) {
+                    if (payroll.status == "PAGADA" &&
+                        !SeneSyncStore.payrollNpQueued(app, profile.id, payroll.period)) {
+                        queuePayrollPayment(app, profile.id, payroll.period,
+                            if (payroll.deliveredCents > 0L) payroll.deliveredCents else payroll.netCents)
+                    }
+                }
+            }
+        } catch (_: Exception) { }
+    }
+
+    /** Cuántos avisos inversos siguen pendientes de encolar. */
+    fun pendingReverseCount(context: Context): Int {
+        val app = context.applicationContext
+        return try {
+            SeneSyncStore.pendingShiftCorrections(app).size +
+                SeneSyncStore.pendingTimeOffUpdates(app).size
+        } catch (_: Exception) { 0 }
     }
 
     /**

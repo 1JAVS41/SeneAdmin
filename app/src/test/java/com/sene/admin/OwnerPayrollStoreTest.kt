@@ -354,12 +354,14 @@ class OwnerPayrollStoreTest {
         // $200.00 de cierre, $300.00 de préstamo y $100.00 de consumo, el
         // tope ($500.00) se come las faltas ($400.00) y $100.00 del cierre;
         // préstamo y consumo quedan en $0 y el neto es $500.00.
+        // 2026-12-27: falta/salida ya van en el bruto; el 50% es
+        // solo préstamo ($300) y consumo ($100), neto $600.
         val net = OwnerPayrollStore.payrollNetCents(100000L, 40000L, 20000L, 30000L, 10000L)
-        assertEquals(40000L, net.absenceCents)
-        assertEquals(10000L, net.earlyExitCents)
-        assertEquals(0L, net.loanCents)
-        assertEquals(0L, net.consumptionCents)
-        assertEquals(50000L, net.netCents)
+        assertEquals(0L, net.absenceCents)
+        assertEquals(0L, net.earlyExitCents)
+        assertEquals(30000L, net.loanCents)
+        assertEquals(10000L, net.consumptionCents)
+        assertEquals(60000L, net.netCents)
     }
 
     @Test
@@ -375,8 +377,8 @@ class OwnerPayrollStoreTest {
         val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
         assertEquals(125001L, absences)
         val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
-        assertEquals(20833L, net.absenceCents)
-        assertEquals(20834L, net.netCents)
+        assertEquals(0L, net.absenceCents)
+        assertEquals(41667L, net.netCents)
     }
 
     @Test
@@ -431,8 +433,8 @@ class OwnerPayrollStoreTest {
         val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
         assertEquals(125001L, absences)
         val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
-        assertEquals(20833L, net.absenceCents)
-        assertEquals(20834L, net.netCents)
+        assertEquals(0L, net.absenceCents)
+        assertEquals(41667L, net.netCents)
     }
 
     @Test
@@ -448,8 +450,8 @@ class OwnerPayrollStoreTest {
         val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 3)
         assertEquals(125001L, absences)
         val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 0L, 0L)
-        assertEquals(20833L, net.absenceCents)
-        assertEquals(20834L, net.netCents)
+        assertEquals(0L, net.absenceCents)
+        assertEquals(41667L, net.netCents)
     }
 
     @Test
@@ -543,11 +545,11 @@ class OwnerPayrollStoreTest {
         val absences = OwnerPayrollStore.absenceDeductionCents(topeWeeklySalaryCents, topeWorkDays, 5)
         assertEquals(208335L, absences)
         val net = OwnerPayrollStore.payrollNetCents(earned, absences, 0L, 50000L, 0L)
-        assertEquals(20833L, net.absenceCents)
-        assertEquals(0L, net.loanCents)
+        assertEquals(0L, net.absenceCents)
+        assertEquals(20833L, net.loanCents)
         assertEquals(20834L, net.netCents)
         // Todo el préstamo quedó fuera del descuento de esta semana.
-        assertEquals(50000L, 50000L - net.loanCents)
+        assertEquals(29167L, 50000L - net.loanCents)
     }
 
     @Test

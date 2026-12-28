@@ -357,7 +357,7 @@ object OwnerPayrollStore {
         val count=reportedCount.coerceAtMost(eligibleDays)
         if(payrolls(c,r.workerId).any{it.period==payrollPeriod&&it.status=="PAGADA"})
             return prefs(c).edit().putString(stampKey,stamp).commit()
-        val amount=absenceDeductionCents(p.weeklySalaryCents,daysPerWeek,count)
+        val amount=0L // 2026-12-27: la falta ya vale $0 en el bruto; sin descuento extra
         val id="attendance-absence-"+r.workerId+"-"+payrollPeriod
         val a=array(c,ENTRIES)
         val index=(0 until a.length()).firstOrNull{a.optJSONObject(it)?.optString("id")==id}
@@ -420,7 +420,7 @@ object OwnerPayrollStore {
         val missingMinutes=earlyExitMissingMinutes(p.hours,dayShifts)
         val days=p.workDays.split(Regex("[,;|]")).map{it.trim()}.filter{it.isNotBlank()}.distinct().size
         if(days<=0)return true
-        val amount=earlyExitDayDeductionCents(p.weeklySalaryCents,days,p.hours,missingMinutes)
+        val amount=0L // 2026-12-27: el día corto ya vale menos en el bruto; sin descuento extra
         val id="early-exit-"+r.workerId+"-"+day
         val entries=array(c,ENTRIES)
         for(i in entries.length()-1 downTo 0){
@@ -834,11 +834,16 @@ object OwnerPayrollStore {
         approvedLoanAmountsCents.filter{it>0L}.sum()
 
     /** Reserva de caja vigente (todas las autorizaciones sin entregar). */
-    fun cashReservedForApprovedLoans(c:Context,excludeRequestId:String?=null):Long {
+    fun cashReservedForApprovedLoans(c:Context,excludeRequestId:String?=null,cashTsMillis:Long=0L):Long {
+        // 2026-12-27: reserva firme entre autorizaciones seguidas.
+        // Cuenta todo préstamo autorizado cuya salida todavía no se
+        // refleja en el saldo CAJ que se está usando: sin ENT
+        // confirmado (awaiting) o autorizado DESPUÉS de ese saldo
+        // (aunque el ENT ya haya llegado, el CAJ viejo no lo resta).
         val awaiting=SeneSyncStore.decisionsAwaitingUpload(c)
-        if(awaiting.isEmpty())return 0L
         return reservedCashCents(requests(c)
-            .filter{it.status=="APPROVED"&&it.type=="PRESTAMO"&&it.id in awaiting&&it.id!=excludeRequestId}
+            .filter{it.status=="APPROVED"&&it.type=="PRESTAMO"&&it.id!=excludeRequestId&&
+                (it.id in awaiting||(cashTsMillis>0L&&it.decidedAt>cashTsMillis))}
             .map{it.amountCents})
     }
 
@@ -980,7 +985,7 @@ object OwnerPayrollStore {
                 if(cash==null)return LocalRequestDecision.CASH_UNKNOWN
                 // M21: se resta lo ya comprometido por préstamos
                 // autorizados sin entrega confirmada (reserva de caja).
-                val reserved=cashReservedForApprovedLoans(c,old.id)
+                val reserved=cashReservedForApprovedLoans(c,old.id,cash.tsMillis)
                 if(cash.cents-reserved<old.amountCents)return LocalRequestDecision.CASH_SHORT
             }
             // Tope del 50% al autorizar (2026-12-01, movido aquí el
@@ -997,6 +1002,12 @@ object OwnerPayrollStore {
             val updated=old.copy(status="APPROVED",decidedBy="Patrón",decidedAt=now)
             a.put(index,requestJson(updated))
             if(!saveArray(c,REQUESTS,a))return LocalRequestDecision.FAILED
+            // 2026-12-27: la reserva de caja y el bloqueo de pago
+            // nacen al autorizar, no al encolar el aviso: dos
+            // autorizaciones seguidas ya no pasan contra el mismo
+            // saldo aunque el aviso aún no se encole. Solo el ENT de
+            // VENTAS (confirmDecisionDelivered) los levanta.
+            SeneSyncStore.markDecisionsAwaitingUpload(c,listOf(old.id))
             return LocalRequestDecision.APPROVED
         }
         // A7: igual que al autorizar, un rechazo que no se puede
@@ -1306,15 +1317,25 @@ object OwnerPayrollStore {
                     if(exception=="PERMISO"||exception=="VACACIONES"){
                         // Día aprobado: no es falta.
                     }else{
+                        // 2026-12-27: atendido si hay turno real o una
+                        // salida huérfana (AS sin AE todavía): la huérfana
+                        // no crea turno ni falta falsa; al llegar el AE
+                        // se reconcilia. El status agregado solo ya no
+                        // manda (un WORKED sin turnos no atendió).
+                        val shifts=record?.let{shiftArray(it)}
+                        val attended=shifts!=null&&(0 until shifts.length()).any{i->
+                            val sh=shifts.optJSONObject(i)
+                            sh!=null&&(sh.optLong("startedAt",0L)>0L||sh.optLong("closedAt",0L)>0L)
+                        }
                         val status=record?.optString("status").orEmpty()
-                        if(status !in setOf("WORKING","WORKED","EARLY_EXIT","ADMIN_CLOSED"))missing++
+                        if(!attended&&status !in setOf("WORKING","ADMIN_CLOSED"))missing++
                     }
                 }
                 cal.add(Calendar.DAY_OF_YEAR,1)
             }
         }
         val daysPerWeek=scheduled.size
-        val amount=if(daysPerWeek>0)absenceDeductionCents(p.weeklySalaryCents,daysPerWeek,missing) else 0L
+        val amount=0L // 2026-12-27: conteo informativo; la falta no se resta otra vez ni ocupa el 50%
         val id="attendance-absence-"+p.id+"-"+periodEnd
         val a=array(c,ENTRIES)
         val index=(0 until a.length()).firstOrNull{a.optJSONObject(it)?.optString("id")==id}
@@ -1377,7 +1398,7 @@ object OwnerPayrollStore {
         if (dailyHours <= 0) return 0L
         if (shifts.any { it.closedAt <= 0L }) return 0L
         if (shifts.none { it.startedAt > 0L }) return 0L
-        val worked = shifts.sumOf { workedMillisOfShift(it.startedAt, it.closedAt) }
+        val worked = unionMillis(shifts.map { it.startedAt to it.closedAt })
         return ((dailyHours * 3600000L - worked).coerceAtLeast(0L)) / 60000L
     }
 
@@ -1408,14 +1429,19 @@ object OwnerPayrollStore {
      * 2026-12-01). Lógica pura, sin teléfono: se prueba sin Context.
      */
     fun payrollNetCents(grossCents: Long, absenceCents: Long, earlyExitCents: Long, loanCents: Long, consumptionCents: Long): PayrollNet {
+        // Decisión del dueño 2026-12-27: falta, retardo y salida
+        // anticipada se cobran UNA sola vez, dentro del bruto por
+        // tiempo realmente trabajado (día faltado $0, día corto vale
+        // menos). No se restan otra vez en el neto ni ocupan el tope
+        // del 50%: ese tope es solo para préstamos y consumos, en ese
+        // orden. Los parámetros absence/earlyExit se conservan por
+        // compatibilidad de firma y se reportan en $0.
         val gross = grossCents.coerceAtLeast(0L)
         var room = gross / 2L
-        val absence = absenceCents.coerceAtLeast(0L).coerceAtMost(room); room -= absence
-        val early = earlyExitCents.coerceAtLeast(0L).coerceAtMost(room); room -= early
         val loan = loanCents.coerceAtLeast(0L).coerceAtMost(room); room -= loan
         val consumption = consumptionCents.coerceAtLeast(0L).coerceAtMost(room)
-        val net = (gross - absence - early - loan - consumption).coerceAtLeast(0L)
-        return PayrollNet(gross, absence, early, loan, consumption, net)
+        val net = (gross - loan - consumption).coerceAtLeast(0L)
+        return PayrollNet(gross, 0L, 0L, loan, consumption, net)
     }
 
     /**
@@ -1443,24 +1469,53 @@ object OwnerPayrollStore {
      * ([createOrGetPayroll], 2026-12-01): el devengado de nómina es este
      * mismo, por minutos realmente trabajados, igual que VENTAS.
      */
+    /** Milisegundos de la unión de intervalos [inicio, fin): los
+     * turnos traslapados no suman dos veces el mismo tiempo. Pura. */
+    fun unionMillis(intervals: List<Pair<Long, Long>>): Long {
+        val valid = intervals.filter { it.first > 0L && it.second > it.first }.sortedBy { it.first }
+        var total = 0L
+        var curStart = 0L
+        var curEnd = 0L
+        for ((start, end) in valid) {
+            if (curEnd == 0L || start > curEnd) {
+                if (curEnd > curStart) total += curEnd - curStart
+                curStart = start; curEnd = end
+            } else if (end > curEnd) {
+                curEnd = end
+            }
+        }
+        if (curEnd > curStart) total += curEnd - curStart
+        return total
+    }
+
     fun earnedSoFarCents(weeklySalaryCents: Long, workDays: Int, dailyHours: Int, profileId: String, shifts: List<WorkedShift>, periodStartMillis: Long, nowMillis: Long): Long {
         if (weeklySalaryCents <= 0L || workDays <= 0 || dailyHours <= 0 || profileId.isBlank()) return 0L
-        val first = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(periodStartMillis))
-        val today = SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(nowMillis))
+        if (nowMillis <= periodStartMillis) return 0L
         val dayMillis = dailyHours * 3600000L
         val weekMillis = workDays.toLong() * dayMillis
-        val byDate = shifts.filter { it.profileId == profileId && it.startedAt > 0L && it.date >= first && it.date <= today }
-            .groupBy { it.date }
+        // Decisión del dueño 2026-12-27:
+        // - Turno olvidado (abierto): acredita hasta el tope de la
+        //   jornada, sin descuento extra.
+        // - Traslapados: se unen los intervalos, no se suma dos veces.
+        // - Medianoche / fin de ciclo: el intervalo se recorta al
+        //   periodo [periodStartMillis, nowMillis]; la parte que cruza
+        //   al ciclo siguiente se acredita en ese ciclo (su llamada
+        //   recorta desde su inicio), no se pierde. Un turno vale como
+        //   máximo una jornada en total entre los dos ciclos.
+        val byDate = mutableMapOf<String, MutableList<Pair<Long, Long>>>()
+        for (r in shifts) {
+            if (r.profileId != profileId || r.startedAt <= 0L) continue
+            val rawEnd = if (r.closedAt > 0L) r.closedAt else nowMillis
+            val cappedEnd = minOf(rawEnd, r.startedAt + dayMillis, nowMillis)
+            val start = maxOf(r.startedAt, periodStartMillis)
+            if (cappedEnd <= start) continue
+            val attribution = if (r.startedAt >= periodStartMillis) r.date
+                else SimpleDateFormat("yyyy-MM-dd", Locale.US).format(Date(periodStartMillis))
+            byDate.getOrPut(attribution) { mutableListOf() }.add(start to cappedEnd)
+        }
         var total = 0L
-        for ((_, records) in byDate) {
-            var millis = 0L
-            for (r in records) {
-                // El cierre nunca acredita más allá de ahora: una hora
-                // de cierre futura (reloj mal puesto) no genera nada.
-                val end = if (r.closedAt > 0L) minOf(r.closedAt, nowMillis) else nowMillis
-                if (end > r.startedAt) millis += (end - r.startedAt)
-            }
-            millis = millis.coerceAtMost(dayMillis)
+        for ((_, intervals) in byDate) {
+            val millis = unionMillis(intervals).coerceAtMost(dayMillis)
             total += ((weeklySalaryCents * millis + weekMillis / 2) / weekMillis)
         }
         return total.coerceAtMost(weeklySalaryCents)
@@ -1600,7 +1655,11 @@ object OwnerPayrollStore {
         // VENTAS en capacity/earnedSoFarCents): sin él, un préstamo que
         // VENTAS permite pedir se rechaza aquí por tope. El total nunca
         // pasa del sueldo semanal, igual que en la nómina.
-        val accrued=(earnedSoFarCents(p.weeklySalaryCents,configuredDays,p.hours,profileId,workedShifts(c,profileId),weekStartMillis,System.currentTimeMillis())+paidTimeOffCreditCents(c,p,weekStart,week,configuredDays)).coerceAtMost(p.weeklySalaryCents)
+        // 2026-12-27: el devengado se corta al fin de ESTA semana:
+        // autorizar en la semana siguiente una solicitud de una semana
+        // vieja no pagada ya no suma turnos de la semana nueva.
+        val weekEndMillis=try{SimpleDateFormat("yyyy-MM-dd",Locale.US).parse(week)?.time?.plus(86399999L)?:System.currentTimeMillis()}catch(_:Exception){System.currentTimeMillis()}
+        val accrued=(earnedSoFarCents(p.weeklySalaryCents,configuredDays,p.hours,profileId,workedShifts(c,profileId),weekStartMillis,minOf(System.currentTimeMillis(),weekEndMillis))+paidTimeOffCreditCents(c,p,weekStart,week,configuredDays)).coerceAtMost(p.weeklySalaryCents)
         val taken=loansConsumptionsTakenInPeriod(c,profileId,week,selfRequestId)
         return canTakeLoanOrConsumption(accrued,taken.first,taken.second,amountCents)
     }
@@ -1901,6 +1960,21 @@ object OwnerPayrollStore {
             }
             check(saveArray(c,ENTRIES,entryArray)){"No se pudieron asociar los movimientos a la nómina"}
         }
+        // 2026-12-27: si VENTAS ya pagó esta semana (NP entrante,
+        // quizá antes de que existiera el perfil/nómina aquí), la
+        // nómina queda PAGADA con ese NET conciliado y no se vuelve
+        // a pagar en SeneAdmin.
+        val npNet=paidNetFromSyncNp(c,profileId,week)
+        if(npNet!=null&&npNet>=0L){
+            if(shouldSave&&markPaid(c,payrollId,npNet,fromSync=true)){
+                return payrolls(c,profileId).firstOrNull{it.period==week}?:payroll.copy(status="PAGADA",netCents=npNet,deliveredCents=npNet)
+            }
+            if(!shouldSave){
+                // Semana sin registro guardado pero ya pagada en
+                // VENTAS: se devuelve como pagada para no ofrecerla.
+                return payroll.copy(status="PAGADA",netCents=npNet,deliveredCents=npNet)
+            }
+        }
         return payroll
     }
     private fun periodForDate(value:String,payDay:Int):String {
@@ -1915,6 +1989,26 @@ object OwnerPayrollStore {
         .put("net",p.netCents).put("status",p.status).put("createdAt",p.createdAt).put("paidAt",p.paidAt).put("delivered",p.deliveredCents)
         .put("snapSalary",p.snapshotSalaryCents).put("snapWorkDays",p.snapshotWorkDays)
         .put("snapHours",p.snapshotHours).put("snapPayDay",p.snapshotPayDay).put("snapAt",p.snapshotAt)
+
+    /** Neto ya pagado en VENTAS según el log de NP entrantes para
+     * este trabajador y periodo, o null si no hay NP. 2026-12-27. */
+    fun paidNetFromSyncNp(c:Context,profileId:String,period:String):Long? {
+        return try {
+            val log=SeneSyncStore.readLog(c,SeneSyncStore.LOG_PAYROLL_PAYMENTS)
+            var found:Long?=null
+            for(i in 0 until log.length()){
+                val row=log.optJSONObject(i)?:continue
+                if(row.optString("employeeId")==profileId&&row.optString("period")==period)
+                    found=row.optLong("netCents")
+            }
+            found
+        } catch(_:Exception){ null }
+    }
+    /** 2026-12-27: el sábado de cierre se puede pagar ese mismo
+     * día (igual que VENTAS muestra el neto), no hasta el domingo. */
+    fun payrollPayableOn(period:String,today:String):Boolean =
+        period.isNotBlank()&&today.isNotBlank()&&period<=today
+
     fun markPaid(c:Context,payrollId:String,deliveredCents:Long,fromSync:Boolean=false):Boolean{
         // M8: con licencia no vigente no se paga desde SeneAdmin; un
         // pago que ya hizo VENTAS y llega por sync sí se anota.
@@ -1926,12 +2020,18 @@ object OwnerPayrollStore {
             // 2026-12-06): una nómina pendiente se puede pagar
             // cualquier día, también después de que cerró su ciclo.
             // Solo la confirmación real del pago la marca PAGADA.
+            // 2026-12-27: semana ya pagada no se vuelve a pagar, ni
+            // en local ni por un NP entrante repetido.
             if(o.optString("status")=="PAGADA")return false
             // Al pagar el sábado el ciclo queda cerrado: el resto de
             // préstamo o consumo que no cupo en el tope del 50% no se cobra
             // después ni pasa a la siguiente semana; el siguiente ciclo
             // empieza en cero (decisión del dueño 2026-12-01).
-            o.put("status","PAGADA").put("paidAt",SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())).put("delivered",deliveredCents);found=true;break
+            o.put("status","PAGADA").put("paidAt",SimpleDateFormat("yyyy-MM-dd HH:mm:ss",Locale.US).format(Date())).put("delivered",deliveredCents)
+            // NP entrante: el NET que pagó VENTAS es el neto
+            // conciliado de esta semana en las dos apps.
+            if(fromSync)o.put("net",deliveredCents)
+            found=true;break
         }}
         return found&&saveArray(c,PAYROLLS,a)
     }

@@ -582,6 +582,14 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         event: SyncEvent, employeeId: String, period: String, netCents: Long
     ): Boolean {
         if (SeneSyncStore.hasInLog(app, SeneSyncStore.LOG_PAYROLL_PAYMENTS, event.id)) return true
+        // 2026-12-27: NP repetido de una semana ya pagada aquí no
+        // vuelve a pagar ni duplica el registro; el NET conciliado
+        // que ya quedó es el que manda.
+        try {
+            val alreadyPaid = OwnerPayrollStore.payrolls(app, employeeId)
+                .firstOrNull { it.period == period && it.status == "PAGADA" }
+            if (alreadyPaid != null) return true
+        } catch (_: Exception) { }
         val record = JSONObject()
             .put("eventId", event.id)
             .put("employeeId", employeeId)
@@ -631,6 +639,14 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
         // Un perfil dado de baja por el dueño nunca resucita por sync
         // (igual que importProfile con los reportes).
         if (OwnerPayrollStore.isDeletedProfile(app, employeeId)) return true
+        // 2026-12-27: TR con versión (VER=<ms> al emitir). Un TR
+        // viejo que llega tarde ya no regresa sueldo/días/horario/
+        // permisos anteriores: si su versión es menor que la última
+        // conocida (incluida la emitida desde aquí), se ignora y se
+        // confirma. Sin VER (versiones viejas) se aplica como antes.
+        val incomingVersion = event.field("VER")?.trim()?.toLongOrNull() ?: 0L
+        if (incomingVersion > 0L &&
+            incomingVersion < SeneSyncStore.profileVersion(app, employeeId)) return true
         val old = try {
             OwnerPayrollStore.profile(app, employeeId)
         } catch (_: Exception) {
@@ -654,7 +670,10 @@ class SeneSyncAndroidBackend(private val context: Context) : SeneSyncBackend {
             active ?: old?.active ?: true
         )
         return try {
-            OwnerPayrollStore.upsertProfile(app, profile)
+            val saved = OwnerPayrollStore.upsertProfile(app, profile)
+            if (saved && incomingVersion > 0L)
+                SeneSyncStore.recordProfileVersion(app, employeeId, incomingVersion)
+            saved
         } catch (_: Exception) {
             false
         }

@@ -10,10 +10,10 @@ android {
         // 3.0.0 y sube de 1 en 1 con contador propio. Mismo esquema
         // numérico que VENTAS para que el contador quede ordenado y
         // comparable entre las dos APK. La página de descarga ya
-        // publica 3.0.8, así que esta entrega es 3.0.9 = 30009,
+        // publica 3.0.9, así que esta entrega es 3.0.10 = 30010,
         // sin retroceder.
-        versionCode = 30009
-        versionName = "3.0.9"
+        versionCode = 30010
+        versionName = "3.0.10"
     }
     buildTypes {
         // A10 (auditoría 2026-12-27): la APK que se entrega es release,

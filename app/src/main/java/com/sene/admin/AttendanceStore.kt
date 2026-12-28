@@ -419,7 +419,32 @@ object AttendanceStore {
         return try {
             val sched = schedule(c, employeeId)
             val day = loadDay(c, employeeId, date)
-            val next = AttendanceCore.applySyncIn(day, employeeId, date, ts, shiftLabel, eventId, sched, lateMinutes)
+            // 2026-12-27: AS de después de medianoche llegó antes que
+            // el AE de ayer: la huérfana vive en el día siguiente.
+            // Se mueve a este día y el núcleo la reconcilia con el
+            // AE en un solo turno cerrado; no queda huérfana ni
+            // turno abierto. Solo si el AE no estaba ya aplicado.
+            val already = day != null && (AttendanceCore.hasEventId(day, eventId) ||
+                day.shifts.any { it.inTs > 0L && it.inTs == AttendanceCore.stableTs(ts) })
+            var baseDay = day
+            if (!already) {
+                val tomorrow = AttendanceCore.nextDay(date)
+                val nextDay = if (tomorrow.isNotBlank()) loadDay(c, employeeId, tomorrow) else null
+                val orphan = nextDay?.shifts?.firstOrNull {
+                    it.status == AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA &&
+                        it.inTs <= 0L && it.outTs > ts && it.outTs - ts <= 24L * 3600000L
+                }
+                if (nextDay != null && orphan != null &&
+                    day?.shifts?.none { it.status == AttendanceCore.SHIFT_SALIDA_SIN_ENTRADA } != false) {
+                    val moved = orphan.copy(date = date)
+                    baseDay = (day ?: AttendanceCore.DayRecord(employeeId, date, emptyList()))
+                        .copy(shifts = (day?.shifts.orEmpty()) + moved)
+                    val cleaned = nextDay.copy(shifts = nextDay.shifts.filter { it.id != orphan.id })
+                    val cleanedFinal = AttendanceCore.finalizeDay(cleaned, sched) ?: cleaned
+                    if (!saveDay(c, cleanedFinal)) return false
+                }
+            }
+            val next = AttendanceCore.applySyncIn(baseDay, employeeId, date, ts, shiftLabel, eventId, sched, lateMinutes)
             val finalized = AttendanceCore.finalizeDay(next, sched) ?: next
             saveDay(c, finalized)
         } catch (_: Exception) {
@@ -464,18 +489,23 @@ object AttendanceStore {
         ts: Long
     ): Pair<DayRecord?, String>? {
         if (day != null && AttendanceCore.hasEventId(day, eventId)) return null
-        // Abierto y empezado antes que la salida (inTs<=0: sin hora de
-        // entrada guardada, se trata como antes para no cambiar el
-        // comportamiento con datos viejos).
         val openBeforeOut: (AttendanceCore.ShiftRecord) -> Boolean = {
             it.status == AttendanceCore.SHIFT_EN_CURSO && (it.inTs <= 0L || it.inTs <= ts)
         }
         if (day?.shifts?.any(openBeforeOut) == true) return day to date
-        val yesterday = previousDay(date)
-        val prev = if (yesterday.isNotBlank()) loadDay(c, employeeId, yesterday) else null
-        if (prev != null && AttendanceCore.hasEventId(prev, eventId)) return null
-        return if (prev?.shifts?.any(openBeforeOut) == true) prev to yesterday
-        else day to date
+        // 2026-12-27: la salida busca el turno abierto más reciente
+        // hasta 7 días atrás (medianoche y turno olvidado de más de
+        // un día), no solo ayer. Sin abierto, queda huérfana hoy y
+        // un AE posterior la reconcilia.
+        var cursor = date
+        for (back in 1..7) {
+            cursor = previousDay(cursor)
+            if (cursor.isBlank()) break
+            val prev = loadDay(c, employeeId, cursor)
+            if (prev != null && AttendanceCore.hasEventId(prev, eventId)) return null
+            if (prev?.shifts?.any(openBeforeOut) == true) return prev to cursor
+        }
+        return day to date
     }
 
     /** Aplica un evento AS. Igual que [applySyncIn]: nunca rechaza por perfil desconocido. */
