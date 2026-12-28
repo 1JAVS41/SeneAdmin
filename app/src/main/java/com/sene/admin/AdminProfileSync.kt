@@ -225,12 +225,18 @@ object AdminProfileSync {
      * goce). Los de semanas anteriores no se mandan. Devuelve
      * (vacaciones, permisos), "-" si no hay de ese tipo. Pura.
      */
-    fun timeOffFields(days: Map<String, String>, today: String): Pair<String, String> {
+    fun timeOffFields(days: Map<String, String>, today: String, includeDate: String? = null): Pair<String, String> {
         val weekStartDay = payrollWeekStartDay(today) ?: Long.MAX_VALUE
         val vacDates = days.filter { it.value == "VACACIONES" }.keys.toList()
         val perDates = days.filter { it.value == "PERMISO" }.keys.toList()
-        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
-        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
+        // 2026-12-27: un permiso/vacación de día pasado que se acaba
+        // de aprobar (o cuyo goce cambió) viaja aunque su semana ya
+        // haya cerrado: se incluye el periodo que contiene ese día.
+        fun keep(period: Pair<String, String>): Boolean =
+            (dateToDay(period.second) ?: 0L) >= weekStartDay ||
+                (!includeDate.isNullOrBlank() && includeDate >= period.first && includeDate <= period.second)
+        val vac = mergeDaysToPeriods(vacDates).filter { keep(it) }
+        val per = mergeDaysToPeriods(perDates).filter { keep(it) }
         return serializePeriods(vac) to serializePeriods(per)
     }
 
@@ -253,12 +259,18 @@ object AdminProfileSync {
      * (M19, igual que timeOffFields). Devuelve (vacaciones con
      * goce, permisos con goce), "-" si no hay de ese tipo. Pura.
      */
-    fun timeOffPaidFields(days: Map<String, AttendanceCore.DayRecord>, today: String): Pair<String, String> {
+    fun timeOffPaidFields(days: Map<String, AttendanceCore.DayRecord>, today: String, includeDate: String? = null): Pair<String, String> {
         val weekStartDay = payrollWeekStartDay(today) ?: Long.MAX_VALUE
         val vacDates = days.filter { it.value.exception == "VACACIONES" && it.value.exceptionPaid }.keys.toList()
         val perDates = days.filter { it.value.exception == "PERMISO" && it.value.exceptionPaid }.keys.toList()
-        val vac = mergeDaysToPeriods(vacDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
-        val per = mergeDaysToPeriods(perDates).filter { (dateToDay(it.second) ?: 0L) >= weekStartDay }
+        // 2026-12-27: el goce de un día pasado también viaja.
+        fun keep(period: Pair<String, String>): Boolean =
+            (dateToDay(period.second) ?: 0L) >= weekStartDay ||
+                (!includeDate.isNullOrBlank() && includeDate >= period.first && includeDate <= period.second)
+        val vac = mergeDaysToPeriods(vacDates).filter { keep(it) }
+        val per = mergeDaysToPeriods(perDates).filter { keep(it) }
+        // Si el día incluido va SIN goce, su periodo no entra aquí y
+        // la lista VAG/PEG resultante (sin ese día) es la que manda.
         return serializePeriods(vac) to serializePeriods(per)
     }
 
@@ -276,10 +288,14 @@ object AdminProfileSync {
         vacationPeriods: String,
         permissionPeriods: String,
         vacationPaidPeriods: String = "-",
-        permissionPaidPeriods: String = "-"
+        permissionPaidPeriods: String = "-",
+        version: Long = 0L
     ): String {
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
+        // 2026-12-27: versión del TR al emitir (VER=<ms>). Campo
+        // compatible: quien no lo conoce lo ignora, sin tocar servidor.
+        if (version > 0L) sb.append("|VER=").append(version)
         sb.append("|EMP=").append(sanitize(employeeId))
         if (vacationPeriods.isNotBlank()) sb.append("|VAC=").append(sanitize(vacationPeriods))
         if (permissionPeriods.isNotBlank()) sb.append("|PER=").append(sanitize(permissionPeriods))
@@ -299,10 +315,12 @@ object AdminProfileSync {
         tsMillis: Long,
         employeeId: String,
         date: String,
-        isVacation: Boolean
+        isVacation: Boolean,
+        version: Long = 0L
     ): String {
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
+        if (version > 0L) sb.append("|VER=").append(version)
         sb.append("|EMP=").append(sanitize(employeeId))
         sb.append(if (isVacation) "|QVAC=" else "|QPER=").append(sanitize(date))
         return sb.toString()
@@ -527,7 +545,8 @@ object AdminProfileSync {
         permissionPeriods: String? = null,
         vacationPaidPeriods: String? = null,
         permissionPaidPeriods: String? = null,
-        active: Boolean? = null
+        active: Boolean? = null,
+        version: Long = 0L
     ): String {
         val fields = mutableListOf<Pair<String, String>>()
         fields.add("EMP" to employeeId)
@@ -556,6 +575,7 @@ object AdminProfileSync {
         if (active != null) fields.add("ACT" to if (active) "1" else "0")
         val sb = StringBuilder("[EC] ID=").append(eventId).append("|T=TR")
         sb.append("|TS=").append(tsMillis)
+        if (version > 0L) sb.append("|VER=").append(version)
         for ((k, v) in fields) if (v.isNotBlank()) sb.append("|").append(k).append("=").append(sanitize(v))
         return sb.toString()
     }

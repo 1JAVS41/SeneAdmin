@@ -530,4 +530,85 @@ object SeneSyncStore {
             ts to cents
         }
     }
+
+    // ---- Versión de perfil TR y pendientes inversos (2026-12-27) ----
+    private const val KEY_PROFILE_VERSIONS = "profile_tr_versions"
+    private const val KEY_PENDING_CORRECTIONS = "pending_shift_corrections"
+    private const val KEY_PENDING_TIMEOFF = "pending_timeoff_updates"
+    private const val KEY_NP_QUEUED = "payroll_np_queued"
+
+    /** Última versión TR conocida de un trabajador (0 si ninguna). */
+    @Synchronized fun profileVersion(c: Context, employeeId: String): Long {
+        return try {
+            JSONObject(prefs(c).getString(KEY_PROFILE_VERSIONS, "{}") ?: "{}")
+                .optLong(employeeId, 0L)
+        } catch (_: Exception) { 0L }
+    }
+
+    /** Guarda la versión TR si es mayor que la conocida. */
+    @Synchronized fun recordProfileVersion(c: Context, employeeId: String, version: Long): Boolean {
+        if (employeeId.isBlank() || version <= 0L) return true
+        if (version <= profileVersion(c, employeeId)) return true
+        return try {
+            val obj = JSONObject(prefs(c).getString(KEY_PROFILE_VERSIONS, "{}") ?: "{}")
+            obj.put(employeeId, version)
+            prefs(c).edit().putString(KEY_PROFILE_VERSIONS, obj.toString()).commit()
+        } catch (_: Exception) { false }
+    }
+
+    /** Siguiente versión TR al emitir: ahora, siempre mayor que la anterior. */
+    @Synchronized fun nextProfileVersion(c: Context, employeeId: String): Long {
+        val version = maxOf(System.currentTimeMillis(), profileVersion(c, employeeId) + 1L)
+        recordProfileVersion(c, employeeId, version)
+        return version
+    }
+
+    /** Correcciones de turno que no se pudieron encolar: quedan
+     * pendientes visibles y se reintentan en cada sync. */
+    @Synchronized fun addPendingShiftCorrection(c: Context, json: String): Boolean {
+        if (json.isBlank()) return false
+        val list = readList(c, KEY_PENDING_CORRECTIONS)
+        if (json in list) return true
+        list.add(json)
+        return writeList(c, KEY_PENDING_CORRECTIONS, list.takeLast(KEEP_OUTBOX))
+    }
+
+    @Synchronized fun pendingShiftCorrections(c: Context): List<String> =
+        readList(c, KEY_PENDING_CORRECTIONS)
+
+    @Synchronized fun removePendingShiftCorrection(c: Context, json: String): Boolean {
+        val list = readList(c, KEY_PENDING_CORRECTIONS)
+        if (json !in list) return true
+        return writeList(c, KEY_PENDING_CORRECTIONS, list - json)
+    }
+
+    /** Avisos de permiso/vacación que no se pudieron encolar. */
+    @Synchronized fun addPendingTimeOffUpdate(c: Context, json: String): Boolean {
+        if (json.isBlank()) return false
+        val list = readList(c, KEY_PENDING_TIMEOFF)
+        if (json in list) return true
+        list.add(json)
+        return writeList(c, KEY_PENDING_TIMEOFF, list.takeLast(KEEP_OUTBOX))
+    }
+
+    @Synchronized fun pendingTimeOffUpdates(c: Context): List<String> =
+        readList(c, KEY_PENDING_TIMEOFF)
+
+    @Synchronized fun removePendingTimeOffUpdate(c: Context, json: String): Boolean {
+        val list = readList(c, KEY_PENDING_TIMEOFF)
+        if (json !in list) return true
+        return writeList(c, KEY_PENDING_TIMEOFF, list - json)
+    }
+
+    /** NP ya encolado para trabajador|periodo (no re-encolar en cada sync). */
+    @Synchronized fun markPayrollNpQueued(c: Context, employeeId: String, period: String): Boolean {
+        val key = "$employeeId|$period"
+        val list = readList(c, KEY_NP_QUEUED)
+        if (key in list) return true
+        list.add(key)
+        return writeList(c, KEY_NP_QUEUED, list.takeLast(KEEP_PAYROLL_MOVES))
+    }
+
+    @Synchronized fun payrollNpQueued(c: Context, employeeId: String, period: String): Boolean =
+        "$employeeId|$period" in readList(c, KEY_NP_QUEUED)
 }

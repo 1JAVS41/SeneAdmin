@@ -1245,7 +1245,7 @@ class AttendanceActivity : Activity() {
                     // aviso del día quitado (QPER/QVAC), también si ya
                     // pasó, para que VENTAS lo quite y coincidan.
                     try {
-                        SeneSyncReceiver.queueTimeOffUpdate(this, targetId)
+                        SeneSyncReceiver.queueTimeOffUpdate(this, targetId, existingDate)
                         SeneSyncReceiver.queueTimeOffRemoval(this, targetId, existingDate, wasVacation)
                         Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
                     } catch (_: Exception) { }
@@ -1299,12 +1299,18 @@ class AttendanceActivity : Activity() {
         // Cambio 6 + vacaciones/permisos: el día aprobado también
         // viaja a SENE VENTAS (TR con la lista VAC/PER actualizada,
         // con su goce, VAG/PEG) para que no deje iniciar turno ese día.
-        try {
-            if (SeneSyncReceiver.queueTimeOffUpdate(this, targetId)) {
-                Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
-            }
-        } catch (_: Exception) { }
-        toast("Guardado.")
+        // 2026-12-27: el día aprobado viaja aunque ya haya pasado
+        // (includeDate) y si no se puede encolar queda pendiente
+        // visible, no se pierde en silencio.
+        val queuedTimeOff = try {
+            SeneSyncReceiver.queueTimeOffUpdate(this, targetId, date)
+        } catch (_: Exception) { false }
+        if (queuedTimeOff) {
+            Thread { try { SeneSyncReceiver.flushAdminOutbox(this, force = true) } catch (_: Exception) { } }.start()
+            toast("Guardado.")
+        } else {
+            toast("Guardado aquí. El aviso a SENE VENTAS queda pendiente.")
+        }
         mode = Mode.DETAIL; render()
     }
 

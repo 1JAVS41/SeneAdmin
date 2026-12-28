@@ -621,8 +621,18 @@ object AttendanceCore {
     /** Milisegundos realmente trabajados en el día (turnos cerrados; un turno abierto aporta 0, no se inventa). */
     fun workedMillis(day: DayRecord?): Long {
         if (day == null) return 0L
-        return day.shifts.filter { it.inTs > 0L && it.outTs > 0L }
-            .sumOf { (it.outTs - it.inTs).coerceAtLeast(0L) }
+        // 2026-12-27: unión de intervalos; traslapados no suman doble.
+        val intervals = day.shifts.filter { it.inTs > 0L && it.outTs > it.inTs }
+            .map { it.inTs to it.outTs }.sortedBy { it.first }
+        var total = 0L; var curStart = 0L; var curEnd = 0L
+        for ((start, end) in intervals) {
+            if (curEnd == 0L || start > curEnd) {
+                if (curEnd > curStart) total += curEnd - curStart
+                curStart = start; curEnd = end
+            } else if (end > curEnd) curEnd = end
+        }
+        if (curEnd > curStart) total += curEnd - curStart
+        return total
     }
 
     /** ¿El día cuenta como trabajado? Al menos un turno cerrado. */
@@ -940,6 +950,30 @@ object AttendanceCore {
         val base = day ?: DayRecord(employeeId, date, emptyList())
         if (hasEventId(base, eventId)) return base
         if (base.shifts.any { it.inTs > 0L && it.inTs == stableTs(ts) }) return base
+        // 2026-12-27: AS antes que AE. Si ya hay una salida huérfana
+        // de este día posterior a la entrada, el AE la reconcilia:
+        // queda UN turno cerrado entrada→salida, sin turno abierto
+        // extra y sin falta falsa. Idempotente por eventId/hora.
+        val orphan = base.shifts
+            .filter { it.status == SHIFT_SALIDA_SIN_ENTRADA && it.inTs <= 0L && it.outTs > stableTs(ts) }
+            .sortedWith(compareBy<ShiftRecord> { if (shiftLabel.isNotBlank() && it.shiftLabel == shiftLabel) 0 else 1 }
+                .thenBy { it.outTs })
+            .firstOrNull()
+        if (orphan != null) {
+            val late = if (base.shifts.none { it.inTs > 0L }) {
+                if (reportedLateMinutes > 0) reportedLateMinutes else lateMinutes(ts, schedule)
+            } else 0
+            val closed = orphan.copy(
+                id = shiftId(employeeId, date, stableTs(ts)),
+                date = date, inTs = stableTs(ts),
+                shiftLabel = shiftLabel.ifBlank { orphan.shiftLabel },
+                lateMinutes = late, late = late > 0,
+                status = SHIFT_COMPLETADA, source = SOURCE_SYNC,
+                inEventId = eventId, inconsistent = false
+            )
+            return withShifts(base, employeeId, date,
+                base.shifts.map { if (it.id == orphan.id) closed else it })
+        }
         return when (val result = registerIn(base, employeeId, date, ts, shiftLabel, SOURCE_SYNC, eventId, schedule, reportedLateMinutes)) {
             is InResult.Created -> result.day
             is InResult.Blocked -> base
